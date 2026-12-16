@@ -2020,10 +2020,19 @@ def _build_operation_toolpath(
 
                     def _sweep_cover() -> object:
                         _ls = []
+                        _seen = set()  # 各 Z 层刀路 XY 通常相同 → 去重后 union 从 20k+ 段降到几百段
                         for _sg in segs:
                             if _sg.kind in ("cut", "plunge", "helix"):
+                                _key = (_sg.kind, _sg.x1, _sg.y1, _sg.x2, _sg.y2)
+                                if _key in _seen:
+                                    continue
+                                _seen.add(_key)
                                 _ls.append(_LineString([(_sg.x1, _sg.y1), (_sg.x2, _sg.y2)]))
                             elif _sg.kind in ("arc_ccw", "arc_cw"):
+                                _key = (_sg.kind, _sg.x1, _sg.y1, _sg.x2, _sg.y2, _sg.i or 0.0, _sg.j or 0.0)
+                                if _key in _seen:
+                                    continue
+                                _seen.add(_key)
                                 _cx = _sg.x1 + (_sg.i or 0.0)
                                 _cy = _sg.y1 + (_sg.j or 0.0)
                                 _a1 = math.atan2(_sg.y1 - _cy, _sg.x1 - _cx)

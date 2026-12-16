@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.13 — 2026-12-17
+
+### 残料自检去重提速
+- cProfile 发现 v0.9.11 加的 `_sweep_cover` 对每层重复刀路段全部做 Shapely union（0.98s / 总1.36s）
+- 对 cut/plunge/helix/arc 按 (kind, 坐标, i,j) 去重后再 union：20k 段→数百段
+- 用户保存工程 `/api/plan` 实测：1.36s → 0.74s（29,357 段，残料仍 0.14mm²）
+
 ## v0.9.12 — 2026-12-17
 
 ### 顶面飞面的非矩形凸台障碍改用真实 polygon（修掉三角残料）
