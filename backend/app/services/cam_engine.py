@@ -810,9 +810,15 @@ def _validate_tool_against_feature(
 
     if op_type in ("pocket_adaptive", "slot_mill", "slot_trochoidal"):
         r_corner = feature.corner_radius
-        if r_corner > 0 and tool.diameter / 2.0 > r_corner + 0.01:
+        if r_corner <= 0.01:
             status = "error"
-            msgs.append(f"刀具半径 {tool.diameter/2:g}mm 大于内圆角 R{r_corner:g}，无法清根！")
+            msgs.append(
+                "内角是尖角（R=0）：圆刀无法切出与建模一致的尖角（实际会变成圆角）→ 已跳过该工序；"
+                "请把内角圆角设到 ≥ 刀半径，或换更小直径刀。"
+            )
+        elif tool.diameter / 2.0 > r_corner + 0.01:
+            status = "error"
+            msgs.append(f"刀具半径 {tool.diameter/2:g}mm 大于内圆角 R{r_corner:g}，无法清根 → 已跳过该工序；请放大 R 角或换小刀。")
         # 多边形（三角形/六边形/异形草图）型腔：先检查向内偏置刀半径后是否还有可加工空间。
         # 内切空间不足时硬切会把轮廓切得比建模大（过切）——标记「内切空间不足」让主循环跳过并用红线提示。
         if (
@@ -3222,9 +3228,9 @@ def generate_operations_and_toolpaths(
 
         # 内切空间不足（如小三角形放不下当前刀）：不能硬着头皮切（会把轮廓切得比建模大）。
         # 跳过该工序，不生成 G 代码；保留 op 让前端画红色轮廓提示并提示用户换小刀/改形状。
-        if status == "error" and any("内切空间不足" in m for m in msgs):
+        if status == "error" and any("已跳过该工序" in m for m in msgs):
             op.skipped = True
-            op.skip_reason = next((m for m in msgs if "内切空间不足" in m), "内切空间不足")
+            op.skip_reason = next((m for m in msgs if "已跳过该工序" in m), "几何无法加工")
             op.estimated_seconds = 0.0
             op.messages = list(msgs) + [
                 "⛔ 已跳过该工序（不生成 G 代码）；红色轮廓标出无法加工的特征位置，请换小刀或修改形状。"

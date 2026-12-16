@@ -850,7 +850,7 @@ class TestSkipUnmachinableTriangle(unittest.TestCase):
         tri = next(o for o in res["operations"] if o["feature_id"] == "f_tri")
         self.assertTrue(tri["skipped"])
         self.assertEqual(tri["status"], "error")
-        self.assertIn("内切空间不足", tri["messages"][0])
+        self.assertIn("已跳过该工序", tri["messages"][0])
         self.assertTrue(res["can_export"], res.get("safety_checks"))
         self.assertTrue(any(c["id"] == "chk_skipped" and c["status"] == "warn" for c in res["safety_checks"]))
         self.assertEqual(len(res["warning_paths"]), 3, "三角形三边应生成红色轮廓提示线")
@@ -858,6 +858,24 @@ class TestSkipUnmachinableTriangle(unittest.TestCase):
         self.assertEqual(sum(1 for s in res["toolpath_segments"] if s["op_id"] == tri["id"]), 0)
         self.assertTrue(res["gcode_files"], "其余工序仍应可导出")
         self.assertTrue(all("小三角形型腔" not in g["operations_summary"] for g in res["gcode_files"]))
+
+    def test_large_sharp_triangle_is_also_skipped_for_sharp_corners(self) -> None:
+        part = self._part()
+        part["features"][0]["polygon_points"] = [
+            [round(50 + (p[0] - 50) * 2.0, 2), round(40 + (p[1] - 40) * 2.0, 2)]
+            for p in part["features"][0]["polygon_points"]
+        ]
+        part["features"][0]["length"] = 40
+        part["features"][0]["width"] = 34.64
+        res = TestClient(app).post("/api/plan", json={
+            "part": part, "machine_id": "mitsubishi_m70_manual", "include_flip_setup": False,
+        }).json()
+        tri = next(o for o in res["operations"] if o["feature_id"] == "f_tri")
+        self.assertTrue(tri["skipped"])
+        self.assertIn("尖角", tri["messages"][0])
+        self.assertEqual(len(res["warning_paths"]), 3)
+
+
 
 
 class TestFaceMillBossAvoidance(unittest.TestCase):
