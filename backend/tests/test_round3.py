@@ -407,5 +407,51 @@ class TestParameterSanity(unittest.TestCase):
         self.assertLess(desk["step_down"], 0.5, "0.5kW 桌面机开粗单层切深不应被放大到 1mm")
 
 
+class TestWideSpanSlotCoverage(unittest.TestCase):
+    """20mm 宽通槽用 Ø4 刀：过去只走中心线+两侧壁，槽中间会留两道未削带。"""
+
+    def test_wide_slot_is_fully_covered(self) -> None:
+        import numpy as np
+        from app.services.cam_engine import compute_origin_offset
+
+        part = {
+            "id": "p", "name": "p", "source": "preset",
+            "length_x": 179, "width_y": 106, "thickness_z": 20,
+            "stock_x": 179, "stock_y": 106, "stock_z": 20, "stock_top_allowance": 0,
+            "origin_mode": "top_center", "material_id": "a3_steel", "dimensions_verified": True,
+            "features": [{
+                "id": "sl", "name": "X向通槽", "type": "slot", "x": 89.5, "y": 53,
+                "length": 179, "width": 20, "depth": 5, "span_axis": "x",
+                "corner_radius": 10, "slot_strategy": "linear_ramp",
+                "engrave_strokes": [[[0, 53, 0], [179, 53, 0]]],
+            }],
+        }
+        tool = next(t for t in DEFAULT_TOOLS if t.id == "t5_em4")
+        res = TestClient(app).post("/api/plan", json={
+            "part": part, "machine_id": "mitsubishi_m70_manual",
+            "include_flip_setup": False, "tools": [tool.model_dump()],
+        }).json()
+        self.assertTrue(res["can_export"])
+        op = res["operations"][0]
+        self.assertEqual(op["tool_diameter"], 4.0)
+        segs = np.array([[s["x1"], s["y1"], s["x2"], s["y2"]]
+                         for s in res["toolpath_segments"] if s["kind"] == "cut"])
+        self.assertGreater(len(segs), 50)
+        # 槽底全宽（y=43..63）都必须被刀半径覆盖到
+        ox, oy = compute_origin_offset(__import__("app.models.schemas", fromlist=["PartModel"]).PartModel(**part))
+        r = op["tool_diameter"] / 2
+        ax, ay, bx, by = segs.T
+        vx, vy = bx - ax, by - ay
+        bad = 0
+        for x in range(2, 178, 5):
+            for yabs in np.arange(43.25, 62.99, 0.5):
+                xg, yg = x - ox, yabs - oy
+                t = np.clip(((xg - ax) * vx + (yg - ay) * vy) / (vx * vx + vy * vy + 1e-9), 0, 1)
+                dd = np.sqrt((ax + t * vx - xg) ** 2 + (ay + t * vy - yg) ** 2).min()
+                if dd > r + 0.05:
+                    bad += 1
+        self.assertEqual(bad, 0, "宽槽中间不能留未削带")
+
+
 if __name__ == "__main__":
     unittest.main()

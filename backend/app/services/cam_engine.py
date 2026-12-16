@@ -1571,22 +1571,29 @@ def _build_operation_toolpath(
                     nxt = (pt[0], pt[1], z_lvl)
                     add_seg("cut", prev, nxt, feed=op.feed_xy, pass_role="rough")
                     prev = nxt
-                # 若槽宽大于刀径，沿左右两侧壁各走一刀精修扩宽至精确槽宽（始终从当前刀位端头起刀，避免横跨弧口弦线！）
                 if side_off >= 0.12:
-                    left_c = _offset_curve(raw_curve, side_off)
-                    right_c = _offset_curve(raw_curve, -side_off)
-                    if li % 2 == 0:
-                        # 当前刀位在 raw_curve[-1]（终点）：先沿右侧壁回起点，再沿左侧壁到终点
-                        loop_c = list(reversed(right_c)) + left_c
-                    else:
-                        # 当前刀位在 raw_curve[0]（起点）：先沿左侧壁到终点，再沿右侧壁回起点
-                        loop_c = left_c + list(reversed(right_c))
-                    add_seg("cut", prev, (loop_c[0][0], loop_c[0][1], z_lvl), feed=feed_lead_in, pass_role="lead_in")
-                    prev = (loop_c[0][0], loop_c[0][1], z_lvl)
-                    for pt in loop_c[1:]:
-                        nxt = (pt[0], pt[1], z_lvl)
-                        add_seg("cut", prev, nxt, feed=feed_finish, pass_role="finish")
-                        prev = nxt
+                    # 槽宽 > 刀径：只在中心线 + 两侧壁各走一刀会在槽中间留两道未削带（实机仿真会看到）。
+                    # 必须按步距在整槽宽度上排满平行偏置交线（含 ±side_off 壁），蛇形往返逐条扫过去。
+                    cover_step = max(0.2, min(ae, d * 0.80))
+                    n_pass = max(1, int(math.ceil((2.0 * side_off) / cover_step)))
+                    off_seq = [-side_off + (2.0 * side_off) * i / n_pass for i in range(n_pass + 1)]
+                    off_seq = [o for o in off_seq if abs(o) > max(0.05, d * 0.10)]  # 中心线已走
+                    reversed_first = li % 2 == 0
+                    for oi, off in enumerate(off_seq):
+                        oc = _offset_curve(raw_curve, off)
+                        go_rev = reversed_first if oi % 2 == 0 else (not reversed_first)
+                        if go_rev:
+                            oc = list(reversed(oc))
+                        add_seg("cut", prev, (oc[0][0], oc[0][1], z_lvl), feed=feed_lead_in, pass_role="lead_in")
+                        prev = (oc[0][0], oc[0][1], z_lvl)
+                        for pt in oc[1:]:
+                            nxt = (pt[0], pt[1], z_lvl)
+                            add_seg(
+                                "cut", prev, nxt,
+                                feed=feed_finish if oi == len(off_seq) - 1 else op.feed_xy,
+                                pass_role="finish" if oi == len(off_seq) - 1 else "rough",
+                            )
+                            prev = nxt
                     # 退回当前端头中心线，避免下一层斜坡横穿弧口
                     end_center = raw_curve[-1] if li % 2 == 0 else raw_curve[0]
                     add_seg("cut", prev, (end_center[0], end_center[1], z_lvl), feed=feed_lead_in, pass_role="lead_in")
