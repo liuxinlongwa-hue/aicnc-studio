@@ -34,7 +34,7 @@ class TestSideSketchFeatures(unittest.TestCase):
         self.assertIn("侧面 2D 草图特征", side["skip_reason"])
         self.assertIn("三轴立式主轴", side["skip_reason"])
         self.assertEqual(sum(1 for s in res["toolpath_segments"] if s["op_id"] == side["id"]), 0)
-        self.assertGreater(len(res.get("warning_paths", [])), 3, "侧面不能加工的特征要画红标")
+        self.assertEqual(res.get("warning_paths", []), [], "侧面特征不得再按顶面 x/y 投影红色轮廓（会看起来像跑到顶部）")
         self.assertTrue(res["can_export"], "侧面特征跳过只 warn，其余工序仍可导出")
         self.assertTrue(any(c["id"] == "chk_skipped" and c["status"] == "warn" for c in res["safety_checks"]))
 
@@ -90,6 +90,27 @@ class TestSideSketchFeatures(unittest.TestCase):
         self.assertIn("全被跳过", noop["title"])
         self.assertNotIn("尚未添加", noop["detail"])
         self.assertIn("侧面 2D 草图特征", noop["detail"])
+
+    def test_side_boss_contour_wraps_around_its_top_footprint(self) -> None:
+        part = _part([
+            {"id": "f_top", "name": "顶面", "type": "top_face", "x": 50, "y": 40,
+             "length": 100, "width": 80, "depth": 1},
+            {"id": "f_boss", "name": "前侧面圆凸台", "type": "boss", "boss_shape": "circle",
+             "x": 50, "y": 10, "diameter": 16, "depth": 5,
+             "sketch_plane_id": "face_front", "sketch_plane_is_side": True, "enabled": True},
+        ])
+        res = TestClient(app).post("/api/plan", json={
+            "part": part, "machine_id": "mitsubishi_m70_manual", "include_flip_setup": False,
+        }).json()
+        contour = next(o for o in res["operations"] if o["op_type"] == "contour_finish")
+        segs = [s for s in res["toolpath_segments"] if s["op_id"] == contour["id"]]
+        pts = [(s["x1"], s["y1"]) for s in segs] + [(s["x2"], s["y2"]) for s in segs]
+        # 前侧面基准外轮廓约 y=-45.1；凸台深 5 → 绕行处应到 y≈-50.1
+        near_boss = [y for x, y in pts if abs(x) < 15 and y < -46]
+        self.assertTrue(near_boss, "外轮廓应绕到侧面凸台外侧，而不是直穿")
+        self.assertLess(min(near_boss), -48.5, "绕行路径应包含凸台深度")
+        self.assertTrue(any(y > -45.5 for x, y in pts if x < -20), "非凸台区仍应回到基准外轮廓")
+        self.assertEqual(res.get("warning_paths", []), [], "跳过的侧面凸台不应在顶面画红框")
 
 
 if __name__ == "__main__":

@@ -2619,7 +2619,8 @@ def _build_operation_toolpath(
         _rect_round > 0.05 or any(float(v or 0.0) > 0.05 for v in _rect_cf.values())
     )
 
-    if (part.part_shape in ("freeform", "clamp_profile", "l_shaped") or _has_rect_fillets) and HAS_SHAPELY:
+    _side_boss_fp = _side_boss_footprints(part)
+    if (part.part_shape in ("freeform", "clamp_profile", "l_shaped") or _has_rect_fillets or _side_boss_fp) and HAS_SHAPELY:
         # 任意歪歪扭扭的自由异形外轮廓（机械手弯钩夹爪、抱箍、任意复杂 STEP 提取外环）、
         # 以及带四角 R 的矩形：用 Shapely 2D 等距偏置生成贴合真实曲线的多道开粗 + 全刃侧铣精修！
         if part.part_shape == "freeform" and len(part.outline_points) >= 3:
@@ -2662,6 +2663,17 @@ def _build_operation_toolpath(
         base_poly = ShapelyPolygon(raw_poly_pts)
         if not base_poly.is_valid:
             base_poly = base_poly.buffer(0)
+        for _b0, _b1, _b2, _b3 in _side_boss_fp:
+            try:
+                _bp = ShapelyPolygon([(_b0, _b1), (_b2, _b1), (_b2, _b3), (_b0, _b3)])
+                if _bp.is_valid and not _bp.is_empty:
+                    base_poly = base_poly.union(_bp)
+            except Exception:
+                pass
+        if not base_poly.is_valid:
+            base_poly = base_poly.buffer(0)
+        if base_poly.geom_type == "MultiPolygon":
+            base_poly = max(base_poly.geoms, key=lambda g: g.area)
 
         def build_offset_ring(offset_dist: float, ccw_dir: bool) -> list[tuple[float, float]]:
             buffered = base_poly.buffer(offset_dist, join_style="round", quad_segs=5)
@@ -2914,6 +2926,8 @@ def build_skipped_warning_paths(part: PartModel, operations: list[OperationPlan]
         feat = feat_map.get(op.feature_id)
         if feat is None:
             continue
+        if feat.sketch_plane_is_side:
+            continue  # 侧面特征不按顶面投影画红色轮廓
         pts = _skip_outline_points(feat)
         if len(pts) < 3:
             continue
@@ -2930,6 +2944,38 @@ def build_skipped_warning_paths(part: PartModel, operations: list[OperationPlan]
                     tool_number=op.tool_number if op.tool_number > 0 else 99,
                 )
             )
+    return out
+
+
+def _side_boss_footprints(part: PartModel) -> list[tuple[float, float, float, float]]:
+    """侧面凸台在顶视 XY 的投影范围（用于外轮廓绕凸台）。"""
+    out: list[tuple[float, float, float, float]] = []
+    lx, ly = float(part.length_x), float(part.width_y)
+    for f in part.features:
+        if not f.enabled or not f.sketch_plane_is_side or f.type != "boss":
+            continue
+        dep = abs(float(f.depth or 0.0))
+        if dep <= 0.05:
+            continue
+        if f.polygon_points and len(f.polygon_points) >= 3:
+            us = [float(p[0]) for p in f.polygon_points]
+            u0, u1 = min(us), max(us)
+        elif f.diameter and f.diameter > 0.5:
+            r = float(f.diameter) / 2.0
+            u0, u1 = float(f.x) - r, float(f.x) + r
+        elif f.length and f.length > 0.5:
+            u0, u1 = float(f.x) - float(f.length) / 2.0, float(f.x) + float(f.length) / 2.0
+        else:
+            continue
+        plane = f.sketch_plane_id or "face_front"
+        if plane == "face_left":
+            out.append((-dep, u0, 0.2, u1))
+        elif plane == "face_right":
+            out.append((lx - 0.2, u0, lx + dep, u1))
+        elif plane == "face_back":
+            out.append((u0, ly - 0.2, u1, ly + dep))
+        else:
+            out.append((u0, -dep, u1, 0.2))
     return out
 
 
