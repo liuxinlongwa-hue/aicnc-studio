@@ -125,8 +125,10 @@ class TestSurfaceFinish(unittest.TestCase):
             "tool_change_mode": "split_by_tool", "include_flip_setup": False,
         }).json()
         self.assertTrue(r["can_export"])
-        self.assertEqual([o["op_type"] for o in r["operations"]], ["surface_finish"])
-        cuts = [s for s in r["toolpath_segments"] if s["kind"] == "cut"]
+        surf_ops = [o for o in r["operations"] if o["op_type"] == "surface_finish"]
+        self.assertEqual(len(surf_ops), 1)
+        surf_id = surf_ops[0]["id"]
+        cuts = [s for s in r["toolpath_segments"] if s["kind"] == "cut" and s["op_id"] == surf_id]
         self.assertGreater(len(cuts), 50)
         self.assertAlmostEqual(min(s["z1"] for s in cuts), -2.0, places=1)
         self.assertAlmostEqual(max(s["z1"] for s in cuts), -2.0, places=1)
@@ -293,8 +295,8 @@ class TestSurface3DNewStrategies(unittest.TestCase):
             "tool_change_mode": "split_by_tool", "include_flip_setup": False,
         }).json()
         self.assertTrue(res["can_export"])
-        self.assertEqual(res["operations"][0]["op_type"], "surface_waterline")
-        cuts = [s for s in res["toolpath_segments"] if s["kind"] == "cut"]
+        surf = next(o for o in res["operations"] if o["op_type"] == "surface_waterline")
+        cuts = [s for s in res["toolpath_segments"] if s["kind"] == "cut" and s["op_id"] == surf["id"]]
         self.assertGreater(len(cuts), 20)
         zs = {round(s["z1"], 1) for s in cuts}
         self.assertGreaterEqual(len(zs), 3, "等高精加工应有多层 Z 轮廓")
@@ -305,8 +307,8 @@ class TestSurface3DNewStrategies(unittest.TestCase):
             "tool_change_mode": "split_by_tool", "include_flip_setup": False,
         }).json()
         self.assertTrue(res["can_export"])
-        self.assertEqual(res["operations"][0]["op_type"], "surface_rough")
-        cuts = [s for s in res["toolpath_segments"] if s["kind"] == "cut"]
+        surf = next(o for o in res["operations"] if o["op_type"] == "surface_rough")
+        cuts = [s for s in res["toolpath_segments"] if s["kind"] == "cut" and s["op_id"] == surf["id"]]
         self.assertGreater(len(cuts), 20)
         self.assertGreaterEqual(max(s["z1"] for s in cuts), -0.01, "开粗应从毛坯顶面附近开始分层")
         self.assertGreaterEqual(len({round(s["z1"], 1) for s in cuts}), 2, "开粗应分多层")
@@ -633,7 +635,7 @@ class TestDesktopFaceMill(unittest.TestCase):
         })
         part = {
             "id": "p", "name": "p", "source": "preset", "length_x": 70, "width_y": 60,
-            "thickness_z": 20, "stock_x": 74, "stock_y": 64, "stock_z": 21.5,
+            "thickness_z": 20, "stock_x": 70, "stock_y": 60, "stock_z": 21.5,
             "stock_top_allowance": 1, "origin_mode": "top_center", "material_id": "a3_steel",
             "dimensions_verified": True,
             "features": [{"id": "f_top", "name": "顶面飞面", "type": "top_face",
@@ -728,6 +730,57 @@ class TestAutoOuterContour(unittest.TestCase):
         contours = [o for o in res["operations"] if o["op_type"] == "contour_finish"]
         self.assertEqual(len(contours), 1)
         self.assertEqual(contours[0]["feature_name"], "外轮廓精修")
+
+
+class TestAutoContourAllShapes(unittest.TestCase):
+    def _part(self, shape: str, sx: float = 104, sy: float = 84) -> dict:
+        p = {
+            "id": "p", "name": shape, "source": "preset", "part_shape": shape,
+            "length_x": 100, "width_y": 80, "thickness_z": 20,
+            "stock_shape": "rectangular", "stock_x": sx, "stock_y": sy, "stock_z": 21.5,
+            "stock_top_allowance": 1, "origin_mode": "top_center",
+            "material_id": "a3_steel", "dimensions_verified": True,
+            "features": [{"id": "f_top", "name": "顶面飞面", "type": "top_face",
+                          "x": 50, "y": 40, "length": 100, "width": 80, "depth": 1}],
+        }
+        if shape == "freeform":
+            p["outline_points"] = [[0, 0], [100, 0], [100, 30], [60, 40], [100, 80], [0, 80]]
+        return p
+
+    def test_every_non_rectangular_shape_gets_an_outer_contour(self) -> None:
+        for shape in ("circular", "l_shaped", "clamp_profile", "freeform"):
+            with self.subTest(shape=shape):
+                res = TestClient(app).post("/api/plan", json={
+                    "part": self._part(shape), "machine_id": "mitsubishi_m70_manual",
+                    "include_flip_setup": False,
+                }).json()
+                self.assertTrue(res["can_export"], res.get("safety_checks"))
+                self.assertTrue(any(o["op_type"] == "contour_finish" for o in res["operations"]))
+
+    def test_rectangular_with_side_stock_margin_gets_outer_contour(self) -> None:
+        res = TestClient(app).post("/api/plan", json={
+            "part": self._part("rectangular"), "machine_id": "mitsubishi_m70_manual",
+            "include_flip_setup": False,
+        }).json()
+        self.assertTrue(res["can_export"])
+        self.assertTrue(any(o["op_type"] == "contour_finish" for o in res["operations"]))
+
+    def test_rectangular_exact_stock_does_not_add_empty_contour(self) -> None:
+        res = TestClient(app).post("/api/plan", json={
+            "part": self._part("rectangular", 100, 80), "machine_id": "mitsubishi_m70_manual",
+            "include_flip_setup": False,
+        }).json()
+        self.assertTrue(res["can_export"])
+        self.assertFalse(any(o["op_type"] == "contour_finish" for o in res["operations"]))
+
+    def test_cylindrical_round_stock_same_diameter_does_not_add_contour(self) -> None:
+        p = self._part("circular")
+        p.update({"stock_shape": "cylindrical", "stock_diameter": 80.0})
+        res = TestClient(app).post("/api/plan", json={
+            "part": p, "machine_id": "mitsubishi_m70_manual", "include_flip_setup": False,
+        }).json()
+        self.assertTrue(res["can_export"])
+        self.assertFalse(any(o["op_type"] == "contour_finish" for o in res["operations"]))
 
 
 if __name__ == "__main__":

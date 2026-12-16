@@ -2579,13 +2579,26 @@ def generate_operations_and_toolpaths(
     }
 
     raw_active = [f for f in part.features if f.enabled]
-    # 毛坯默认是矩形，成品外形却是圆形/异形时，必须自动补一道外轮廓铣削工序，
-    # 否则用户只看到钻孔、外圈没被切：仿真/成品还是矩形毛坯（例如“圆形法兰”）。
-    if (
+    # 只要“毛坯外形”比“成品外形”多出材料，就必须自动补一道外轮廓铣削工序：
+    # - 圆形/ L 型 / 抱箍 / 自由异形：矩形毛坯的边角一定是余料，要铣掉；
+    # - 矩形件但四周留了侧边余量：也要按成品尺寸把外圈切出来，不能只飞面/钻孔；
+    # - 圆柱毛坯 + 圆形件直径一致：本来就没有外圈余料，不空切。
+    _stock_already_final_round = (
+        part.stock_shape == "cylindrical"
+        and part.part_shape == "circular"
+        and (part.stock_diameter or max(part.stock_x, part.stock_y)) <= min(part.length_x, part.width_y) + 0.05
+    )
+    _needs_outer_contour = (
         part.has_stock is not False
-        and part.part_shape in ("circular", "l_shaped", "clamp_profile", "freeform")
-        and not any(f.type == "contour" for f in raw_active)
-    ):
+        and part.has_body is not False
+        and not _stock_already_final_round
+        and (
+            part.part_shape != "rectangular"
+            or part.stock_x > part.length_x + 0.05
+            or part.stock_y > part.width_y + 0.05
+        )
+    )
+    if _needs_outer_contour and not any(f.type == "contour" for f in raw_active):
         raw_active.append(
             FeatureItem(
                 id="f_auto_contour",
@@ -2598,7 +2611,11 @@ def generate_operations_and_toolpaths(
                 depth=part.thickness_z,
                 through=True,
                 corner_radius=0.0,
-                notes="成品外形不是矩形：按 part_shape 自动补外轮廓铣削，把矩形毛坯切成成品外形",
+                notes=(
+                    "毛坯外形比成品大：自动补外轮廓铣削，把毛坯切成成品尺寸"
+                    if part.part_shape == "rectangular"
+                    else "成品外形不是矩形：按 part_shape 自动补外轮廓铣削，把矩形毛坯切成成品外形"
+                ),
             )
         )
     derived_edges: list[FeatureItem] = []
