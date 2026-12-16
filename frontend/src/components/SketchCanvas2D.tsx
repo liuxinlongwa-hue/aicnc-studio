@@ -127,6 +127,10 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
   const ly = part.width_y;
   const sketches = part.sketch_entities ?? [];
 
+  // 已有真实 3D 本体时，拉伸新轮廓不能再静默用『拉伸为零件本体』覆盖原外形
+  const hasExistingBody =
+    part.has_body !== false && part.features.some((f) => f.enabled !== false && f.type !== 'top_face');
+
   const [tool, setTool] = useState<SketchTool>('select');
   const [snapStep, setSnapStep] = useState<number>(1);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -1072,6 +1076,14 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
   const handleExtrudeBaseBody = (entityOverride?: SketchEntity) => {
     const target = entityOverride ?? selectedEntity;
     if (!target || target.kind === 'centerline') return;
+    if (hasExistingBody) {
+      const ok = window.confirm(
+        '当前零件已有 3D 本体。\n\n「拉伸为零件本体」会把这个草图当作新的整体外形，原来的法兰外形会被替换掉。\n\n' +
+          '想保留原零件做混合设计：点取消 → 用「拉伸凸台」加料，或「拉伸切除」去料。\n\n' +
+          '仍要替换整个本体吗？',
+      );
+      if (!ok) return;
+    }
     const thick = Math.max(2, round1(extrudeBodyThickness || 20));
     // 尊重用户意愿：从空白草图拉伸实体时，默认不强行套外扩毛坯和飞面；仅保留已设置的毛坯偏移
     const keepStock = part.has_stock === true;
@@ -1909,7 +1921,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
             onClick: () => handleExtrudeBoss([ent]),
           },
         );
-        if (ent.kind === 'rect' || ent.kind === 'circle' || ent.kind === 'polygon') {
+        if (!hasExistingBody && (ent.kind === 'rect' || ent.kind === 'circle' || ent.kind === 'polygon')) {
           items.push({
             id: 'ext_body',
             label: `拉伸为零件本体（厚 ${extrudeBodyThickness}mm）`,
@@ -4076,7 +4088,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                     <span>拉伸凸台</span>
                   </button>
                 </div>
-                {(selectedEntity.kind === 'rect' ||
+                {!hasExistingBody && (selectedEntity.kind === 'rect' ||
                   selectedEntity.kind === 'circle' ||
                   selectedEntity.kind === 'polygon' ||
                   selectedEntity.kind === 'slot' ||
@@ -4100,6 +4112,12 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                       <Box className="w-3 h-3" />
                       <span>拉伸为零件本体</span>
                     </button>
+                  </div>
+                )}
+                {hasExistingBody && (
+                  <div className="mt-1.5 rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-[10.5px] leading-relaxed text-amber-800">
+                    当前已有 3D 本体 → 混合设计请用上面「拉伸凸台」<b>加料（并集）</b> 或「拉伸切除」<b>去料（差集）</b>，会保留原法兰；
+                    「拉伸为零件本体」会覆盖原外形，已隐藏（如需重新做本体请用「空白草图起步」）。
                   </div>
                 )}
                 {selectedEntity.kind === 'polygon' && (

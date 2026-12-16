@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -781,6 +782,49 @@ class TestAutoContourAllShapes(unittest.TestCase):
         }).json()
         self.assertTrue(res["can_export"])
         self.assertFalse(any(o["op_type"] == "contour_finish" for o in res["operations"]))
+
+
+class TestCircularContourClearsStockCorners(unittest.TestCase):
+    def test_circular_flange_clears_rectangular_stock_corners(self) -> None:
+        part = {
+            "id": "p", "name": "圆形法兰", "source": "preset", "part_shape": "circular",
+            "length_x": 100, "width_y": 100, "thickness_z": 18,
+            "stock_shape": "rectangular", "stock_x": 100, "stock_y": 100, "stock_z": 19,
+            "stock_top_allowance": 1, "origin_mode": "top_center",
+            "material_id": "a3_steel", "dimensions_verified": True,
+            "features": [
+                {"id": "f_top", "name": "顶面飞面", "type": "top_face", "x": 50, "y": 50,
+                 "length": 100, "width": 100, "depth": 1},
+                {"id": "f_h1", "name": "中心孔", "type": "hole", "x": 50, "y": 50,
+                 "diameter": 28, "depth": 18, "through": True, "hole_strategy": "helical_bore"},
+            ],
+        }
+        res = TestClient(app).post("/api/plan", json={
+            "part": part, "machine_id": "mitsubishi_m70_manual", "include_flip_setup": False,
+        }).json()
+        op = next(o for o in res["operations"] if o["op_type"] == "contour_finish")
+        r = op["tool_diameter"] / 2.0
+        segs = [s for s in res["toolpath_segments"] if s["op_id"] == op["id"] and s["kind"] != "rapid"]
+        # 采样所有外轮廓刀路段（含圆弧），确认方毛坯的角点落在刀具半径内
+        pts: list[tuple[float, float]] = []
+        for s in segs:
+            if "arc" in s["kind"] and s.get("i") is not None:
+                cx, cy = s["x1"] + s["i"], s["y1"] + s["j"]
+                rad = math.hypot(s["i"], s["j"])
+                a1 = math.atan2(s["y1"] - cy, s["x1"] - cx)
+                a2 = math.atan2(s["y2"] - cy, s["x2"] - cx)
+                sweep = a2 - a1
+                if s["kind"] == "arc_ccw":
+                    if sweep <= 1e-5:
+                        sweep += 2 * math.pi
+                elif sweep >= -1e-5:
+                    sweep -= 2 * math.pi
+                pts.extend((cx + rad * math.cos(a1 + sweep * t / 24), cy + rad * math.sin(a1 + sweep * t / 24)) for t in range(25))
+            else:
+                pts.extend((s["x1"] + (s["x2"] - s["x1"]) * t / 12, s["y1"] + (s["y2"] - s["y1"]) * t / 12) for t in range(13))
+        for corner in [(49.5, 49.5), (-49.5, 49.5), (49.5, -49.5), (-49.5, -49.5)]:
+            md = min(math.hypot(corner[0] - x, corner[1] - y) for x, y in pts)
+            self.assertLessEqual(md, r + 0.1, f"方毛坯角点 {corner} 未被半径 {r} 的刀路覆盖：最近 {md:.2f}mm")
 
 
 if __name__ == "__main__":

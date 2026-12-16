@@ -2259,19 +2259,39 @@ def _build_operation_toolpath(
     layers = max(1, math.ceil(abs(z_bottom) / ap))
 
     if part.part_shape == "circular":
-        # 真正的圆形外轮廓：原生 G02（M03 顺铣外圆 / M04 逆铣外圆）或 G03 整圆走刀！
+        # 真正的圆形外轮廓：先用同心圆向外清掉方毛坯四角的余料，再 G02/G03 整圆精修！
         part_rad = min(part.length_x, part.width_y) / 2.0
         rough_rad = part_rad + r + wall_al
         fin_rad = part_rad + r
-        entry_x = cx + rough_rad + d * 0.8
-        add_seg("rapid", (entry_x, cy, safe_z), (entry_x, cy, 2.0))
-        for li in range(1, layers + 1):
-            z = max(z_bottom, -li * ap)
-            add_seg("plunge", (entry_x, cy, 2.0 if li == 1 else max(z_bottom, -(li - 1) * ap)), (entry_x, cy, z))
-            add_seg("cut", (entry_x, cy, z), (cx + rough_rad, cy, z), feed=feed_lead_in, pass_role="lead_in")
-            emit_full_circle(cx, cy, rough_rad, z, z, ccw=ccw_outer, feed=feed_rough, pass_role="rough")
-            add_seg("cut", (cx + rough_rad, cy, z), (entry_x, cy, z), feed=feed_lead_in, pass_role="lead_in")
-        add_seg("rapid", (entry_x, cy, z_bottom), (entry_x, cy, safe_z))
+
+        # 外圈余料清除圈：方毛坯四角离圆心最远；从外圈往里按步距铺满同心圆，避免只切一圈、四角留大块
+        rough_radii = [rough_rad]
+        if part.has_stock is not False:
+            _stock_corner = math.hypot(
+                max(part.length_x / 2.0, part.stock_x / 2.0),
+                max(part.width_y / 2.0, part.stock_y / 2.0),
+            )
+            _outer_r = _stock_corner - r + 0.5
+            _rr = _outer_r
+            _step = max(0.5, ae * 0.9)
+            while _rr > rough_rad + max(0.2, _step * 0.8) and len(rough_radii) < 30:
+                rough_radii.append(round(_rr, 3))
+                _rr -= _step
+        rough_radii = sorted(set(round(x, 3) for x in rough_radii), reverse=True)
+
+        _cur_sx, _cur_sy = start_xy[0], start_xy[1]
+        for rr in rough_radii:
+            entry_x = cx + rr + d * 0.8
+            add_seg("rapid", (_cur_sx, _cur_sy, safe_z), (entry_x, cy, safe_z))
+            add_seg("rapid", (entry_x, cy, safe_z), (entry_x, cy, 2.0))
+            for li in range(1, layers + 1):
+                z = max(z_bottom, -li * ap)
+                add_seg("plunge", (entry_x, cy, 2.0 if li == 1 else max(z_bottom, -(li - 1) * ap)), (entry_x, cy, z))
+                add_seg("cut", (entry_x, cy, z), (cx + rr, cy, z), feed=feed_lead_in, pass_role="lead_in")
+                emit_full_circle(cx, cy, rr, z, z, ccw=ccw_outer, feed=feed_rough, pass_role="rough")
+                add_seg("cut", (cx + rr, cy, z), (entry_x, cy, z), feed=feed_lead_in, pass_role="lead_in")
+            add_seg("rapid", (entry_x, cy, z_bottom), (entry_x, cy, safe_z))
+            _cur_sx, _cur_sy = entry_x, cy
 
         if op.anti_witness_mark:
             arc_r = min(3.0, d * 0.5)
@@ -2598,6 +2618,7 @@ def generate_operations_and_toolpaths(
             or part.stock_y > part.width_y + 0.05
         )
     )
+    # 只认启用的 contour；若手动 contour 被禁用，仍要保底自动补外轮廓（否则 can_export=true 但外形没切出）
     if _needs_outer_contour and not any(f.type == "contour" for f in raw_active):
         raw_active.append(
             FeatureItem(
