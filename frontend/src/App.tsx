@@ -54,6 +54,7 @@ const DEFAULT_AI_CONFIG: AIProviderConfig = {
   api_key: '',
   model: 'deepseek-flash',
   temperature: 0.15,
+  reasoning_effort: 'high',
 };
 
 const WORKSPACE_STORAGE_KEY = 'aicnc_workspace_v3';
@@ -151,6 +152,7 @@ function applyPatchesToPart(basePart: PartModel, patches: FeaturePatch[]): PartM
 
   for (const patch of patches) {
     const scope = patch.target_scope ?? (patch.feature_id === '__part__' ? 'part' : 'feature');
+    if (scope === 'override') continue;  // 工艺参数覆盖单独写入 overrides，不参与几何 patch
     if (scope === 'part') {
       if (patch.field === 'corner_fillets' && patch.new_value && typeof patch.new_value === 'object') {
         nextPart.corner_fillets = {
@@ -503,7 +505,7 @@ export default function App() {
     const timer = window.setTimeout(() => {
       try {
         const partToSave: PartModel =
-          part.custom_mesh_positions && part.custom_mesh_positions.length > 60000
+          part.custom_mesh_positions && part.custom_mesh_positions.length > 300000
             ? { ...part, custom_mesh_positions: null }
             : part;
         const snapshot: SavedWorkspace = {
@@ -1227,6 +1229,8 @@ export default function App() {
         ai_config: aiConfig,
         chat_history: chatHistoryTurns,
         recent_actions: recentActionsRef.current.slice(-10),
+        current_overrides: overrides,
+        current_operations: plan?.operations ?? [],
       });
 
       appendAIMessage({
@@ -1255,7 +1259,11 @@ export default function App() {
         const deletedIds = new Set(
           res.patches.filter((p) => p.target_scope === 'delete_feature').map((p) => p.feature_id),
         );
-        updatePartWithHistory((cur) => applyPatchesToPart(cur, res.patches), `AI修改：${compact}`);
+        const partPatches = res.patches.filter((p) => p.target_scope !== 'override');
+        if (partPatches.length > 0) {
+          updatePartWithHistory((cur) => applyPatchesToPart(cur, partPatches), `AI修改：${compact}`);
+        }
+        applyOverridePatches(res.patches);
         if (deletedIds.size > 0) {
           setSelectedFeatureIds((prev) => prev.filter((id) => !deletedIds.has(id)));
           setSelectedGeomRefs((prev) =>
@@ -1292,13 +1300,30 @@ export default function App() {
     }
   };
 
+  const applyOverridePatches = (patches: FeaturePatch[]) => {
+    const ovPatches = patches.filter((p) => p.target_scope === 'override');
+    if (ovPatches.length === 0) return;
+    setOverrides((prev) => {
+      const map = new Map(prev.map((o) => [o.feature_id, o]));
+      for (const p of ovPatches) {
+        const cur = map.get(p.feature_id) ?? { feature_id: p.feature_id };
+        map.set(p.feature_id, { ...cur, [p.field]: p.new_value } as unknown as OperationOverride);
+      }
+      return Array.from(map.values());
+    });
+  };
+
   const handleApplyPatches = (patches: FeaturePatch[]) => {
     if (!part || patches.length === 0) return;
     const compact = patches.slice(0, 2).map(formatPatchCompact).join(' · ');
     const deletedIds = new Set(
       patches.filter((p) => p.target_scope === 'delete_feature').map((p) => p.feature_id),
     );
-    updatePartWithHistory((cur) => applyPatchesToPart(cur, patches), `AI修改：${compact}`);
+    const partPatches = patches.filter((p) => p.target_scope !== 'override');
+    if (partPatches.length > 0) {
+      updatePartWithHistory((cur) => applyPatchesToPart(cur, partPatches), `AI修改：${compact}`);
+    }
+    applyOverridePatches(patches);
     if (deletedIds.size > 0) {
       setSelectedFeatureIds((prev) => prev.filter((id) => !deletedIds.has(id)));
       setSelectedGeomRefs((prev) =>

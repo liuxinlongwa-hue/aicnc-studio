@@ -277,6 +277,22 @@ def _sort_strokes_nearest(strokes: list[list[list[float]]]) -> list[list[list[fl
     return ordered
 
 
+def _chaikin_smooth_closed(pts: list[list[float]], iterations: int = 1) -> list[list[float]]:
+    """一次 Chaikin 割角平滑：消除矢量轮廓的像素锯齿，不改变闭合拓扑。"""
+    out = [list(p) for p in pts]
+    for _ in range(max(0, iterations)):
+        if len(out) < 3:
+            break
+        nxt: list[list[float]] = []
+        for i in range(len(out)):
+            a = out[i]
+            b = out[(i + 1) % len(out)]
+            nxt.append([round(a[0] * 0.75 + b[0] * 0.25, 3), round(a[1] * 0.75 + b[1] * 0.25, 3), a[2]])
+            nxt.append([round(a[0] * 0.25 + b[0] * 0.75, 3), round(a[1] * 0.25 + b[1] * 0.75, 3), a[2]])
+        out = nxt
+    return out
+
+
 def _contours_to_world_strokes(
     binary_u8: np.ndarray,
     w_mm: float,
@@ -320,6 +336,8 @@ def _contours_to_world_strokes(
         # 闭合真实轮廓曲线
         if len(pts) >= 3 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) > 0.05:
             pts.append(list(pts[0]))
+        if len(pts) >= 5:
+            pts = _chaikin_smooth_closed(pts[:-1], 1) + [list(pts[0])]
         if len(pts) >= 2:
             strokes.append(pts)
 
@@ -538,8 +556,8 @@ def process_image_to_engrave_strokes(
 
     if mode == "relief_raster":
         # 高精度 3D 浮雕：提升采样分辨率并做保边滤波 + Z 剖面压缩
-        cols = min(120, max(48, int(w_mm * 2.2)))
-        rows = min(84, max(32, int(h_mm * 1.6)))
+        cols = min(200, max(64, int(w_mm * 3.2)))
+        rows = min(132, max(40, int(h_mm * 2.2)))
         small = img.resize((cols, rows), Image.Resampling.LANCZOS)
         gray = np.array(small, dtype=np.uint8)
         if HAS_CV2 and cv2 is not None:
@@ -571,7 +589,7 @@ def process_image_to_engrave_strokes(
 
     # line_trace：基于 OpenCV 的真实矢量曲线追踪（Logo / 线稿 / 照片素描）
     if HAS_CV2 and cv2 is not None:
-        max_side = 512
+        max_side = 768
         if orig_w >= orig_h:
             proc_w = min(max_side, max(240, orig_w))
             proc_h = max(64, int(round(proc_w / max(0.1, aspect))))
@@ -601,8 +619,8 @@ def process_image_to_engrave_strokes(
                 w_mm,
                 h_mm,
                 -depth,
-                eps_mm=max(0.08, min(0.22, w_mm * 0.0025)),
-                max_strokes=280,
+                eps_mm=max(0.06, min(0.18, w_mm * 0.0022)),
+                max_strokes=420,
                 min_perimeter_px=10.0,
             )
             style_tag = "OpenCV 矢量轮廓追踪 (Logo/线稿)"
@@ -623,8 +641,8 @@ def process_image_to_engrave_strokes(
                 w_mm,
                 h_mm,
                 -depth,
-                eps_mm=max(0.10, min(0.26, w_mm * 0.003)),
-                max_strokes=320,
+                eps_mm=max(0.08, min(0.22, w_mm * 0.0026)),
+                max_strokes=480,
                 min_perimeter_px=14.0,
             )
             style_tag = "OpenCV Canny 素描矢量追踪 (照片/复杂图)"

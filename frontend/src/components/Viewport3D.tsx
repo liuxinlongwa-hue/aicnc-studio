@@ -1851,10 +1851,12 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         const hh = f.width / 2;
         if (f.polygon_points && f.polygon_points.length >= 3) {
           // 多边形/圆弧槽：将各顶点安全收敛至 baseShape 内轮廓内侧，防止顶边倒圆角内缩导致 Earcut 掏空静默失效
-          const minSafeX = coreInsetL + 0.35;
-          const maxSafeX = lx - coreInsetR - 0.35;
-          const minSafeY = coreInsetF + 0.35;
-          const maxSafeY = ly - coreInsetB - 0.35;
+          // 贯通槽必须一直画到工件边缘（只留 0.05mm 防 Earcut 退化），普通槽仍留 0.35mm 安全边
+          const clampMargin = f.span_axis ? 0.05 : 0.35;
+          const minSafeX = coreInsetL + clampMargin;
+          const maxSafeX = lx - coreInsetR - clampMargin;
+          const minSafeY = coreInsetF + clampMargin;
+          const maxSafeY = ly - coreInsetB - clampMargin;
           if (maxSafeX <= minSafeX + 1 || maxSafeY <= minSafeY + 1) continue;
           const clampedPts = f.polygon_points.map(([px, py]) => [
             Math.max(minSafeX, Math.min(maxSafeX, px)),

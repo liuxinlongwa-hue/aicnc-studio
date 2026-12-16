@@ -10,6 +10,7 @@ import type {
   MachineOverride,
   MachineProfile,
   OperationOverride,
+  OperationPlan,
   PartModel,
   PlanResponse,
   PresetsResponse,
@@ -135,6 +136,8 @@ export function reviewFeaturesWithAI(payload: {
   ai_config: AIProviderConfig;
   chat_history?: AIChatTurn[];
   recent_actions?: string[];
+  current_overrides?: OperationOverride[];
+  current_operations?: OperationPlan[];
 }): Promise<FeatureReviewResponse> {
   return requestJson<FeatureReviewResponse>(`${API_BASE}/ai/review-features`, {
     method: 'POST',

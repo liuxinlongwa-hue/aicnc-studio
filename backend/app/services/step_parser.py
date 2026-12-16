@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-import math
 import os
 import re
 import struct
 import tempfile
 from typing import Optional
+
+import numpy as np
 
 from app.models.schemas import FeatureItem, PartModel
 
@@ -73,9 +74,10 @@ def parse_uploaded_3d_model(filename: str, content: bytes) -> tuple[PartModel, l
             lx, ly, lz = bbox
             notes.append(f"已从 STEP 坐标提取外轮廓尺寸：{lx:.1f} × {ly:.1f} × {lz:.1f} mm。")
 
-    lx = max(20.0, round(lx, 1))
-    ly = max(20.0, round(ly, 1))
-    lz = max(5.0, round(lz, 1))
+    # 3D 打印件往往很薄（0.8~3mm）；旧版把 lz 强行抬到 5mm，会让仿真/刀路深度和原始网格不一致
+    lx = max(1.0, round(lx, 2))
+    ly = max(1.0, round(ly, 2))
+    lz = max(0.5, round(lz, 2))
     part_name = filename.rsplit(".", 1)[0]
 
     part = PartModel(
@@ -96,7 +98,7 @@ def parse_uploaded_3d_model(filename: str, content: bytes) -> tuple[PartModel, l
         custom_mesh_positions=mesh_positions,
         features=[
             FeatureItem(id="f_top", name="顶面飞面找平", type="top_face", x=lx / 2.0, y=ly / 2.0, length=lx, width=ly, depth=1.0),
-            FeatureItem(id="f_contour", name="外轮廓精修", type="contour", x=lx / 2.0, y=ly / 2.0, length=lx, width=ly, depth=round(max(4.0, lz - 4.0), 1), corner_radius=3.0, use_cutter_comp=True),
+            FeatureItem(id="f_contour", name="外轮廓精修", type="contour", x=lx / 2.0, y=ly / 2.0, length=lx, width=ly, depth=round(max(0.3, min(lz, max(4.0, lz - 4.0))), 2), corner_radius=3.0, use_cutter_comp=True),
         ],
     )
     return part, notes
@@ -145,7 +147,7 @@ def _parse_step_with_ocp(filename: str, content: bytes) -> Optional[tuple[PartMo
         xmin, ymin, zmin, xmax, ymax, zmax = _ocp_bbox_bounds(bbox)
         lx = max(5.0, round(xmax - xmin, 2))
         ly = max(5.0, round(ymax - ymin, 2))
-        lz = max(2.0, round(zmax - zmin, 2))
+        lz = max(0.5, round(zmax - zmin, 2))
 
         # 2. 遍历 B-Rep 拓扑面：识别竖直圆柱孔 & 内部水平台阶/型腔面
         raw_holes: list[tuple[float, float, float, float, bool]] = []
@@ -686,41 +688,73 @@ def build_step_bytes_from_part(part: PartModel) -> Optional[bytes]:
                 pass
 
 
+def _simplify_stl_triangles(tri: "np.ndarray", max_triangles: int = 30000) -> "np.ndarray":
+    """均匀顶点聚类简化 STL 三角网：按空间格聚合顶点，避免逐三角形抽样造成的破碎噪声。
+
+    旧的实现按 step=tri_count//12000 逐个抽样三角形，会把 21 万面的 STL 抽成互不相连的
+    随机三角面（用户看到的就是“很花哨、很乱”）。这里用网格聚类简化，保留闭合的连续表面。
+    """
+    flat = tri.reshape(-1, 3)
+    low = flat.min(axis=0)
+    high = flat.max(axis=0)
+    diag = float(np.linalg.norm(high - low)) or 1.0
+    chosen = None
+    # 从最细网格往粗网格找：取“简化后仍不超过上限”的最高保真方案，避免一上来就粗到没法看
+    for grid in (1024, 768, 512, 384, 256, 192, 128, 96, 64, 48, 36, 24):
+        cell = diag / float(grid)
+        key = np.floor((flat - low) / cell).astype(np.int64)
+        _, inverse = np.unique(key, axis=0, return_inverse=True)
+        cl = inverse.reshape(-1, 3)
+        good = (cl[:, 0] != cl[:, 1]) & (cl[:, 1] != cl[:, 2]) & (cl[:, 0] != cl[:, 2])
+        chosen = (inverse, cl, good)
+        if int(good.sum()) <= max_triangles:
+            break
+    assert chosen is not None
+    inverse, cl, good = chosen
+    n = int(inverse.max()) + 1
+    sums = np.zeros((n, 3), dtype=np.float64)
+    np.add.at(sums, inverse, flat)
+    counts = np.bincount(inverse, minlength=n).astype(np.float64)
+    reps = sums / np.maximum(counts[:, None], 1.0)
+    sel = cl[good]
+    if len(sel) == 0:
+        return tri
+    return reps[sel.reshape(-1)].reshape(-1, 3)
+
+
 def _parse_stl_mesh_and_bbox(content: bytes) -> Optional[tuple[float, float, float, list[float]]]:
-    verts_raw: list[tuple[float, float, float]] = []
+    tri: Optional["np.ndarray"] = None
     if len(content) >= 84:
         tri_count = struct.unpack("<I", content[80:84])[0]
-        if 0 < tri_count < 2_000_000 and len(content) == 84 + tri_count * 50:
-            offset = 84
-            step = max(1, tri_count // 12000)
-            for i in range(0, tri_count, step):
-                base = offset + i * 50 + 12
-                for v_idx in range(3):
-                    vx, vy, vz = struct.unpack("<fff", content[base + v_idx * 12 : base + (v_idx + 1) * 12])
-                    if math.isfinite(vx) and math.isfinite(vy) and math.isfinite(vz):
-                        verts_raw.append((vx, vy, vz))
-    if not verts_raw:
+        if 0 < tri_count <= 2_000_000 and len(content) == 84 + tri_count * 50:
+            dtype = np.dtype([("normal", "<f4", (3,)), ("vertices", "<f4", (3, 3)), ("attr", "<u2")])
+            if dtype.itemsize == 50:
+                arr = np.frombuffer(content, dtype=dtype, count=tri_count, offset=84)
+                verts = arr["vertices"].reshape(-1, 3).astype(np.float64)
+                verts = verts[np.isfinite(verts).all(axis=1)]
+                if len(verts) >= 3:
+                    tri = verts[: len(verts) // 3 * 3].reshape(-1, 3, 3)
+    if tri is None:
         text = content.decode("utf-8", errors="ignore")
         matches = re.findall(
             r"vertex\s+([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)\s+([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)\s+([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)",
             text,
         )
-        for m in matches[:36000]:
-            verts_raw.append((float(m[0]), float(m[1]), float(m[2])))
-    if not verts_raw:
+        if matches:
+            vv = np.array(matches, dtype=np.float64).reshape(-1, 3)
+            vv = vv[np.isfinite(vv).all(axis=1)]
+            if len(vv) >= 3:
+                tri = vv[: len(vv) // 3 * 3].reshape(-1, 3, 3)
+    if tri is None or len(tri) == 0:
         return None
 
-    xs = [v[0] for v in verts_raw]
-    ys = [v[1] for v in verts_raw]
-    zs = [v[2] for v in verts_raw]
-    xmin, xmax = min(xs), max(xs)
-    ymin, ymax = min(ys), max(ys)
-    zmin, zmax = min(zs), max(zs)
-
-    positions: list[float] = []
-    for vx, vy, vz in verts_raw:
-        positions.extend([round(vx - xmin, 3), round(vy - ymin, 3), round(vz - zmax, 3)])
-    return (xmax - xmin, ymax - ymin, zmax - zmin, positions)
+    flat = tri.reshape(-1, 3)
+    xmin, ymin, zmin = flat.min(axis=0)
+    xmax, ymax, zmax = flat.max(axis=0)
+    if len(tri) > 30000:
+        tri = _simplify_stl_triangles(tri, 30000)
+    positions = (tri.reshape(-1, 3) - np.array([xmin, ymin, zmax])).round(3).ravel().tolist()
+    return (float(xmax - xmin), float(ymax - ymin), float(zmax - zmin), positions)
 
 
 def _parse_step_cartesian_bbox(content: bytes) -> Optional[tuple[float, float, float]]:

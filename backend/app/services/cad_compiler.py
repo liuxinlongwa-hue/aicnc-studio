@@ -281,6 +281,41 @@ def _dedupe_poly(pts: list[list[float]], tol: float = 0.05) -> list[list[float]]
     return clean
 
 
+def _clip_polygon_to_rect(points: list[list[float]], lx: float, ly: float) -> list[list[float]]:
+    """Sutherland–Hodgman：把任意多边形裁剪到 [0,lx]×[0,ly] 的工件矩形内。"""
+    pts = [(float(p[0]), float(p[1])) for p in (points or [])]
+
+    def _clip(pts_in, inside, intersect):
+        if not pts_in:
+            return []
+        out: list[tuple[float, float]] = []
+        prev = pts_in[-1]
+        prev_in = inside(prev)
+        for cur in pts_in:
+            cur_in = inside(cur)
+            if cur_in:
+                if not prev_in:
+                    out.append(intersect(prev, cur))
+                out.append(cur)
+            elif prev_in:
+                out.append(intersect(prev, cur))
+            prev, prev_in = cur, cur_in
+        return out
+
+    def _ix(xv: float):
+        return lambda a, b: (xv, a[1] + (b[1] - a[1]) * ((xv - a[0]) / (b[0] - a[0]) if b[0] != a[0] else 0.0))
+
+    def _iy(yv: float):
+        return lambda a, b: (a[0] + (b[0] - a[0]) * ((yv - a[1]) / (b[1] - a[1]) if b[1] != a[1] else 0.0), yv)
+
+    pts = _clip(pts, lambda p: p[0] >= 0.0, _ix(0.0))
+    pts = _clip(pts, lambda p: p[0] <= lx, _ix(lx))
+    pts = _clip(pts, lambda p: p[1] >= 0.0, _iy(0.0))
+    pts = _clip(pts, lambda p: p[1] <= ly, _iy(ly))
+    out = [[round(p[0], 2), round(p[1], 2)] for p in pts]
+    return _dedupe_poly(out)
+
+
 def _expand_pattern_positions(
     spec: dict[str, Any],
     lx: float,
@@ -341,8 +376,15 @@ def _expand_pattern_positions(
 
     if pkind == "linear":
         count = max(1, min(20, int(pat.get("count", 2))))
-        spacing = float(pat.get("spacing", 24.0))
         ang_deg = float(pat.get("angle_deg", 0.0))
+        if pat.get("spread") or pat.get("distribute"):
+            # 多槽等距铺满：自动在槽的垂直方向按可用长度均分（无需 AI 手算 spacing）
+            margin = max(0.0, float(pat.get("margin", 8.0)))
+            sin_a = abs(math.sin(math.radians(ang_deg)))
+            avail = (ly if sin_a >= 0.5 else lx) - 2.0 * margin
+            spacing = max(2.0, avail / max(1, count - 1)) if count > 1 else 0.0
+        else:
+            spacing = float(pat.get("spacing", 24.0))
         ang = math.radians(ang_deg)
         out = []
         for i in range(count):
@@ -598,6 +640,50 @@ def compile_parametric_spec(
         if shape == "slot":
             sl = max(6.0, float(spec.get("length", 30.0)))
             sw = max(2.0, float(spec.get("width", 8.0)))
+            span_axis = str(spec.get("span_axis") or "").lower().strip()
+            if span_axis in ("horizontal", "full_x", "through_x"):
+                span_axis = "x"
+            elif span_axis in ("vertical", "full_y", "through_y"):
+                span_axis = "y"
+            if span_axis in ("x", "y") and action != "boss":
+                # 贯通槽：横贯整件、两端开口。先用「超长跑道形」生成圆形端帽，再裁剪到工件边界，
+                # 并给出贯穿中心线让 CAM 按真实槽宽两侧偏置走刀（不能只做中间一段！）
+                if span_axis == "x":
+                    sw = min(sw, max(2.0, ly - 2.0))
+                    py = min(max(py, sw / 2.0 + 0.1), max(sw / 2.0 + 0.1, ly - sw / 2.0 - 0.1))
+                    raw_poly = build_rotated_slot_polygon(lx / 2.0, py, lx + sw, sw, 0.0)
+                    poly = _clip_polygon_to_rect(raw_poly, lx, ly)
+                    stroke = [[0.0, round(py, 2), 0.0], [round(lx, 2), round(py, 2), 0.0]]
+                    fx_costume, fy_costume = round(lx / 2.0, 2), round(py, 2)
+                    fl_costume = round(lx, 2)
+                else:
+                    sw = min(sw, max(2.0, lx - 2.0))
+                    px = min(max(px, sw / 2.0 + 0.1), max(sw / 2.0 + 0.1, lx - sw / 2.0 - 0.1))
+                    raw_poly = build_rotated_slot_polygon(px, ly / 2.0, ly + sw, sw, 90.0)
+                    poly = _clip_polygon_to_rect(raw_poly, lx, ly)
+                    stroke = [[round(px, 2), 0.0, 0.0], [round(px, 2), round(ly, 2), 0.0]]
+                    fx_costume, fy_costume = round(px, 2), round(ly / 2.0, 2)
+                    fl_costume = round(ly, 2)
+                created.append(
+                    FeatureItem(
+                        id=fid,
+                        name=(base_name or ("X轴贯通槽" if span_axis == "x" else "Y轴贯通槽") + f" 宽{sw:g}") + suffix,
+                        type="slot",
+                        x=fx_costume,
+                        y=fy_costume,
+                        length=fl_costume,
+                        width=round(sw, 2),
+                        depth=round(min(lz, depth), 2),
+                        through=depth >= lz - 0.3,
+                        span_axis=span_axis,  # type: ignore[arg-type]
+                        corner_radius=round(sw / 2.0, 2),
+                        slot_strategy="linear_ramp",
+                        polygon_points=poly,
+                        engrave_strokes=[stroke],
+                        notes=notes or f"{span_axis.upper()} 轴贯通槽：两端开口，横贯 {fl_costume:g}mm",
+                    )
+                )
+                continue
             if abs(rot_deg % 180.0) > 1.0:
                 pts = build_rotated_slot_polygon(px, py, sl, sw, rot_deg)
                 rad = math.radians(rot_deg)
@@ -817,6 +903,25 @@ def apply_atomic_operations(
                     f.thread_spec = ts if ts in METRIC_TAP_DRILL_MM else None
                     if f.thread_spec:
                         f.diameter = METRIC_TAP_DRILL_MM[f.thread_spec]
+                if op.get("length") is not None:
+                    f.length = max(0.5, round(float(op["length"]), 2))
+                if op.get("width") is not None:
+                    f.width = max(0.5, round(float(op["width"]), 2))
+                if op.get("corner_radius") is not None:
+                    f.corner_radius = max(0.0, round(float(op["corner_radius"]), 2))
+                if op.get("hole_strategy") in ("auto", "peck_drill", "helical_bore"):
+                    f.hole_strategy = op["hole_strategy"]
+                if op.get("cut_direction") in ("auto", "climb", "conventional"):
+                    f.cut_direction = op["cut_direction"]
+                if op.get("slot_strategy") in ("auto", "trochoidal", "linear_ramp"):
+                    f.slot_strategy = op["slot_strategy"]
+                for _bf in ("anti_witness_mark", "spring_pass", "use_cutter_comp", "enabled"):
+                    if op.get(_bf) is not None:
+                        setattr(f, _bf, bool(op[_bf]))
+                if op.get("engrave_text") is not None:
+                    f.engrave_text = str(op["engrave_text"])
+                if op.get("engrave_font_size") is not None:
+                    f.engrave_font_size = max(3.0, round(float(op["engrave_font_size"]), 2))
                 matched += 1
             if matched:
                 logs.append(f"已局部更新 {matched} 个特征")
@@ -835,6 +940,52 @@ def apply_atomic_operations(
             removed = before - len(part.features)
             if removed:
                 logs.append(f"已移除 {removed} 个特征")
+
+        elif kind in ("duplicate_feature", "array_feature", "mirror_feature"):
+            # 复制 / 线性阵列 / 镜像现有特征（AI 建模缺失的常用操作）
+            fid = str(op.get("feature_id") or "")
+            src = next((f for f in part.features if f.id == fid), None)
+            if src is None:
+                continue
+            count = max(1, min(20, int(op.get("count", 2) if kind != "duplicate_feature" else 1)))
+            if kind == "mirror_feature":
+                axis = str(op.get("axis") or "x").lower()
+                count = 1
+            copies: list[FeatureItem] = []
+            for ci in range(1, count + 1):
+                if kind == "duplicate_feature":
+                    dx = float(op.get("dx", 12.0)); dy = float(op.get("dy", 0.0))
+                    nx, ny = src.x + dx, src.y + dy
+                elif kind == "array_feature":
+                    dx = float(op.get("dx", 0.0)); dy = float(op.get("dy", 0.0))
+                    if op.get("spacing") is not None:
+                        ang = math.radians(float(op.get("angle_deg", 0.0)))
+                        sp = float(op["spacing"])
+                        dx, dy = sp * math.cos(ang), sp * math.sin(ang)
+                    nx, ny = src.x + dx * ci, src.y + dy * ci
+                else:
+                    axis = str(op.get("axis") or "x").lower()
+                    nx = part.length_x - src.x if axis in ("x", "both") else src.x
+                    ny = part.width_y - src.y if axis in ("y", "both") else src.y
+                cp = src.model_copy(deep=True)
+                cp.id = f"{src.id}_{kind[:3]}{ci}"
+                cp.name = f"{src.name} 副本{ci}"
+                if cp.polygon_points:
+                    if kind == "mirror_feature":
+                        axis = str(op.get("axis") or "x").lower()
+                        cp.polygon_points = [[round((part.length_x - q[0]) if axis in ("x", "both") else q[0], 2), round((part.width_y - q[1]) if axis in ("y", "both") else q[1], 2)] for q in cp.polygon_points]
+                    else:
+                        cp.polygon_points = [[round(q[0] + (nx - src.x), 2), round(q[1] + (ny - src.y), 2)] for q in cp.polygon_points]
+                if cp.engrave_strokes:
+                    if kind == "mirror_feature":
+                        axis = str(op.get("axis") or "x").lower()
+                        cp.engrave_strokes = [[[round((part.length_x - q[0]) if axis in ("x", "both") else q[0], 2), round((part.width_y - q[1]) if axis in ("y", "both") else q[1], 2), q[2]] for q in st] for st in cp.engrave_strokes]
+                    else:
+                        cp.engrave_strokes = [[[round(q[0] + (nx - src.x), 2), round(q[1] + (ny - src.y), 2), q[2]] for q in st] for st in cp.engrave_strokes]
+                cp.x, cp.y = round(nx, 2), round(ny, 2)
+                copies.append(cp)
+            part.features.extend(copies)
+            logs.append(f"已生成 {len(copies)} 个「{src.name}」副本")
 
     return part, logs
 

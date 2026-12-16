@@ -43,6 +43,7 @@ export interface FeatureItem {
   length?: number | null;
   depth: number;
   through: boolean;
+  span_axis?: 'x' | 'y' | null;
   corner_radius: number;
   hole_strategy: HoleStrategy;
   thread_spec?: string | null;
@@ -221,6 +222,7 @@ export interface AIProviderConfig {
   api_key: string;
   model: string;
   temperature: number;
+  reasoning_effort?: 'low' | 'medium' | 'high';
 }
 
 export interface ServerAIStatus {
@@ -229,6 +231,7 @@ export interface ServerAIStatus {
   base_url: string;
   model: string;
   masked_key: string;
+  reasoning_effort?: string;
 }
 
 export interface OperationOverride {
@@ -435,7 +438,7 @@ export interface HistorySnapshot {
 }
 
 export interface FeaturePatch {
-  target_scope?: 'feature' | 'part' | 'add_feature' | 'delete_feature';
+  target_scope?: 'feature' | 'part' | 'add_feature' | 'delete_feature' | 'override';
   feature_id: string;
   feature_name: string;
   field: string;

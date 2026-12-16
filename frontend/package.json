@@ -1,7 +1,7 @@
 {
   "name": "aicnc-studio-frontend",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173",
@@ -25,5 +25,33 @@
     "tailwindcss": "^3.4.16",
     "typescript": "^5.6.3",
     "vite": "^6.0.3"
-  }
+  },
+  "description": "智铣工坊 AICNC Studio — AI 三轴 CNC 编程与工艺审查系统 (FastAPI + React + Three.js)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/liuxinlongwa-hue/aicnc-studio.git"
+  },
+  "keywords": [
+    "cnc",
+    "cam",
+    "cad",
+    "cnc-programming",
+    "gcode",
+    "g-code",
+    "toolpath",
+    "machining",
+    "mitsubishi",
+    "fluidnc",
+    "fastapi",
+    "react",
+    "threejs",
+    "ai-agent",
+    "llm",
+    "opencascade",
+    "cadquery",
+    "step",
+    "stl",
+    "engraving"
+  ]
 }

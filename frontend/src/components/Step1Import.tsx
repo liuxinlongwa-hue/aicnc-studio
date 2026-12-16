@@ -99,6 +99,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
   const [busy, setBusy] = useState<'prompt' | 'image' | 'cad' | 'step' | 'engrave_img' | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [cadScriptNotes, setCadScriptNotes] = useState<string[]>([]);
+  const [dragActive, setDragActive] = useState(false);
 
   // 大白话 AI 多轮建模状态（支持直接修改与自然语言撤销）
   const [promptText, setPromptText] = useState('');
@@ -310,6 +311,10 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
   };
 
   const handleImageFile = async (file: File) => {
+    if (file.size > 60 * 1024 * 1024) {
+      setErrorMsg('图片超过 60MB，请压缩后再上传。');
+      return;
+    }
     setBusy('image');
     setErrorMsg('');
     try {
@@ -325,6 +330,10 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
   };
 
   const handleCadFile = async (file: File) => {
+    if (file.size > 120 * 1024 * 1024) {
+      setErrorMsg('3D 模型超过 120MB，请简化后再上传。');
+      return;
+    }
     setBusy('cad');
     setErrorMsg('');
     try {
@@ -429,8 +438,34 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
     onSelectFeature(newPocket.id);
   };
 
+  const handleDroppedFile = (file: File | null | undefined) => {
+    if (!file) return;
+    const nm = file.name.toLowerCase();
+    if (nm.endsWith('.step') || nm.endsWith('.stp') || nm.endsWith('.stl') || nm.endsWith('.igs') || nm.endsWith('.iges')) {
+      void handleCadFile(file);
+    } else if (file.type.startsWith('image/')) {
+      void handleImageFile(file);
+    } else {
+      setErrorMsg('仅支持图片、STEP/STP/STL 文件。');
+    }
+  };
+
   return (
-    <div className="space-y-3">
+    <div
+      className={'space-y-3 rounded-lg ' + (dragActive ? 'ring-2 ring-blue-400 bg-blue-50/40' : '')}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragActive(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragActive(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragActive(false);
+        handleDroppedFile(e.dataTransfer.files?.[0]);
+      }}
+    >
       {/* 紧凑工业分段切换栏（大白话建模 / 雕刻 / 图纸与STEP导入） */}
       <div
         id="tour-import-cards"
@@ -466,6 +501,20 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
       {errorMsg && (
         <div className="rounded-md border border-red-200 bg-red-50 px-2.5 py-2 text-[11px] text-red-800">
           {errorMsg}
+        </div>
+      )}
+
+      {dragActive && (
+        <div className="rounded-md border border-blue-300 bg-blue-50 px-2.5 py-2 text-[11px] text-blue-800">
+          松开即可上传：图片 → 图纸识图；.step / .stl → 导入 3D 模型
+        </div>
+      )}
+
+      {(busy === 'image' || busy === 'cad') && (
+        <div className="rounded-md border border-blue-200 bg-blue-50 px-2.5 py-2 text-[11px] text-blue-800">
+          {busy === 'image'
+            ? '正在上传图纸并请求 AI 识图，通常 10~60 秒，请不要重复点击…'
+            : '正在上传并解析 3D 模型，大文件可能要多等一会儿…'}
         </div>
       )}
 
@@ -1110,7 +1159,9 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                 {busy === 'image' ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImageIcon className="w-4 h-4" />}
               </div>
               <div className="min-w-0">
-                <div className="text-[11px] font-semibold text-slate-900 truncate">图纸 / 草图识图</div>
+                <div className="text-[11px] font-semibold text-slate-900 truncate">
+                  {busy === 'image' ? '正在识图…' : '图纸 / 草图识图'}
+                </div>
                 <div className="text-[10px] text-slate-500 truncate">多模态 AI 还原 3D</div>
               </div>
             </button>
@@ -1125,7 +1176,9 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                 {busy === 'cad' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileBox className="w-4 h-4" />}
               </div>
               <div className="min-w-0">
-                <div className="text-[11px] font-semibold text-slate-900 truncate">导入 3D 模型</div>
+                <div className="text-[11px] font-semibold text-slate-900 truncate">
+                  {busy === 'cad' ? '正在解析模型…' : '导入 3D 模型'}
+                </div>
                 <div className="text-[10px] text-slate-500 truncate">STEP / STP / STL</div>
               </div>
             </button>

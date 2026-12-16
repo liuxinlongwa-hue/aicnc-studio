@@ -377,6 +377,8 @@ async def ai_review_features(req: FeatureReviewRequest):
         ai_config=req.ai_config,
         chat_history=req.chat_history,
         recent_actions=req.recent_actions,
+        current_overrides=req.current_overrides,
+        current_operations=req.current_operations,
     )
 
 

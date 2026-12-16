@@ -54,6 +54,8 @@ class FeatureItem(BaseModel):
     length: Optional[float] = None
     depth: float = 0.0
     through: bool = False
+    # 贯通槽方向：x=从最左贯通到最右；y=从前边贯通到后边；None=普通封闭槽（沿长度方向默认 X）
+    span_axis: Optional[Literal["x", "y"]] = None
     # 型腔、槽、外轮廓的内/外 R 角半径 (mm)
     corner_radius: float = 0.0
     # 孔加工方式：auto / peck_drill / helical_bore
@@ -244,6 +246,8 @@ class AIProviderConfig(BaseModel):
     # 统一多模态模型（同时负责图纸识图与工艺审查修改，例如 DeepSeek 的 deepseek-flash）
     model: str = "deepseek-flash"
     temperature: float = 0.15
+    # 深度思考强度（DeepSeek 的 reasoning_effort；默认 high，避免默认 low 太快但太笨）
+    reasoning_effort: Literal["low", "medium", "high"] = "high"
 
 
 class MachineOverride(BaseModel):
@@ -466,10 +470,13 @@ class FeatureReviewRequest(BaseModel):
     ai_config: Optional[AIProviderConfig] = None
     chat_history: list[AIChatTurn] = Field(default_factory=list)
     recent_actions: list[str] = Field(default_factory=list)
+    # 当前用户已经设置的工艺覆盖参数，以及当前 plan 的工序参数（让 AI 能“在现有数值上改”）
+    current_overrides: list[OperationOverride] = Field(default_factory=list)
+    current_operations: list[dict] = Field(default_factory=list)
 
 
 class FeaturePatch(BaseModel):
-    target_scope: Literal["feature", "part", "add_feature", "delete_feature"] = "feature"
+    target_scope: Literal["feature", "part", "add_feature", "delete_feature", "override"] = "feature"
     feature_id: str
     feature_name: str
     field: str

@@ -209,6 +209,23 @@ export const AISettingsDialog: React.FC<AISettingsDialogProps> = ({
                 />
               </label>
             </div>
+            <label className="block">
+              <span className="text-[11px] text-slate-500">思考深度（DeepSeek reasoning_effort，默认高）</span>
+              <select
+                value={draft.reasoning_effort ?? 'high'}
+                onChange={(e) =>
+                  setDraft({ ...draft, reasoning_effort: e.target.value as AIProviderConfig['reasoning_effort'] })
+                }
+                className="mt-0.5 w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
+              >
+                <option value="high">高（默认 · 思考更充分，响应略慢）</option>
+                <option value="medium">中</option>
+                <option value="low">低（快，但更易犯低级错误）</option>
+              </select>
+              <span className="mt-1 block text-[10px] text-slate-500">
+                默认 high，避免为提速把几何理解降智；仅 DeepSeek 系列会随请求发送该参数。
+              </span>
+            </label>
           </div>
 
           {testRes && (
