@@ -98,8 +98,8 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
 
   const handleSaveNewMachine = () => {
     if (!onAddCustomMachine) return;
-    const isDesktop = newMachCtrl === 'fluidnc' || newMachCtrl === 'grbl' || newMachKw < 2.5;
-    const isAtc = newMachCtrl === 'mitsubishi_atc' || newMachCtrl === 'fanuc';
+    const isDesktop = newMachCtrl === 'fluidnc' || newMachCtrl === 'grbl' || newMachCtrl === 'mach3' || newMachKw < 2.5;
+    const isAtc = ['mitsubishi_atc', 'fanuc', 'haas', 'syntec'].includes(newMachCtrl);
     const spindleType: SpindleType = !isDesktop
       ? 'industrial_bt'
       : newMachRpm >= 12000
@@ -209,7 +209,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                   onChange={(e) => {
                     const c = e.target.value as ControllerType;
                     setNewMachCtrl(c);
-                    if (c === 'fluidnc' || c === 'grbl') {
+                    if (c === 'fluidnc' || c === 'grbl' || c === 'mach3') {
                       setNewMachKw(0.75);
                       setNewMachRpm(4500);
                     } else {
@@ -224,6 +224,10 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                   <option value="mitsubishi_m60_m70">三菱 M60/M70（无刀库）</option>
                   <option value="mitsubishi_atc">三菱 M70/M80（带刀库 ATC）</option>
                   <option value="fanuc">FANUC 0i-MF（带刀库 ATC）</option>
+                  <option value="haas">Haas VF-2（带刀库 ATC）</option>
+                  <option value="syntec">新代 Syntec 6M（带刀库 ATC）</option>
+                  <option value="linuxcnc">LinuxCNC（改造机）</option>
+                  <option value="mach3">Mach3（桌面改造）</option>
                 </select>
               </label>
             </div>

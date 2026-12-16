@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Download, Loader2, Pause, Play } from 'lucide-react';
+import { ChevronRight, Download, Loader2, Pause, Play } from 'lucide-react';
 import {
   exportRealStep,
   exportZipBundle,
@@ -1965,9 +1965,15 @@ export default function App() {
           {/* 底部超薄精密状态条 */}
           <div className="h-8 shrink-0 bg-[#f2f4f8] border-t border-[#d5dce6] px-3 flex items-center justify-between gap-2 text-[11px] text-slate-600 overflow-x-auto select-none">
             <div className="flex items-center gap-2.5 shrink-0">
-              <span className="whitespace-nowrap">
+              <button
+                type="button"
+                onClick={() => handleSelectTab(2)}
+                title="点击切换机床（跳转到「机床与毛坯」）"
+                className="whitespace-nowrap inline-flex items-center gap-0.5 rounded px-1 py-0.5 -mx-1 hover:bg-slate-200/80 hover:text-slate-900 transition-colors cursor-pointer group"
+              >
                 机床：<strong className="text-slate-900 font-medium">{plan?.machine.short_name ?? '—'}</strong>
-              </span>
+                <ChevronRight className="w-3 h-3 text-slate-400 group-hover:text-slate-700" />
+              </button>
               {effSpindleKw && (
                 <>
                   <span className="text-slate-300">|</span>
@@ -1975,9 +1981,15 @@ export default function App() {
                 </>
               )}
               <span className="text-slate-300">|</span>
-              <span className="whitespace-nowrap">
+              <button
+                type="button"
+                onClick={() => handleSelectTab(2)}
+                title="点击切换材料（跳转到「机床与毛坯」）"
+                className="whitespace-nowrap inline-flex items-center gap-0.5 rounded px-1 py-0.5 -mx-1 hover:bg-slate-200/80 hover:text-slate-900 transition-colors cursor-pointer group"
+              >
                 材料：<strong className="text-slate-900 font-medium">{plan?.material.name ?? '—'}</strong>
-              </span>
+                <ChevronRight className="w-3 h-3 text-slate-400 group-hover:text-slate-700" />
+              </button>
               <span className="text-slate-300 hidden md:inline">|</span>
               <span className="whitespace-nowrap hidden md:inline">
                 工序：<strong className="num-mono text-slate-900">{plan?.operations.length ?? 0}</strong> · 换刀{' '}
@@ -2025,13 +2037,19 @@ export default function App() {
         {/* 右侧精密属性检查器（沉稳冷灰底托起纯白卡片，高级简约层次分明） */}
         <aside className="w-[396px] xl:w-[444px] shrink-0 bg-[#e6ecf4] border-l border-[#cad4e2] flex flex-col min-h-0">
           {/* 阶段标题条（深石墨蓝呼应顶部工作站导航，视觉锚点极清晰） */}
-          <div className="h-9 px-3.5 border-b border-[#2d3545] bg-[#1f2633] flex items-center justify-between shrink-0">
-            <span className="text-[11.5px] font-semibold text-white tracking-wide">
-              {activeStepDef.title}
+          <div className="relative h-10 px-3.5 border-b border-[#2d3545] bg-[#1f2633] flex items-center gap-2.5 shrink-0">
+            <span className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#2563eb] via-[#3b82f6] to-transparent" />
+            <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-white/10 text-white text-[10px] font-semibold shrink-0">
+              {currentStep}/5
             </span>
-            <span className="text-[10.5px] text-slate-400 truncate max-w-[230px]">
-              {activeStepDef.shortDesc}
-            </span>
+            <div className="min-w-0 flex-1">
+              <div className="text-[12px] font-semibold text-white leading-tight tracking-wide truncate">
+                {activeStepDef.title}
+              </div>
+              <div className="text-[10px] text-slate-400 leading-tight truncate mt-0.5">
+                {activeStepDef.shortDesc}
+              </div>
+            </div>
           </div>
 
           <div className="flex-1 overflow-y-auto p-3.5">

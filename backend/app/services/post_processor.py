@@ -14,6 +14,23 @@ from app.models.schemas import (
 )
 
 
+def _controller_tag(machine: MachineProfile, atc: bool = False) -> str:
+    """控制器方言的短标签，用于文件名/注释，避免把非三菱控制器也写成 M70。"""
+    c = machine.controller
+    if c in ("mitsubishi_m60_m70", "mitsubishi_atc"):
+        return "M80_ATC" if atc else "M70"
+    return {
+        "fluidnc": "FluidNC",
+        "grbl": "GRBL",
+        "fanuc": "FANUC",
+        "haas": "HAAS",
+        "syntec": "SYNTEC",
+        "siemens_840d": "SIEMENS",
+        "linuxcnc": "LinuxCNC",
+        "mach3": "MACH3",
+    }.get(c, "CNC")
+
+
 def _fmt(v: float, force_dot: bool = True) -> str:
     """
     工业级坐标格式化（特别针对三菱 M60/M70）：
@@ -386,7 +403,7 @@ def _build_dry_run_trace_file(
 ) -> GCodeFileOutput:
     """生成 Z+5mm 贴近工件上方慢速走一圈外轮廓的试走描边核对程序（不开主轴、不切料，10秒肉眼核对异形毛坯对刀防撞）。"""
     force_dot = machine.controller not in ("fluidnc", "grbl")
-    safe_ctrl = "M70" if machine.controller not in ("fluidnc", "grbl") else "FluidNC"
+    safe_ctrl = _controller_tag(machine)
     lines = _build_header("O0001", "DRY-RUN Z+5MM BOUNDARY CHECK (NO SPINDLE)", machine, material, part, safe_z, work_rotation_deg)
     lines.append("( === 异形毛坯上机防撞试走：主轴不转，刀尖停在毛坯顶面上方 Z+5mm 慢速描一圈外形 === )")
     lines.append("( 请手握进给保持/急停，肉眼确认轨迹稳稳落在毛坯范围内且不碰压板 )")
@@ -433,7 +450,7 @@ def _build_soft_jaw_fixture_file(
 ) -> GCodeFileOutput:
     """针对异形毛坯，一键生成在铝板/铝软爪上铣 5mm 深仿形定位凹槽（阴模）的治具程序。"""
     force_dot = machine.controller not in ("fluidnc", "grbl")
-    safe_ctrl = "M70" if machine.controller not in ("fluidnc", "grbl") else "FluidNC"
+    safe_ctrl = _controller_tag(machine)
     from app.data.presets import MATERIALS
     al_mat = MATERIALS["al_6061"]
     lines = _build_header("O9001", "SOFT-JAW / AL-FIXTURE POCKET (5MM DEEP)", machine, al_mat, part, safe_z, 0.0)
@@ -503,7 +520,7 @@ def _build_flip_op2_file(
     layers = max(1, math.ceil(cut_amount / ap))
 
     prog_no = "O2001"
-    safe_ctrl = "M70" if machine.controller not in ("fluidnc", "grbl") else "FluidNC"
+    safe_ctrl = _controller_tag(machine)
     lines = _build_header(
         prog_no,
         f"OP2 FLIP FACE BACKSIDE ({cut_amount:g}mm) T{ref_op.tool_number:02d}",
@@ -642,7 +659,7 @@ def generate_gcode_files(
             lines.extend(_build_footer(machine, max_safe_z, work_rotation_deg, use_hsm_smoothing))
             lines = _apply_line_numbers(lines, use_line_numbers)
             content = "\n".join(lines) + "\n"
-            safe_ctrl = "M70" if machine.controller not in ("fluidnc", "grbl") else "FluidNC"
+            safe_ctrl = _controller_tag(machine)
             outputs.append(
                 GCodeFileOutput(
                     filename=f"{file_idx:02d}_{safe_ctrl}_T{t_num:02d}_{d_str}.nc",
@@ -657,7 +674,7 @@ def generate_gcode_files(
             )
     else:
         prog_no = "O1001"
-        safe_ctrl = "FluidNC" if machine.controller in ("fluidnc", "grbl") else ("M80_ATC" if effective_mode == "atc" else "M70_MANUAL")
+        safe_ctrl = _controller_tag(machine, atc=(effective_mode == "atc"))
         lines = _build_header(prog_no, f"{part.name} ALL OPS ({effective_mode.upper()})", machine, material, part, max_safe_z, work_rotation_deg, use_hsm_smoothing)
 
         current_tool: int | None = None

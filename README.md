@@ -46,7 +46,7 @@ FastAPI · React 18 · Three.js · OpenCASCADE · LLM
   - **思考深度默认高**：DeepSeek `reasoning_effort` 默认 `high`，可在 AI 设置中改
   - **AI 安全门槛**：默认不再自动应用 AI 修改；删除、超范围转速、大幅修改参数会升级为“高风险”并要求确认
   - **多步自主 Agent（Beta）**：计划→修改→CAM 安检复核→再修正，最多 5 轮；只给候选方案，必须点“应用方案”
-- **更多控制器方言**：Mitsubishi M60/M70、Mitsubishi ATC、FluidNC、**FANUC 0i-MF、GRBL 1.1**；GRBL 自动展开固定循环并禁用 G41/G43/M06
+- **更多控制器方言**：Mitsubishi M60/M70、Mitsubishi ATC、FluidNC、FANUC 0i-MF、GRBL 1.1、**新代 Syntec 6M、Haas VF-2、LinuxCNC、Mach3**；GRBL/FluidNC 自动展开固定循环并禁用 G41/G43/M06
 - **3D 自由曲面精加工（Beta）**：导入 STL/STEP 后可基于网格高度场做球头刀平行行切
 - **后处理白话说明**：Step5 内置 G 代码小白解读面板，说明 G54/G90/S/F/M03 与换刀方式
 - **3D 实体建模**：圆孔 / 型腔 / 槽 / 凸台 / 外轮廓 / 倒角 / 圆角 / 文字 / 图片雕刻；2D 参数化草图与尺寸约束
@@ -122,16 +122,12 @@ backend/tests/                  unittest 回归测试
 frontend/src/App.tsx            全局状态、撤销重做、自动重算 plan
 frontend/src/components/        五步向导、3D 视口、2D 草图、刀具/设置等
 frontend/src/utils/             材料去除仿真、草图几何、倒角几何、刀具 3D 模型
-docs/                           审阅报告、截图、架构说明
+docs/                           截图、架构说明
 ```
 
 ## 相关文档
 
-- [接手审阅报告（含修复记录）](docs/接手审阅报告.md)
-- [AI 控制架构与框架选型](docs/AI_ARCHITECTURE.md)
-- [AI 开源模块/可移植项目调研](docs/AI_MODULE_OPTIONS.md)
-- [项目结构审计](docs/STRUCTURE_REVIEW.md)
-- [成熟度差距与路线图](docs/MATURITY_ROADMAP.md)
+- [AI 控制架构](docs/AI_ARCHITECTURE.md)
 - [贡献指南](CONTRIBUTING.md) · [安全政策](SECURITY.md) · [行为准则](CODE_OF_CONDUCT.md)
 
 ## 许可

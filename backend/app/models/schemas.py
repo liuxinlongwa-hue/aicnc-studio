@@ -25,7 +25,17 @@ EngraveMode = Literal["line_trace", "relief_raster"]
 StockShape = Literal["rectangular", "cylindrical", "l_shaped", "irregular_cast"]
 PartShape = Literal["rectangular", "circular", "l_shaped", "clamp_profile", "freeform"]
 ToolType = Literal["face_mill", "end_mill", "drill", "center_drill", "chamfer_mill", "v_bit", "ball_mill"]
-ControllerType = Literal["mitsubishi_m60_m70", "fluidnc", "mitsubishi_atc", "fanuc", "grbl"]
+ControllerType = Literal[
+    "mitsubishi_m60_m70",
+    "fluidnc",
+    "mitsubishi_atc",
+    "fanuc",
+    "grbl",
+    "haas",
+    "syntec",
+    "linuxcnc",
+    "mach3",
+]
 SpindleType = Literal["industrial_bt", "servo_spindle", "high_speed_router"]
 CoolantMode = Literal["flood", "mql_mist", "dry_air"]
 SpindleDirection = Literal["M03", "M04"]

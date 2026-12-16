@@ -18,7 +18,16 @@ export type EngraveMode = 'line_trace' | 'relief_raster';
 export type StockShape = 'rectangular' | 'cylindrical' | 'l_shaped' | 'irregular_cast';
 export type PartShape = 'rectangular' | 'circular' | 'l_shaped' | 'clamp_profile' | 'freeform';
 export type ToolType = 'face_mill' | 'end_mill' | 'drill' | 'center_drill' | 'chamfer_mill' | 'v_bit' | 'ball_mill';
-export type ControllerType = 'mitsubishi_m60_m70' | 'fluidnc' | 'mitsubishi_atc' | 'fanuc' | 'grbl';
+export type ControllerType =
+  | 'mitsubishi_m60_m70'
+  | 'fluidnc'
+  | 'mitsubishi_atc'
+  | 'fanuc'
+  | 'grbl'
+  | 'haas'
+  | 'syntec'
+  | 'linuxcnc'
+  | 'mach3';
 export type SpindleType = 'industrial_bt' | 'servo_spindle' | 'high_speed_router';
 export type CoolantMode = 'flood' | 'mql_mist' | 'dry_air';
 export type SpindleDirection = 'M03' | 'M04';

@@ -190,5 +190,35 @@ class TestFeedFinishCornerOverride(unittest.TestCase):
         self.assertEqual(op["corner_decel_pct"], 50)
 
 
+class TestMoreControllerDialects(unittest.TestCase):
+    def _part(self) -> dict:
+        return {
+            "id": "p_d8", "name": "d8", "source": "preset", "length_x": 80, "width_y": 60,
+            "thickness_z": 20, "stock_x": 84, "stock_y": 64, "stock_z": 21.5,
+            "stock_top_allowance": 1, "origin_mode": "top_center", "material_id": "al_6061",
+            "dimensions_verified": True,
+            "features": [{"id": "h8", "name": "Ø8 通孔", "type": "hole", "x": 40, "y": 30,
+                          "diameter": 8, "depth": 20, "through": True, "hole_strategy": "peck_drill"}],
+        }
+
+    def test_new_dialects_export_with_correct_tags(self) -> None:
+        cases = {
+            "syntec_6m": "SYNTEC",
+            "haas_vf2": "HAAS",
+            "linuxcnc_retrofit": "LinuxCNC",
+            "mach3_desktop": "MACH3",
+        }
+        for mid, tag in cases.items():
+            with self.subTest(mid=mid):
+                self.assertIn(mid, MACHINES)
+                res = TestClient(app).post("/api/plan", json={
+                    "part": self._part(), "machine_id": mid,
+                    "minimize_tool_changes": False, "include_flip_setup": False,
+                }).json()
+                self.assertTrue(res["can_export"], f"{mid} 应能导出：{res.get('safety_checks')}")
+                names = " ".join(f["filename"] for f in res.get("gcode_files", []))
+                self.assertIn(tag, names, f"{mid} 的文件名应含 {tag}")
+
+
 if __name__ == "__main__":
     unittest.main()

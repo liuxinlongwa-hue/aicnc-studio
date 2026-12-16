@@ -48,7 +48,7 @@ with **A3 / Q235 steel** as the default material.
   - **reasoning effort defaults to high** for DeepSeek (configurable in AI settings)
   - **AI safety gate**: AI edits are not auto-applied by default; deletes, out-of-range RPM and large parameter jumps require confirmation
   - **Multi-step Agent (Beta)**: plan → edit → deterministic CAM/safety re-check → fix again, up to 5 rounds; proposals only, apply manually
-- **More controller dialects**: Mitsubishi M60/M70, Mitsubishi ATC, FluidNC, **FANUC 0i-MF, GRBL 1.1**; GRBL expands canned cycles and blocks G41/G43/M06
+- **More controller dialects**: Mitsubishi M60/M70, Mitsubishi ATC, FluidNC, FANUC 0i-MF, GRBL 1.1, **Syntec 6M, Haas VF-2, LinuxCNC, Mach3**; GRBL/FluidNC expand canned cycles and block G41/G43/M06
 - **3D freeform surface finishing (Beta)**: ball-nose parallel finishing from imported STL/STEP height fields
 - **Plain-language G-code guide**: a beginner panel explaining G54/G90/S/F/M03 and tool-change modes
 - **3D solid modeling**: holes, pockets, slots, bosses, contours, chamfers, fillets, text and image engraving, plus a 2D parametric sketch canvas.
@@ -121,15 +121,12 @@ backend/tests/                  unittest regression tests
 frontend/src/App.tsx            app state, undo/redo, debounced plan recompute
 frontend/src/components/        5-step wizard, 3D viewport, 2D sketch, tool dialog ...
 frontend/src/utils/             material removal simulation, sketch geometry, bevels, 3D tools
-docs/                           review report, screenshots, architecture notes
+docs/                           screenshots, architecture notes
 ```
 
 ## Documentation
 
-- [Review report (Chinese, with fix log)](docs/接手审阅报告.md)
-- [AI control architecture & framework selection](docs/AI_ARCHITECTURE.md)
-- [Structure review](docs/STRUCTURE_REVIEW.md)
-- [Maturity roadmap](docs/MATURITY_ROADMAP.md)
+- [AI control architecture](docs/AI_ARCHITECTURE.md)
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Code of Conduct](CODE_OF_CONDUCT.md)
 
 ## License
