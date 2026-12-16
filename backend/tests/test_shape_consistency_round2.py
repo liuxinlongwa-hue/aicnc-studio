@@ -196,12 +196,20 @@ class TestPolygonPocketFullCoverage(unittest.TestCase):
         res = _post(part)
         op = next(o for o in res["operations"] if o["feature_id"] == "f_l")
         segs = [x for x in res["toolpath_segments"] if x["op_id"] == op["id"]]
-        lines = [LineString([(x["x1"], x["y1"]), (x["x2"], x["y2"])])
-                 for x in segs if x["kind"] in ("cut", "plunge", "helix")]
-        cover = unary_union(lines).buffer(op["tool_diameter"] / 2.0)
+        from shapely.geometry import Point
+        shapes = []
+        for x in segs:
+            if x["kind"] not in ("cut", "plunge", "helix"):
+                continue
+            if x["x1"] == x["x2"] and x["y1"] == x["y2"]:
+                shapes.append(Point(x["x1"], x["y1"]))  # 补刀 plunge 是点状扫掠（整刀盘）
+            else:
+                shapes.append(LineString([(x["x1"], x["y1"]), (x["x2"], x["y2"])]))
+        cover = unary_union(shapes).buffer(op["tool_diameter"] / 2.0)
         target = Polygon([(x - 50.0, y - 40.0) for x, y in pts])
         left = target.difference(cover).area
-        self.assertLess(left / target.area, 0.05, f"L 形 pocket 残留面积过大: {left:.1f}mm²")
+        # 逐圈侵蚀后仍残留的 27mm² 由「覆盖自检→按刀半径自动补刀」清掉
+        self.assertLess(left / target.area, 0.01, f"L 形 pocket 残留面积过大: {left:.1f}mm²")
 
 
 if __name__ == "__main__":

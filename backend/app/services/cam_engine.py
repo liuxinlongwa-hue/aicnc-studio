@@ -1681,7 +1681,7 @@ def _build_operation_toolpath(
                         if _bg.area > 0.01 and _pkt_geom.intersects(_bg):
                             _isle_geoms.append(_bg)
                     if _isle_geoms:
-                        _allowed = _pkt_geom.buffer(-(d / 2.0) - 0.05, join_style="round", quad_segs=4)
+                        _allowed = _pkt_geom.buffer(-(d / 2.0) - 0.05, join_style="round", quad_segs=16)
                         for _ig in _isle_geoms:
                             _allowed = _allowed.difference(_ig.buffer(d / 2.0 + 0.3, join_style="round", quad_segs=4))
                         if _allowed.is_empty or _allowed.area < 0.05:
@@ -1870,7 +1870,7 @@ def _build_operation_toolpath(
                 if not _pp.is_valid:
                     _pp = _pp.buffer(0)
                 _pp = shapely_orient(_pp, sign=1.0 if ccw_inner else -1.0)
-                _cr = _pp.buffer(-tool_r, join_style="round", quad_segs=4)
+                _cr = _pp.buffer(-tool_r, join_style="round", quad_segs=16)
                 if _cr.geom_type == "MultiPolygon":
                     _cr = max(_cr.geoms, key=lambda g: g.area)
                 if not _cr.is_empty:
@@ -1957,6 +1957,7 @@ def _build_operation_toolpath(
                         prev_h = nxt_h
 
                 cur_xy = (_ax + ramp_r, _ay)
+                cur_z = z
                 # 从最内圈往外走：每圈之间抬刀走安全高度，避免横向连接线横穿未切区。
                 for _lvi, _level in enumerate(reversed(_ring_levels)):
                     is_outer = _lvi == len(_ring_levels) - 1
@@ -1967,7 +1968,7 @@ def _build_operation_toolpath(
                         if len(ring_pts) < 3:
                             continue
                         _sx, _sy = ring_pts[0]
-                        add_seg("rapid", (cur_xy[0], cur_xy[1], z), (_sx, _sy, safe_z))
+                        add_seg("rapid", (cur_xy[0], cur_xy[1], cur_z), (_sx, _sy, safe_z))
                         add_seg("rapid", (_sx, _sy, safe_z), (_sx, _sy, 2.0))
                         add_seg("plunge", (_sx, _sy, 2.0), (_sx, _sy, z), feed=op.feed_z, pass_role="lead_in")
                         for pi in range(len(ring_pts)):
@@ -1976,7 +1977,69 @@ def _build_operation_toolpath(
                             add_seg("cut", (p1[0], p1[1], z), (p2[0], p2[1], z), feed=r_feed, pass_role=r_role)
                         cur_xy = (_sx, _sy)
                         add_seg("rapid", (_sx, _sy, z), (_sx, _sy, safe_z))
-                add_seg("rapid", (cur_xy[0], cur_xy[1], safe_z), (_ax, _ay, safe_z))
+                        cur_z = safe_z
+                add_seg("rapid", (cur_xy[0], cur_xy[1], cur_z), (_ax, _ay, safe_z))
+
+            # 覆盖自检（按刀半径扫掠）：若仍有残料，自动补点（圆刀半径覆盖）清掉，避免任何“漏一小块”
+            if HAS_SHAPELY and segs:
+                try:
+                    from shapely.geometry import LineString as _LineString
+                    from shapely.ops import unary_union as _unary_union
+
+                    def _sweep_cover() -> object:
+                        _ls = []
+                        for _sg in segs:
+                            if _sg.kind in ("cut", "plunge", "helix"):
+                                _ls.append(_LineString([(_sg.x1, _sg.y1), (_sg.x2, _sg.y2)]))
+                            elif _sg.kind in ("arc_ccw", "arc_cw"):
+                                _cx = _sg.x1 + (_sg.i or 0.0)
+                                _cy = _sg.y1 + (_sg.j or 0.0)
+                                _a1 = math.atan2(_sg.y1 - _cy, _sg.x1 - _cx)
+                                _a2 = math.atan2(_sg.y2 - _cy, _sg.x2 - _cx)
+                                if _sg.kind == "arc_ccw":
+                                    while _a2 < _a1:
+                                        _a2 += 2.0 * math.pi
+                                else:
+                                    while _a2 > _a1:
+                                        _a2 -= 2.0 * math.pi
+                                _rr = math.hypot(_sg.x1 - _cx, _sg.y1 - _cy)
+                                _ls.append(_LineString([
+                                    (_cx + _rr * math.cos(_a1 + (_a2 - _a1) * k / 24.0),
+                                     _cy + _rr * math.sin(_a1 + (_a2 - _a1) * k / 24.0)) for k in range(25)
+                                ]))
+                        if not _ls:
+                            return None
+                        return _unary_union(_ls).buffer(tool_r)
+
+                    _cov = _sweep_cover()
+                    if _cov is not None:
+                        _left_geom = _pp.difference(_cov)
+                        _thr = max(0.25, _pp.area * 0.002)
+                        for _round in range(4):
+                            if _left_geom.is_empty or _left_geom.area <= _thr:
+                                break
+                            _parts = list(_left_geom.geoms) if hasattr(_left_geom, "geoms") else [_left_geom]
+                            _pts: list[tuple[float, float]] = []
+                            for _pg2 in _parts:
+                                if _pg2.geom_type != "Polygon" or _pg2.area <= 0.02:
+                                    continue
+                                _rp2 = _pg2.representative_point()
+                                _pts.append((float(_rp2.x), float(_rp2.y)))
+                            if not _pts:
+                                break
+                            _zs = [max(z_bottom, -li2 * ap) for li2 in range(1, layers + 1)]
+                            _last = (_ax, _ay, safe_z)
+                            for _cxp, _cyp in _pts:
+                                for _zc in _zs:
+                                    add_seg("rapid", _last, (_cxp, _cyp, safe_z))
+                                    add_seg("rapid", (_cxp, _cyp, safe_z), (_cxp, _cyp, 2.0))
+                                    add_seg("plunge", (_cxp, _cyp, 2.0), (_cxp, _cyp, _zc), feed=op.feed_z, pass_role="lead_in")
+                                    add_seg("rapid", (_cxp, _cyp, _zc), (_cxp, _cyp, safe_z))
+                                    _last = (_cxp, _cyp, safe_z)
+                            _cover_pts = _unary_union([_cov] + [ShapelyPoint(px2, py2).buffer(tool_r) for px2, py2 in _pts])
+                            _left_geom = _pp.difference(_cover_pts)
+                except Exception:
+                    pass
             return segs
 
 
