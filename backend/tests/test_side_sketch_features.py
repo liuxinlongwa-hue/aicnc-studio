@@ -96,7 +96,7 @@ class TestSideSketchFeatures(unittest.TestCase):
             {"id": "f_top", "name": "顶面", "type": "top_face", "x": 50, "y": 40,
              "length": 100, "width": 80, "depth": 1},
             {"id": "f_boss", "name": "前侧面圆凸台", "type": "boss", "boss_shape": "circle",
-             "x": 50, "y": 10, "diameter": 16, "depth": 5,
+             "x": 50, "y": 10, "diameter": 8, "depth": 5,
              "sketch_plane_id": "face_front", "sketch_plane_is_side": True, "enabled": True},
         ])
         res = TestClient(app).post("/api/plan", json={
@@ -111,6 +111,16 @@ class TestSideSketchFeatures(unittest.TestCase):
         self.assertLess(min(near_boss), -48.5, "绕行路径应包含凸台深度")
         self.assertTrue(any(y > -45.5 for x, y in pts if x < -20), "非凸台区仍应回到基准外轮廓")
         self.assertEqual(res.get("warning_paths", []), [], "跳过的侧面凸台不应在顶面画红框")
+        # 凸台 y=10、Ø8 → 高度 Z 6~14；只有对应 z 层应绕行，上下层照常贴原轮廓
+        by_z: dict[float, float] = {}
+        for s2 in segs:
+            z2 = round(s2["z1"], 1)
+            mn = min(s2["y1"], s2["y2"])
+            by_z[z2] = min(by_z.get(z2, 1e9), mn)
+        wrapped = {z2 for z2, mn in by_z.items() if mn < -46.5 and z2 < 0}
+        flat = {z2 for z2, mn in by_z.items() if mn > -46 and z2 < 0}
+        self.assertTrue(wrapped, "凸台高度内的 Z 层应绕行")
+        self.assertTrue(flat, "凸台上方/下方层不应整列都绕开，应贴原轮廓")
 
 
 if __name__ == "__main__":

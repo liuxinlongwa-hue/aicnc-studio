@@ -2660,23 +2660,40 @@ def _build_operation_toolpath(
                 raw_poly_pts.append((rad + rad * math.cos(ang), rad + rad * math.sin(ang)))
             raw_poly_pts.append((rad, ear_bot))
 
-        base_poly = ShapelyPolygon(raw_poly_pts)
-        if not base_poly.is_valid:
-            base_poly = base_poly.buffer(0)
-        for _b0, _b1, _b2, _b3 in _side_boss_fp:
+        base_poly0 = ShapelyPolygon(raw_poly_pts)
+        if not base_poly0.is_valid:
+            base_poly0 = base_poly0.buffer(0)
+        _boss_specs: list[tuple[object, float, float]] = []
+        for _b0, _b1, _b2, _b3, _v0, _v1 in _side_boss_fp:
             try:
                 _bp = ShapelyPolygon([(_b0, _b1), (_b2, _b1), (_b2, _b3), (_b0, _b3)])
                 if _bp.is_valid and not _bp.is_empty:
-                    base_poly = base_poly.union(_bp)
+                    _boss_specs.append((_bp, float(_v0), float(_v1)))
             except Exception:
                 pass
+        base_poly = base_poly0
+        for _bp, _vv0, _vv1 in _boss_specs:
+            base_poly = base_poly.union(_bp)
         if not base_poly.is_valid:
             base_poly = base_poly.buffer(0)
         if base_poly.geom_type == "MultiPolygon":
             base_poly = max(base_poly.geoms, key=lambda g: g.area)
 
-        def build_offset_ring(offset_dist: float, ccw_dir: bool) -> list[tuple[float, float]]:
-            buffered = base_poly.buffer(offset_dist, join_style="round", quad_segs=5)
+        def _poly_for_z(z_world: float):
+            # world z=0 顶 / -lz 底；草图 v 坐标 0=底、lz=顶
+            _v = float(part.thickness_z) + z_world
+            _g = base_poly0
+            for _bp, _vv0, _vv1 in _boss_specs:
+                if _vv0 - 0.05 <= _v <= _vv1 + 0.05:
+                    _g = _g.union(_bp)
+            if not _g.is_valid:
+                _g = _g.buffer(0)
+            if _g.geom_type == "MultiPolygon":
+                _g = max(_g.geoms, key=lambda gg: gg.area)
+            return _g
+
+        def build_offset_ring(offset_dist: float, ccw_dir: bool, poly=None) -> list[tuple[float, float]]:
+            buffered = (poly if poly is not None else base_poly).buffer(offset_dist, join_style="round", quad_segs=5)
             # 若偏置产生多个壳，取面积最大的外环
             if buffered.geom_type == "MultiPolygon":
                 buffered = max(buffered.geoms, key=lambda g: g.area)
@@ -2699,14 +2716,18 @@ def _build_operation_toolpath(
 
         for rp in range(radial_passes - 1, -1, -1):
             cur_offset = r + wall_al + rp * max(ae, 1.0)
-            ring = build_offset_ring(cur_offset, ccw_outer)
-            if len(ring) < 3:
+            lead_ring = build_offset_ring(cur_offset, ccw_outer, base_poly0)
+            if len(lead_ring) < 3:
                 continue
-            lead_x = ring[0][0] - d * 0.7
-            lead_y = ring[0][1] - d * 0.4
+            lead_x = lead_ring[0][0] - d * 0.7
+            lead_y = lead_ring[0][1] - d * 0.4
             add_seg("rapid", (lead_x, lead_y, safe_z), (lead_x, lead_y, 2.0))
             for li in range(1, layers + 1):
                 z = max(z_bottom, -li * ap)
+                # 只在凸台高度覆盖的层用 union 轮廓绕行；其他层仍按原外轮廓切
+                ring = build_offset_ring(cur_offset, ccw_outer, _poly_for_z(z))
+                if len(ring) < 3:
+                    continue
                 add_seg("plunge", (lead_x, lead_y, 2.0 if li == 1 else max(z_bottom, -(li - 1) * ap)), (lead_x, lead_y, z))
                 prev = (lead_x, lead_y, z)
                 for px, py in ring:
@@ -2717,7 +2738,7 @@ def _build_operation_toolpath(
 
         # 全刃深顺/逆铣侧铣精修 + 切向重叠 + 独立精修进给 + G41/G42 刀补 + 可选弹簧光刀
         if op.anti_witness_mark:
-            fin_ring = build_offset_ring(r, ccw_outer)
+            fin_ring = build_offset_ring(r, ccw_outer, _poly_for_z(z_bottom))
             if len(fin_ring) >= 3:
                 passes = 2 if op.spring_pass else 1
                 comp_on = comp_dir_code if op.use_cutter_comp else None
@@ -2947,10 +2968,11 @@ def build_skipped_warning_paths(part: PartModel, operations: list[OperationPlan]
     return out
 
 
-def _side_boss_footprints(part: PartModel) -> list[tuple[float, float, float, float]]:
-    """侧面凸台在顶视 XY 的投影范围（用于外轮廓绕凸台）。"""
-    out: list[tuple[float, float, float, float]] = []
+def _side_boss_footprints(part: PartModel) -> list[tuple[float, float, float, float, float, float]]:
+    """侧面凸台在顶视 XY 的投影 + 所在 Z 高度范围（0=底，thickness_z=顶；只在高度内才绕行）。"""
+    out: list[tuple[float, float, float, float, float, float]] = []
     lx, ly = float(part.length_x), float(part.width_y)
+    lz = float(part.thickness_z)
     for f in part.features:
         if not f.enabled or not f.sketch_plane_is_side or f.type != "boss":
             continue
@@ -2959,23 +2981,30 @@ def _side_boss_footprints(part: PartModel) -> list[tuple[float, float, float, fl
             continue
         if f.polygon_points and len(f.polygon_points) >= 3:
             us = [float(p[0]) for p in f.polygon_points]
+            vs = [float(p[1]) for p in f.polygon_points]
             u0, u1 = min(us), max(us)
+            v0, v1 = min(vs), max(vs)
         elif f.diameter and f.diameter > 0.5:
             r = float(f.diameter) / 2.0
             u0, u1 = float(f.x) - r, float(f.x) + r
+            v0, v1 = float(f.y) - r, float(f.y) + r
         elif f.length and f.length > 0.5:
             u0, u1 = float(f.x) - float(f.length) / 2.0, float(f.x) + float(f.length) / 2.0
+            hw = float(f.width or f.length) / 2.0
+            v0, v1 = float(f.y) - hw, float(f.y) + hw
         else:
             continue
+        v0 = max(0.0, min(lz, v0))
+        v1 = max(0.0, min(lz, v1))
         plane = f.sketch_plane_id or "face_front"
         if plane == "face_left":
-            out.append((-dep, u0, 0.2, u1))
+            out.append((-dep, u0, 0.2, u1, v0, v1))
         elif plane == "face_right":
-            out.append((lx - 0.2, u0, lx + dep, u1))
+            out.append((lx - 0.2, u0, lx + dep, u1, v0, v1))
         elif plane == "face_back":
-            out.append((u0, ly - 0.2, u1, ly + dep))
+            out.append((u0, ly - 0.2, u1, ly + dep, v0, v1))
         else:
-            out.append((u0, -dep, u1, 0.2))
+            out.append((u0, -dep, u1, 0.2, v0, v1))
     return out
 
 
