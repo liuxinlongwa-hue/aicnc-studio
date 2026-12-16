@@ -1524,6 +1524,19 @@ def _build_operation_toolpath(
         # 若为圆弧槽（带有中心弧线轨迹 engrave_strokes），严格沿弧线中心分层斜坡切入与顺逆往复铣槽，绝不把凹弧内侧误切空！
         if op.op_type == "slot_mill" and feature.engrave_strokes and len(feature.engrave_strokes[0]) >= 2:
             raw_curve = [(pt[0] - ox, pt[1] - oy) for pt in feature.engrave_strokes[0]]
+            # 贯通槽：两端各超程 (刀半径 + 2mm)，保证槽壁真正导出到边界之外、不留端头毛刺
+            if feature.span_axis in ("x", "y") and len(raw_curve) >= 2:
+                _ps, _pe = raw_curve[0], raw_curve[-1]
+                _dx, _dy = _pe[0] - _ps[0], _pe[1] - _ps[1]
+                _plen = math.hypot(_dx, _dy)
+                if _plen > 1e-6:
+                    _over = max(3.0, d / 2.0 + 2.0)
+                    _ux, _uy = _dx / _plen, _dy / _plen
+                    raw_curve = (
+                        [(_ps[0] - _ux * _over, _ps[1] - _uy * _over)]
+                        + raw_curve
+                        + [(_pe[0] + _ux * _over, _pe[1] + _uy * _over)]
+                    )
             slot_w = max(d, feature.width or d)
             side_off = max(0.0, (slot_w - d) / 2.0)
             n_layers = max(1, math.ceil(abs(z_bottom) / max(0.2, ap)))

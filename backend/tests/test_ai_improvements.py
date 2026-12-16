@@ -81,8 +81,9 @@ class TestSpanSlots(unittest.TestCase):
         self.assertEqual(len(slot_ops), 3)
         for op in slot_ops:
             ss = [s for s in res["toolpath_segments"] if s["op_id"] == op["id"] and s["kind"] == "cut"]
-            self.assertAlmostEqual(min(min(s["x1"], s["x2"]) for s in ss), 0.0, delta=0.05)
-            self.assertAlmostEqual(max(max(s["x1"], s["x2"]) for s in ss), 120.0, delta=0.05)
+            # 贯通槽刀路两端必须超程出边界（刀半径 + 2mm），不能正好停在 0 / 120 边界上
+            self.assertLess(min(min(s["x1"], s["x2"]) for s in ss), -0.5)
+            self.assertGreater(max(max(s["x1"], s["x2"]) for s in ss), 120.5)
             self.assertGreaterEqual(min(s["z2"] for s in ss), -2.2)
 
     def test_offline_user_phrase_creates_three_x_span_slots(self) -> None:

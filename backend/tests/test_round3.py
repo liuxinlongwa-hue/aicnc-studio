@@ -451,6 +451,10 @@ class TestWideSpanSlotCoverage(unittest.TestCase):
                 if dd > r + 0.05:
                     bad += 1
         self.assertEqual(bad, 0, "宽槽中间不能留未削带")
+        # 贯通槽两端必须超程（不能正好停在工件边界），且首层要有斜坡切入
+        self.assertLess(float(segs[:, 0].min()), -89.5, "X 左端应超程")
+        self.assertGreater(float(segs[:, 0].max()), 89.5, "X 右端应超程")
+        self.assertTrue(any(s.get("pass_role") == "ramp" for s in res["toolpath_segments"]))
 
 
 if __name__ == "__main__":
