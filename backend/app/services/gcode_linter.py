@@ -126,10 +126,14 @@ def lint_gcode_and_plan(
                     title="凸台毛坯高度检查",
                     status="error",
                     detail=(
-                        f"凸台「{b0.name}」高 {b0.depth:g}mm，但毛坯顶面余量只有 {top_allow:g}mm → "
-                        f"毛坯顶部不够料：仿真里凸台只会剩下 {top_allow:g}mm 薄薄一层（看着像薄壁），实际也做不出完整凸台。{extra}"
+                        f"凸台「{b0.name}」高 {b0.depth:g}mm，但毛坯顶面余量（第 2 步「顶面 +Z」）只有 {top_allow:g}mm → "
+                        f"刀路避让只是不切凸台，不代表毛坯顶有够高的料：仿真里凸台只会剩下 {top_allow:g}mm 薄薄一层，"
+                        f"实际也做不出 {b0.depth:g}mm 高的完整凸台。{extra}"
                     ),
-                    suggestion=f"到第 2 步把「毛坯顶面余量」调到 ≥ {b0.depth:g}mm（毛坯 Z 高度会随之加大），再重新生成刀路。",
+                    suggestion=(
+                        f"到第 2 步把「顶面 +Z」调到 ≥ {b0.depth:g}mm（毛坯厚 Z 会随之加大；"
+                        f"固定尺寸模式改「毛坯厚 Z」不会自动改「顶面 +Z」，两处要一起改），再重新生成刀路。"
+                    ),
                 )
             )
 
