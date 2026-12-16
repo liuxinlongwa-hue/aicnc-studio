@@ -179,5 +179,30 @@ class TestClippedSketchCut(unittest.TestCase):
         self.assertGreater(max(xs), 50.5, "超边轮廓刀路应越出零件边界清掉边界尖角")
 
 
+class TestPolygonPocketFullCoverage(unittest.TestCase):
+    def test_l_shape_polygon_ring_clearing_covers_almost_whole_pocket(self) -> None:
+        # 旧算法只取 erosion 后最大一块的 exterior → L 形内角与分叉处留下 7%+ 残料。
+        # 新算法按刀半径 buffer(-r)、步距≤r 逐圈侵蚀，并走全部 Polygon 分量/内环。
+        from shapely.geometry import LineString, Polygon
+        from shapely.ops import unary_union
+        pts = [[30, 20], [70, 20], [70, 45], [45, 45], [45, 60], [30, 60]]
+        part = _base_part(features=[
+            {"id": "f_top", "name": "顶面", "type": "top_face", "x": 50, "y": 40,
+             "length": 100, "width": 80, "depth": 1},
+            {"id": "f_l", "name": "L形腔", "type": "pocket", "x": 50, "y": 40,
+             "length": 40, "width": 40, "depth": 5, "corner_radius": 0,
+             "polygon_points": pts, "sketch_clipped": True, "enabled": True},
+        ])
+        res = _post(part)
+        op = next(o for o in res["operations"] if o["feature_id"] == "f_l")
+        segs = [x for x in res["toolpath_segments"] if x["op_id"] == op["id"]]
+        lines = [LineString([(x["x1"], x["y1"]), (x["x2"], x["y2"])])
+                 for x in segs if x["kind"] in ("cut", "plunge", "helix")]
+        cover = unary_union(lines).buffer(op["tool_diameter"] / 2.0)
+        target = Polygon([(x - 50.0, y - 40.0) for x, y in pts])
+        left = target.difference(cover).area
+        self.assertLess(left / target.area, 0.05, f"L 形 pocket 残留面积过大: {left:.1f}mm²")
+
+
 if __name__ == "__main__":
     unittest.main()

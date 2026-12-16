@@ -1885,67 +1885,100 @@ def _build_operation_toolpath(
                     for p in poly_local
                 ]
             layers = max(1, math.ceil(abs(z_bottom) / ap))
-            add_seg("rapid", (start_xy[0], start_xy[1], safe_z), (cx_p, cy_p, safe_z))
-            add_seg("rapid", (cx_p, cy_p, safe_z), (cx_p, cy_p, 2.0))
-            rings = max(1, int(math.ceil(max(0.5, min_rad - tool_r) / ae)))
+            _anchor = (cx_p, cy_p)
+            if _center_region is not None:
+                _arp = _center_region.representative_point()
+                _anchor = (float(_arp.x), float(_arp.y))
+            _ax, _ay = _anchor
+
+            # 用刀具半径得到刀心允许区域 P⊖r；按 ≤吃刀量(ae) 逐圈向内侵蚀直到为空。
+            # 每层的所有 Polygon 分量与内环都要输出（不能只取最大一块/只取外环，否则会大面积漏切）。
+            _ring_levels: list[list[list[tuple[float, float]]]] = []
+            if _center_region is not None:
+                _cur_geom = _center_region
+                # 步距 ≤ 吃刀量 ae，且 ≤ 刀半径（0.5d），保证相邻两圈扫掠重叠，不留环间残带
+                _ring_step = max(0.4, min(float(ae), d * 0.5))
+                for _ in range(300):
+                    if _cur_geom.is_empty:
+                        break
+                    _glist = list(_cur_geom.geoms) if hasattr(_cur_geom, "geoms") else [_cur_geom]
+                    _lvl_rings: list[list[tuple[float, float]]] = []
+                    for _pg in _glist:
+                        if _pg.geom_type != "Polygon" or _pg.is_empty:
+                            continue
+                        _ext = [(float(x), float(y)) for x, y in list(_pg.exterior.coords)[:-1]]
+                        if len(_ext) >= 3:
+                            _lvl_rings.append(_ext)
+                        for _intr in _pg.interiors:
+                            _ic = [(float(x), float(y)) for x, y in list(_intr.coords)[:-1]]
+                            if len(_ic) >= 3:
+                                _lvl_rings.append(_ic)
+                    if _lvl_rings:
+                        _ring_levels.append(_lvl_rings)
+                    _cur_geom = _cur_geom.buffer(-_ring_step)
+            else:
+                _ring_levels = [[[(float(x), float(y)) for x, y in outer_poly]]]
+
+            add_seg("rapid", (start_xy[0], start_xy[1], safe_z), (_ax, _ay, safe_z))
+            add_seg("rapid", (_ax, _ay, safe_z), (_ax, _ay, 2.0))
+
+            _anchor_clr = 0.0
+            if _center_region is not None:
+                _anchor_clr = float(_center_region.boundary.distance(ShapelyPoint(_ax, _ay)))
 
             for li in range(1, layers + 1):
                 z = max(z_bottom, -li * ap)
                 z_prev = 0.3 if li == 1 else max(z_bottom, -(li - 1) * ap)
-                ramp_r = min(max(0.4, (min_rad - tool_r) * 0.35), max(0.5, d * 0.35))
+                if _anchor_clr > 0.15:
+                    ramp_r = min(max(0.4, _anchor_clr * 0.5), max(0.5, d * 0.35))
+                else:
+                    ramp_r = min(max(0.4, (min_rad - tool_r) * 0.35), max(0.5, d * 0.35))
                 if op.ramp_angle_deg is not None and op.ramp_angle_deg > 0:
                     _ang = math.radians(max(0.5, min(45.0, float(op.ramp_angle_deg))))
                     _want_r = abs(z_prev - z) / (2.0 * math.pi * math.tan(_ang))
-                    ramp_r = max(0.3, min(max(0.5, (min_rad - tool_r) * 0.85), _want_r))
+                    ramp_r = max(0.3, min(max(0.5, max(0.5, _anchor_clr) * 0.85), _want_r))
+                if _anchor_clr > 0.15:
+                    ramp_r = min(ramp_r, max(0.15, _anchor_clr * 0.8))
                 if li == 1:
-                    add_seg("plunge", (cx_p, cy_p, 2.0), (cx_p, cy_p, z_prev), feed=max(op.feed_z * 2, 240))
+                    add_seg("plunge", (_ax, _ay, 2.0), (_ax, _ay, z_prev), feed=max(op.feed_z * 2, 240))
                 else:
-                    add_seg("rapid", (cx_p, cy_p, safe_z), (cx_p, cy_p, z_prev + 0.6))
-                add_seg("plunge", (cx_p, cy_p, z_prev), (cx_p + ramp_r, cy_p, z_prev))
+                    add_seg("rapid", (_ax, _ay, safe_z), (_ax, _ay, z_prev + 0.6))
+                add_seg("plunge", (_ax, _ay, z_prev), (_ax + ramp_r, _ay, z_prev))
                 if use_arcs:
-                    emit_full_circle(cx_p, cy_p, ramp_r, z_prev, z, ccw=ccw_inner, feed=feed_ramp, pass_role="ramp")
+                    emit_full_circle(_ax, _ay, ramp_r, z_prev, z, ccw=ccw_inner, feed=feed_ramp, pass_role="ramp")
                 else:
-                    prev_h = (cx_p + ramp_r, cy_p, z_prev)
+                    prev_h = (_ax + ramp_r, _ay, z_prev)
                     dsign = 1.0 if ccw_inner else -1.0
                     for s in range(1, 25):
                         t = s / 24.0
                         ang = dsign * 2.0 * math.pi * t
-                        nxt_h = (cx_p + ramp_r * math.cos(ang), cy_p + ramp_r * math.sin(ang), z_prev + (z - z_prev) * t)
+                        nxt_h = (_ax + ramp_r * math.cos(ang), _ay + ramp_r * math.sin(ang), z_prev + (z - z_prev) * t)
                         add_seg("helix", prev_h, nxt_h, feed=feed_ramp, pass_role="ramp")
                         prev_h = nxt_h
 
-                cur_xy = (cx_p + ramp_r, cy_p)
-                for ri in range(1, rings + 1):
-                    if _center_region is not None:
-                        _step = max(0.1, max(0.5, min_rad - tool_r) / rings)
-                        _rg = _center_region.buffer(-(rings - ri) * _step)
-                        if _rg.is_empty:
-                            continue
-                        if _rg.geom_type == "MultiPolygon":
-                            _rg = max(_rg.geoms, key=lambda g: g.area)
-                        ring_pts = list(
-                            shapely_orient(_rg, sign=1.0 if ccw_inner else -1.0).exterior.coords
-                        )[:-1]
-                        if len(ring_pts) < 3:
-                            continue
-                    else:
-                        sc = ri / rings
-                        ring_pts = [
-                            (cx_p + (p[0] - cx_p) * sc, cy_p + (p[1] - cy_p) * sc)
-                            for p in outer_poly
-                        ]
-                    is_fin = ri == rings and li == layers
+                cur_xy = (_ax + ramp_r, _ay)
+                # 从最内圈往外走：每圈之间抬刀走安全高度，避免横向连接线横穿未切区。
+                for _lvi, _level in enumerate(reversed(_ring_levels)):
+                    is_outer = _lvi == len(_ring_levels) - 1
+                    is_fin = is_outer and li == layers
                     r_feed = feed_finish if is_fin else feed_rough
                     r_role = "finish" if is_fin else "rough"
-                    add_seg("cut", (cur_xy[0], cur_xy[1], z), (ring_pts[0][0], ring_pts[0][1], z), feed=feed_lead_in, pass_role="lead_in")
-                    for pi in range(len(ring_pts)):
-                        p1 = ring_pts[pi]
-                        p2 = ring_pts[(pi + 1) % len(ring_pts)]
-                        add_seg("cut", (p1[0], p1[1], z), (p2[0], p2[1], z), feed=r_feed, pass_role=r_role)
-                    cur_xy = ring_pts[0]
-                add_seg("cut", (cur_xy[0], cur_xy[1], z), (cx_p, cy_p, z), feed=feed_lead_in, pass_role="lead_in")
-                add_seg("rapid", (cx_p, cy_p, z), (cx_p, cy_p, safe_z))
+                    for ring_pts in _level:
+                        if len(ring_pts) < 3:
+                            continue
+                        _sx, _sy = ring_pts[0]
+                        add_seg("rapid", (cur_xy[0], cur_xy[1], z), (_sx, _sy, safe_z))
+                        add_seg("rapid", (_sx, _sy, safe_z), (_sx, _sy, 2.0))
+                        add_seg("plunge", (_sx, _sy, 2.0), (_sx, _sy, z), feed=op.feed_z, pass_role="lead_in")
+                        for pi in range(len(ring_pts)):
+                            p1 = ring_pts[pi]
+                            p2 = ring_pts[(pi + 1) % len(ring_pts)]
+                            add_seg("cut", (p1[0], p1[1], z), (p2[0], p2[1], z), feed=r_feed, pass_role=r_role)
+                        cur_xy = (_sx, _sy)
+                        add_seg("rapid", (_sx, _sy, z), (_sx, _sy, safe_z))
+                add_seg("rapid", (cur_xy[0], cur_xy[1], safe_z), (_ax, _ay, safe_z))
             return segs
+
 
         wall_al = feature.wall_finish_allowance if op.anti_witness_mark else 0.0
         pw = max(d + 0.4, (feature.length or 30.0) - d - wall_al * 2.0)
