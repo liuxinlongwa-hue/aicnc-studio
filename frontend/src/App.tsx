@@ -117,7 +117,7 @@ function loadSavedWorkspace(): SavedWorkspace | null {
         parsed.autoApplyAI = false;
         localStorage.setItem(gateKey, '1');
       }
-      if (parsed.part) parsed.part = migrateClippedSketchOutlines(parsed.part);
+      if (parsed.part) parsed.part = migrateClippedSketchOutlines(parsed.part, parsed.tools ?? []);
       return parsed;
     }
   } catch {

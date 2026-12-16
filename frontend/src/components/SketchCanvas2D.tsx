@@ -46,6 +46,7 @@ import type {
 import { ContextMenu, type ContextMenuItem, type ContextMenuState } from './ContextMenu';
 import { filletPolygonCorners } from '../utils/polygonFillet';
 import { clipPolygonToRect } from '../utils/clipPolygon';
+import { getBoundaryClearance, extendClippedPolygon } from '../utils/clippedBoundary';
 import {
   arc3PointsToSvgPath,
   arcEntityToSvgPath,
@@ -982,8 +983,12 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
     if (Math.abs(area2) / 2 < 0.05) return f;
     // 刀路用原始完整轮廓（越界部分在外面是空气，可以让刀越出边界清掉边界处尖角残料）；
     // 3D 实体由 CSG 自动只切到零件内，不会因此切到工件外。
-    const xs = pts.map((p) => p[0]);
-    const ys = pts.map((p) => p[1]);
+    // 只在面边界外延伸一个刀半径用于清边界尖角，不再拿整圆越界跑空刀
+    const _ext = getBoundaryClearance(tools);
+    const _padPts = extendClippedPolygon(pts, lx, ly, _ext);
+    const _outPts = _padPts.length >= 3 ? _padPts : pts;
+    const xs = _outPts.map((p) => p[0]);
+    const ys = _outPts.map((p) => p[1]);
     const minX = Math.min(...xs);
     const maxX = Math.max(...xs);
     const minY = Math.min(...ys);
@@ -997,9 +1002,9 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
       length: round2(Math.max(0.5, maxX - minX)),
       width: round2(Math.max(0.5, maxY - minY)),
       corner_radius: 0,
-      polygon_points: pts.map(([px, py]) => [round2(px), round2(py)]),
+      polygon_points: _outPts.map(([px, py]) => [round2(px), round2(py)]),
       sketch_clipped: true,
-      notes: `${f.notes || ''}（轮廓超出本面边界：3D 由 CSG 裁剪，刀路保留原始轮廓以清掉边界处残角）`,
+      notes: `${f.notes || ''}（轮廓超出本面边界：边界外仅延伸 ${_ext.toFixed(1)}mm 用于清角，3D 由 CSG 裁剪）`,
     };
   };
 

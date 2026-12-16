@@ -1,4 +1,5 @@
-import type { PartModel, SketchEntity } from '../types/cnc';
+import type { PartModel, SketchEntity, ToolItem } from '../types/cnc';
+import { getBoundaryClearance, extendClippedPolygon } from './clippedBoundary';
 import { rectToPolygonPoints } from './sketchGeometry';
 
 function round2(v: number): number {
@@ -26,7 +27,7 @@ function fullOutlineFromSketch(sk: SketchEntity): number[][] | null {
  * 旧版本把“超边轮廓”裁成边界内多边形后再保存，导致刀心到不了边界尖角、留下残料。
  * 这里从仍保留的 linked sketch 实体恢复原始完整轮廓（与 v0.9.6 之后生成的形状一致）。
  */
-export function migrateClippedSketchOutlines(part: PartModel): PartModel {
+export function migrateClippedSketchOutlines(part: PartModel, tools: ToolItem[] = []): PartModel {
   if (!part?.features?.some((f) => f.sketch_clipped)) return part;
   const sketches = part.sketch_entities ?? [];
   let changed = false;
@@ -36,8 +37,12 @@ export function migrateClippedSketchOutlines(part: PartModel): PartModel {
       sketches.find((s) => s.linked_feature_id === f.id) ??
       sketches.find((s) => s.id === f.id);
     if (!sk) return f;
-    const pts = fullOutlineFromSketch(sk);
-    if (!pts || pts.length < 3) return f;
+    const fullPts = fullOutlineFromSketch(sk);
+    if (!fullPts || fullPts.length < 3) return f;
+    // 只延伸一个刀半径清角，不要把整圆都拿回来空跑
+    const ext = getBoundaryClearance(tools);
+    const padded = extendClippedPolygon(fullPts, part.length_x, part.width_y, ext);
+    const pts = padded.length >= 3 ? padded : fullPts;
     const xs = pts.map((p) => p[0]);
     const ys = pts.map((p) => p[1]);
     const minX = Math.min(...xs);
