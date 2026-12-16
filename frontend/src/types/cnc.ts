@@ -78,6 +78,8 @@ export interface FeatureItem {
   enabled: boolean;
   notes: string;
   preferred_tool_id?: string | null;
+  sketch_plane_id?: string | null;
+  sketch_plane_is_side?: boolean | null;
 }
 
 export interface SketchEntity {

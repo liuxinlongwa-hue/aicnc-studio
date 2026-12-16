@@ -148,11 +148,6 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
     );
     return [...hidden, ...tagged];
   };
-  const blockSideMachining = (): boolean => {
-    if (!isSidePlane) return false;
-    showToast('这是侧面 2D 草图：整面尺寸已按这个面显示；竖直 3 轴主轴不能直接侧向下刀，侧面加工需要翻面/专用装夹，暂未接入自动特征。');
-    return true;
-  };
 
   // 已有真实 3D 本体时，拉伸新轮廓不能再静默用『拉伸为零件本体』覆盖原外形
   const hasExistingBody =
@@ -1062,13 +1057,15 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
   };
 
   const handleExtrudeCut = (targetsOverride?: SketchEntity[]) => {
-    if (blockSideMachining()) return;
     const targets = targetsOverride ?? selectedExtrudable;
     if (targets.length === 0) return;
     const created: FeatureItem[] = [];
     const linkMap = new Map<string, string>();
     targets.forEach((ent, i) => {
-      const feat = buildCutFeatureForEntity(ent, `${i}`);
+      const built = buildCutFeatureForEntity(ent, `${i}`);
+      const feat = built
+        ? { ...built, sketch_plane_id: activeSketchPlaneId, sketch_plane_is_side: isSidePlane }
+        : null;
       if (feat) {
         created.push(feat);
         linkMap.set(ent.id, feat.id);
@@ -1086,13 +1083,15 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
   };
 
   const handleExtrudeBoss = (targetsOverride?: SketchEntity[]) => {
-    if (blockSideMachining()) return;
     const targets = targetsOverride ?? selectedExtrudable;
     if (targets.length === 0) return;
     const created: FeatureItem[] = [];
     const linkMap = new Map<string, string>();
     targets.forEach((ent, i) => {
-      const feat = buildBossFeatureForEntity(ent, `${i}`);
+      const built = buildBossFeatureForEntity(ent, `${i}`);
+      const feat = built
+        ? { ...built, sketch_plane_id: activeSketchPlaneId, sketch_plane_is_side: isSidePlane }
+        : null;
       if (feat) {
         created.push(feat);
         linkMap.set(ent.id, feat.id);
@@ -1111,7 +1110,6 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
 
   // 将闭合草图（矩形 / 圆 / 槽 / 多边形 / 圆弧或线弧闭环）直接「拉伸为零件 3D 实体 + CNC 毛坯」
   const handleExtrudeBaseBody = (entityOverride?: SketchEntity) => {
-    if (blockSideMachining()) return;
     const target = entityOverride ?? selectedEntity;
     if (!target || target.kind === 'centerline') return;
     if (hasExistingBody) {

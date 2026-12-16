@@ -3440,6 +3440,23 @@ def generate_operations_and_toolpaths(
             operations.append(op)
             continue
 
+        # 侧面 2D 草图生成的特征：建模允许，但三轴立式主轴不能直接侧向下刀 → 红标跳过（不阻断其余可加工工序）
+        if feat.sketch_plane_is_side is True:
+            _splane = (feat.sketch_plane_id or "").strip()
+            _pname = {
+                "face_front": "前侧面", "face_back": "后侧面", "face_left": "左侧面", "face_right": "右侧面",
+            }.get(_splane, "侧面")
+            op.skipped = True
+            op.status = "error"
+            op.skip_reason = (
+                f"{_pname} 2D 草图特征：三轴立式主轴无法直接侧向下刀 → 已跳过该工序；"
+                f"请翻面/换装夹后再加工（建模保留）。"
+            )
+            op.estimated_seconds = 0.0
+            op.messages = list(msgs) + [f"⛔ {op.skip_reason}"]
+            operations.append(op)
+            continue
+
         segs = _build_operation_toolpath(op, feat, part, ox, oy, use_arcs=use_arcs, start_xy=cur_tool_xy)
         if not part.fixtures and effective_safe_z > clear_plane_z + 0.5:
             _lower_intra_op_retracts(segs, effective_safe_z, clear_plane_z)

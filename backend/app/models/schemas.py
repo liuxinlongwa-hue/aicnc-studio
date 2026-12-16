@@ -105,6 +105,10 @@ class FeatureItem(BaseModel):
     notes: str = ""
     # 用户 @ 提及指定用刀 / AI 按引用设的首选刀具（tool_id）
     preferred_tool_id: Optional[str] = None
+    # 由哪个面的 2D 草图生成（face_top/face_front/face_left/...）；非顶/底面暂标红跳过
+    sketch_plane_id: Optional[str] = None
+    # 这个特征是否来自竖直侧面草图（True → 三轴暂不能侧向下刀，红标跳过）
+    sketch_plane_is_side: Optional[bool] = None
 
 
 class SketchEntity(BaseModel):
@@ -128,6 +132,7 @@ class SketchEntity(BaseModel):
     corner_radius: float = 0.0
     points: list[list[float]] = Field(default_factory=list)
     linked_feature_id: Optional[str] = None
+    sketch_plane_id: Optional[str] = None
     label: str = ""
 
 
