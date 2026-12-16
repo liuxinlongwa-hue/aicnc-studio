@@ -1343,9 +1343,6 @@ def _build_operation_toolpath(
         for bf in part.features:
             if not bf.enabled or bf.type != "boss" or (bf.depth or 0.0) <= 0.1:
                 continue
-            if float(bf.depth or 0.0) > float(part.stock_top_allowance or 0.0) + 0.05:
-                # 这个凸台太高、毛坯顶面没料 → 它整道 boss 工序会被跳过；顶面照常飞平，不要留残柱
-                continue
             if bf.boss_shape == "circle" and (bf.diameter or bf.width or bf.length):
                 boss_obstacles.append(("circle", float(bf.x) - ox, float(bf.y) - oy, float(bf.diameter or bf.width or bf.length) / 2.0, 0.0, float(bf.depth or 0.0)))
             elif bf.polygon_points and len(bf.polygon_points) >= 3:
@@ -3430,24 +3427,6 @@ def generate_operations_and_toolpaths(
             op.messages = list(msgs) + [
                 "⛔ 已跳过该工序（不生成 G 代码）；红色轮廓标出无法加工的特征位置，请换小刀或修改形状。"
             ]
-            operations.append(op)
-            continue
-
-        # 凸台比毛坯顶面余量还高：毛坯没料做不出完整凸台 → 不报错阻断，直接把该凸台工序跳过。
-        # 顶面飞面不再避让它（见 boss_obstacles 的同一条件），该区域会被飞平，其余工序照常可导出。
-        if (
-            op.op_type == "boss_mill"
-            and float(feat.depth or 0.0) > float(part.stock_top_allowance or 0.0) + 0.05
-        ):
-            _top_allow = float(part.stock_top_allowance or 0.0)
-            op.skipped = True
-            op.skip_reason = (
-                f"毛坯顶面余量只有 {_top_allow:g}mm，不足凸台高 {float(feat.depth or 0.0):g}mm → "
-                f"毛坯顶没料，已跳过该凸台工序（顶面照常飞平，不生成该凸台的 G 代码）"
-            )
-            op.estimated_seconds = 0.0
-            op.status = "error"
-            op.messages = list(msgs) + [f"⛔ {op.skip_reason}"]
             operations.append(op)
             continue
 

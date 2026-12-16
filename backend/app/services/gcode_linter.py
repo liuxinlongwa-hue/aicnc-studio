@@ -126,9 +126,9 @@ def lint_gcode_and_plan(
                     title="凸台毛坯高度检查",
                     status="warn",
                     detail=(
-                        f"凸台「{b0.name}」高 {b0.depth:g}mm，但毛坯顶面余量（第 2 步「顶面 +Z」）只有 {top_allow:g}mm → "
-                        f"毛坯顶面不够高 → 已自动跳过该凸台工序（不生成 G 代码），顶面照常飞平；"
-                        f"其余工序仍可导出。{extra}"
+                        f"凸台「{b0.name}」高 {b0.depth:g}mm，但毛坯顶面余量（第 2 步「顶面 +Z」）只有 {top_allow:g}mm："
+                        f"顶面飞面到凸台处会抬 Z 避开，不会把凸台切平；但毛坯顶高度不够，凸台最终只能保留约 {top_allow:g}mm 高，"
+                        f"做不出 {b0.depth:g}mm 完整凸台。{extra}"
                     ),
                     suggestion=(
                         f"想做出完整凸台：到第 2 步把「顶面 +Z」调到 ≥ {b0.depth:g}mm（毛坯厚 Z 会随之加大；"

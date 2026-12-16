@@ -669,25 +669,25 @@ class TestBossStockCheck(unittest.TestCase):
             ],
         }
 
-    def test_boss_taller_than_stock_allowance_is_skipped_not_blocked(self) -> None:
+    def test_boss_taller_than_stock_allowance_still_avoids_and_warns(self) -> None:
         res = TestClient(app).post("/api/plan", json={
             "part": self._part(1), "machine_id": "mitsubishi_m70_manual", "include_flip_setup": False,
         }).json()
         self.assertTrue(res["can_export"])
         boss_op = next(o for o in res["operations"] if o["op_type"] == "boss_mill")
-        self.assertTrue(boss_op["skipped"])
-        self.assertIn("毛坯顶面余量", boss_op["skip_reason"])
+        self.assertFalse(boss_op["skipped"], "不能跳过凸台工序；飞面抬 Z 避让、凸台仍按轮廓加工")
+        self.assertTrue([s for s in res["toolpath_segments"] if s["op_id"] == boss_op["id"]], "凸台刀路应保留")
         chk = next(c for c in res["safety_checks"] if c["id"] == "chk_boss_stock")
         self.assertEqual(chk["status"], "warn")
-        self.assertIn("已自动跳过该凸台工序", chk["detail"])
+        self.assertIn("抬 Z 避开", chk["detail"])
         self.assertIn("毛坯顶面余量", chk["detail"])
-        # 凸台跳过之后顶面不再避让它：飞面应能从凸台中心飞过（否则会留下残柱）
+        # 飞面必须避开凸台：不能从凸台中心飞过（抬 Z）
         face = next(o for o in res["operations"] if o["op_type"] == "face_mill")
         fsegs = [s for s in res["toolpath_segments"] if s["op_id"] == face["id"] and s["kind"] == "cut"]
-        self.assertLess(
+        self.assertGreater(
             min(math.hypot((s["x1"] + s["x2"]) / 2, (s["y1"] + s["y2"]) / 2) for s in fsegs), 20.0
         )
-        self.assertGreater(len(res.get("warning_paths", [])), 10, "跳过的凸台应画红色轮廓")
+        self.assertFalse(res.get("warning_paths"), "凸台没有被跳过，不应有红色跳过轮廓")
 
     def test_boss_fits_when_stock_allowance_is_enough(self) -> None:
         res = TestClient(app).post("/api/plan", json={
