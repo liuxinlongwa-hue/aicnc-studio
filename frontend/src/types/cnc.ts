@@ -99,6 +99,7 @@ export interface SketchEntity {
   corner_radius?: number;
   points?: number[][];
   linked_feature_id?: string | null;
+  sketch_plane_id?: string | null;
   label?: string;
 }
 

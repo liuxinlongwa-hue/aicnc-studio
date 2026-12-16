@@ -130,3 +130,37 @@ dialog::backdrop {
     height: auto !important;
   }
 }
+
+/* 3D → 2D 草图：从立体透视“铺平”到正投影草图画板 */
+@keyframes sketch-plane-enter {
+  0% {
+    opacity: 0;
+    transform: perspective(1400px) rotateX(34deg) scale(0.84) translateY(18px);
+    filter: blur(5px);
+  }
+  45% { opacity: 1; }
+  100% {
+    opacity: 1;
+    transform: perspective(1400px) rotateX(0deg) scale(1) translateY(0);
+    filter: blur(0);
+  }
+}
+
+@keyframes sketch-plane-exit {
+  0% { opacity: 1; transform: perspective(1400px) rotateX(0deg) scale(1); filter: blur(0); }
+  100% { opacity: 0; transform: perspective(1400px) rotateX(26deg) scale(0.88) translateY(12px); filter: blur(4px); }
+}
+
+.sketch-plane-enter {
+  animation: sketch-plane-enter 0.44s cubic-bezier(0.22, 0.8, 0.24, 1) both;
+  transform-origin: 50% 42%;
+  background: #f2f5fa;
+  box-shadow: 0 18px 50px rgba(15, 23, 42, 0.35);
+  overflow: hidden;
+}
+
+.sketch-plane-exit {
+  animation: sketch-plane-exit 0.28s ease-in both;
+  transform-origin: 50% 42%;
+  background: #f2f5fa;
+}

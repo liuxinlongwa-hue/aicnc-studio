@@ -67,6 +67,7 @@ interface Viewport3DProps {
   highlightedOpFeatureId?: string | null;
   onOpenSketch?: () => void;
   onOpenSketchOnPlane?: (plane: SketchPlaneContext) => void;
+  onOpenSketchOnFace?: (ref: SelectedGeomRef) => void;
   onStartBlankSketch?: () => void;
   onDeleteFeature?: (featureId: string) => void;
   onToggleEnableFeature?: (featureId: string) => void;
@@ -324,6 +325,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   highlightedOpFeatureId,
   onOpenSketch,
   onOpenSketchOnPlane,
+  onOpenSketchOnFace,
   onStartBlankSketch,
   onDeleteFeature,
   onToggleEnableFeature,
@@ -478,6 +480,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     onChangeOrigin,
     onOpenSketch,
     onOpenSketchOnPlane,
+    onOpenSketchOnFace,
     onStartBlankSketch,
     onDeleteFeature,
     onToggleEnableFeature,
@@ -500,6 +503,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     onChangeOrigin,
     onOpenSketch,
     onOpenSketchOnPlane,
+    onOpenSketchOnFace,
     onStartBlankSketch,
     onDeleteFeature,
     onToggleEnableFeature,
@@ -1126,6 +1130,31 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       return hits[0];
     };
 
+    // 从一次命中里解析出「哪个面」：双击该面 → 直接进入这个面的 2D 草图
+    const getFaceRefFromHit = (hit: ReturnType<typeof getHit>): SelectedGeomRef | null => {
+      if (!hit) return null;
+      const ud = hit.object.userData;
+      if (ud?.customModelFace && hit.point) {
+        const p = stateRef.current.part;
+        const [oxCur, oyCur] = getOriginOffset(p);
+        const px = Number((hit.point.x + oxCur).toFixed(1));
+        const py = Number((-hit.point.z + oyCur).toFixed(1));
+        const pz = Number(hit.point.y.toFixed(1));
+        const ny = hit.face?.normal ? Math.abs(hit.face.normal.y) : 1;
+        const isHoriz = ny > 0.78;
+        return {
+          id: `custom_face_${Math.round(pz * 10)}_${isHoriz ? 'h' : `v_${Math.round(px)}_${Math.round(py)}`}`,
+          kind: 'face',
+          label: isHoriz ? `导入模型水平面 (Z=${pz}mm)` : `导入模型侧面 (${px}, ${py}, Z=${pz})`,
+          position: [px, py, pz],
+          size_hint: isHoriz ? `高度 Z=${pz}mm · 可在此面建草图或飞面/打孔` : `侧壁位置 X${px} Y${py}`,
+        };
+      }
+      const gr = ud?.geomRef as SelectedGeomRef | undefined;
+      if (gr?.kind === 'face') return gr;
+      return null;
+    };
+
     const onMouseDownCapture = (e: PointerEvent) => {
       animRef.current = null;
       if (stateRef.current.navMode === 'fusion') {
@@ -1488,7 +1517,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         const ny = hit.face?.normal ? Math.abs(hit.face.normal.y) : 1;
         const isHoriz = ny > 0.78;
         const customRef: SelectedGeomRef = {
-          id: `custom_face_${Math.round(pz * 10)}_${isHoriz ? 'h' : 'v'}`,
+          id: `custom_face_${Math.round(pz * 10)}_${isHoriz ? 'h' : `v_${Math.round(px)}_${Math.round(py)}`}`,
           kind: 'face',
           label: isHoriz ? `导入模型水平面 (Z=${pz}mm)` : `导入模型侧面 (${px}, ${py}, Z=${pz})`,
           position: [px, py, pz],
@@ -1517,7 +1546,17 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     };
 
     const onDblClick = (e: MouseEvent) => {
-      if (e.button === 1) animateToView('iso');
+      if (e.button === 1) {
+        animateToView('iso');
+        return;
+      }
+      if (e.button !== 0) return;
+      const faceRef = getFaceRefFromHit(getHit(e));
+      if (faceRef && stateRef.current.onOpenSketchOnFace) {
+        e.preventDefault();
+        e.stopPropagation();
+        stateRef.current.onOpenSketchOnFace(faceRef);
+      }
     };
 
     dom.addEventListener('pointermove', onPointerMove);
@@ -1525,6 +1564,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     dom.addEventListener('pointerup', onPointerUp);
     dom.addEventListener('contextmenu', onContextMenu);
     dom.addEventListener('auxclick', onDblClick);
+    dom.addEventListener('dblclick', onDblClick);
 
     const ro = new ResizeObserver(() => {
       if (!container) return;
@@ -1624,6 +1664,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       dom.removeEventListener('pointerup', onPointerUp);
       dom.removeEventListener('contextmenu', onContextMenu);
       dom.removeEventListener('auxclick', onDblClick);
+      dom.removeEventListener('dblclick', onDblClick);
       if (stockSimRef.current) {
         stockSimRef.current.dispose();
         stockSimRef.current = null;
@@ -4373,7 +4414,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                   type="button"
                   onClick={onOpenSketch}
                   className="flex items-center gap-1 h-7 px-2 rounded-md border border-[#2563eb] bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-[11px] font-semibold shadow-sm whitespace-nowrap transition-colors"
-                  title="进入 Fusion 风格 2D 顶面草图模式：画中心线、矩形、圆、槽、多边形，一键拉伸切除/凸台与倒角"
+                  title="先在 3D 视口点选一个面，再进入该面的 2D 草图；也可以直接双击那个面。支持画中心线/矩形/圆/槽/多边形并拉伸切除或凸台"
                 >
                   <PencilRuler className="w-3.5 h-3.5" />
                   <span>2D 草图</span>

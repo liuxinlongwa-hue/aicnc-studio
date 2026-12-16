@@ -277,6 +277,7 @@ export default function App() {
   const [toolDialogOpen, setToolDialogOpen] = useState(false);
   const [safetyPopoverOpen, setSafetyPopoverOpen] = useState(false);
   const [sketchMode, setSketchMode] = useState(false);
+  const [sketchAnim, setSketchAnim] = useState<'enter' | 'exit' | null>(null);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [pendingProjectAction, setPendingProjectAction] = useState<
     null | { kind: 'new' } | { kind: 'load'; file: File }
@@ -548,6 +549,8 @@ export default function App() {
     setAiReviewResult(null);
     setCurrentStep(1);
     setSketchMode(true);
+    setSketchAnim('enter');
+    window.setTimeout(() => setSketchAnim(null), 460);
   }, []);
 
   const handleOpenSketchOnFaceRef = useCallback(
@@ -603,6 +606,17 @@ export default function App() {
     },
     [part, handleOpenSketchOnPlane],
   );
+
+  // 2D 草图入口不选面 → 只提示，不直接进；选了面 → 进入该面的草图
+  const handleRequestSketchEntry = useCallback(() => {
+    if (!part) return;
+    const faceRef = selectedGeomRefs.find((r) => r.kind === 'face');
+    if (!faceRef) {
+      showGlobalToast('请先在 3D 视口点选要画草图的面，再点「2D 草图」；或者直接双击那个面进入。');
+      return;
+    }
+    handleOpenSketchOnFaceRef(faceRef);
+  }, [part, selectedGeomRefs, handleOpenSketchOnFaceRef, showGlobalToast]);
 
   const handleToggleEnableFeature = useCallback(
     (fid: string) => {
@@ -1779,10 +1793,7 @@ export default function App() {
           onRestoreStock={handleRestoreStock}
           onChangeOrigin={handleChangeOrigin}
           onDeleteSketchEntity={handleDeleteSketchEntity}
-          onOpenSketch={() => {
-            setCurrentStep(1);
-            setSketchMode(true);
-          }}
+          onOpenSketch={handleRequestSketchEntry}
           onStartBlankSketch={handleStartBlankSketch}
           onJumpToStep={handleSelectTab}
         />
@@ -1839,8 +1850,9 @@ export default function App() {
             }}
             onChangeSimSpeed={setSimSpeed}
             highlightedOpFeatureId={highlightedOpFeatureId}
-            onOpenSketch={() => handleOpenSketchOnPlane(null)}
+            onOpenSketch={handleRequestSketchEntry}
             onOpenSketchOnPlane={handleOpenSketchOnPlane}
+            onOpenSketchOnFace={handleOpenSketchOnFaceRef}
             onStartBlankSketch={handleStartBlankSketch}
             onDeleteFeature={handleDeleteFeature}
             onToggleEnableFeature={handleToggleEnableFeature}
@@ -1873,6 +1885,15 @@ export default function App() {
 
           {/* Fusion 360 风格 2D 参数化草图画板覆盖层（仅在建模阶段点击「2D 草图绘制」或选中某面「在此面新建 2D 草图」开启） */}
           {sketchMode && currentStep === 1 && (
+            <div
+              className={
+                sketchAnim === 'enter'
+                  ? 'sketch-plane-enter absolute inset-0 z-40'
+                  : sketchAnim === 'exit'
+                    ? 'sketch-plane-exit absolute inset-0 z-40 pointer-events-none'
+                    : 'absolute inset-0 z-40'
+              }
+            >
             <SketchCanvas2D
               part={part}
               tools={tools}
@@ -1890,10 +1911,15 @@ export default function App() {
                 setAiParamResult(null);
               }}
               onExitSketch={() => {
-                setSketchMode(false);
-                setActiveSketchPlane(null);
+                setSketchAnim('exit');
+                window.setTimeout(() => {
+                  setSketchMode(false);
+                  setActiveSketchPlane(null);
+                  setSketchAnim(null);
+                }, 280);
               }}
             />
+            </div>
           )}
 
           {/* 仅在非仿真模式且非草图模式（建模/工艺）下浮现部位/面/边/角 AI 审查与修改面板 */}
@@ -2157,7 +2183,7 @@ export default function App() {
                   setOverrides([]);
                 }}
                 onSelectFeature={(fid) => handleToggleFeature(fid, false)}
-                onOpenSketch={() => setSketchMode(true)}
+                onOpenSketch={handleRequestSketchEntry}
                 onStartBlankSketch={handleStartBlankSketch}
               />
             )}

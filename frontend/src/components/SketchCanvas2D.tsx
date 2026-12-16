@@ -126,7 +126,23 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
 }) => {
   const lx = part.length_x;
   const ly = part.width_y;
-  const sketches = part.sketch_entities ?? [];
+  const allSketches = part.sketch_entities ?? [];
+  const activeSketchPlaneId = sketchPlane?.id ?? null;
+  // 每个面一个草图：有面归属的图元只在本面显示；老的无归属草图保留给所有面兼容
+  const sketches = activeSketchPlaneId
+    ? allSketches.filter((s) => !s.sketch_plane_id || s.sketch_plane_id === activeSketchPlaneId)
+    : allSketches;
+  // 写回 part 时保留别的面的草图，并给本面新图元打上 sketch_plane_id
+  const mergeVisibleSketches = (visibleNext: SketchEntity[]): SketchEntity[] => {
+    if (!activeSketchPlaneId) return visibleNext;
+    const tagged = visibleNext.map((s) =>
+      s.sketch_plane_id ? s : { ...s, sketch_plane_id: activeSketchPlaneId },
+    );
+    const hidden = allSketches.filter(
+      (s) => s.sketch_plane_id && s.sketch_plane_id !== activeSketchPlaneId,
+    );
+    return [...hidden, ...tagged];
+  };
 
   // 已有真实 3D 本体时，拉伸新轮廓不能再静默用『拉伸为零件本体』覆盖原外形
   const hasExistingBody =
@@ -397,7 +413,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
         setUndoStack((prev) => [...prev.slice(-24), sketches]);
         setRedoStack([]);
       }
-      onChangePart({ ...part, sketch_entities: next });
+      onChangePart({ ...part, sketch_entities: mergeVisibleSketches(next) });
     },
     [onChangePart, part, sketches],
   );
@@ -407,7 +423,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
     const prev = undoStack[undoStack.length - 1];
     setUndoStack((s) => s.slice(0, -1));
     setRedoStack((s) => [...s.slice(-24), sketches]);
-    onChangePart({ ...part, sketch_entities: prev });
+    onChangePart({ ...part, sketch_entities: mergeVisibleSketches(prev) });
   }, [undoStack, sketches, onChangePart, part]);
 
   const handleRedo = useCallback(() => {
@@ -415,7 +431,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
     const next = redoStack[redoStack.length - 1];
     setRedoStack((s) => s.slice(0, -1));
     setUndoStack((s) => [...s.slice(-24), sketches]);
-    onChangePart({ ...part, sketch_entities: next });
+    onChangePart({ ...part, sketch_entities: mergeVisibleSketches(next) });
   }, [redoStack, sketches, onChangePart, part]);
 
   const cloneOffsetEntities = useCallback((list: SketchEntity[], dx: number, dy: number): SketchEntity[] => {
@@ -1052,7 +1068,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
     onChangePart({
       ...part,
       has_body: true,
-      sketch_entities: nextSketches,
+      sketch_entities: mergeVisibleSketches(nextSketches),
       features: [...part.features, ...created],
     });
     if (autoExitOnExtrude) onExitSketch();
@@ -1075,7 +1091,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
     onChangePart({
       ...part,
       has_body: true,
-      sketch_entities: nextSketches,
+      sketch_entities: mergeVisibleSketches(nextSketches),
       features: [...part.features, ...created],
     });
     if (autoExitOnExtrude) onExitSketch();
@@ -1158,7 +1174,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
         stock_y: round2(nly + sideOffY * 2),
         stock_z: round2(thick + topAl + botOff),
         stock_top_allowance: topAl,
-        sketch_entities: nextSketches,
+        sketch_entities: mergeVisibleSketches(nextSketches),
         features: syncTopFace(nlx, nly),
       });
       if (autoExitOnExtrude) onExitSketch();
@@ -1180,7 +1196,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
         stock_y: round2(d + sideR * 2),
         stock_z: round2(thick + topAl + botOff),
         stock_top_allowance: topAl,
-        sketch_entities: nextSketches,
+        sketch_entities: mergeVisibleSketches(nextSketches),
         features: syncTopFace(d, d),
       });
       if (autoExitOnExtrude) onExitSketch();
@@ -1207,7 +1223,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
         stock_y: round2(nly + sideOffY * 2),
         stock_z: round2(thick + topAl + botOff),
         stock_top_allowance: topAl,
-        sketch_entities: nextSketches,
+        sketch_entities: mergeVisibleSketches(nextSketches),
         features: syncTopFace(nlx, nly),
       });
       if (autoExitOnExtrude) onExitSketch();
@@ -1238,7 +1254,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
           stock_y: round2(nly + sideOffY * 2),
           stock_z: round2(thick + topAl + botOff),
           stock_top_allowance: topAl,
-          sketch_entities: sketches.filter((s) => !dropIds.has(s.id)),
+          sketch_entities: mergeVisibleSketches(sketches.filter((s) => !dropIds.has(s.id))),
           features: syncTopFace(nlx, nly),
         });
         if (autoExitOnExtrude) onExitSketch();
