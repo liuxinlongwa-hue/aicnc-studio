@@ -2633,7 +2633,19 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
               strokeDasharray={part.has_body === false ? `${strokeUnit * 5} ${strokeUnit * 3}` : undefined}
             />
           )}
-          {(part.edge_chamfer ?? 0) > 0.1 && (
+          {(part.edge_chamfer ?? 0) > 0.1 && part.part_shape === 'circular' && (
+            <circle
+              data-bg="1"
+              cx={lx / 2}
+              cy={toSvgY(ly / 2)}
+              r={Math.max(1, Math.min(lx, ly) / 2 - (part.edge_chamfer ?? 0))}
+              fill="none"
+              stroke="#d97706"
+              strokeWidth={strokeUnit * 0.9}
+              strokeDasharray={`${strokeUnit * 3} ${strokeUnit * 2}`}
+            />
+          )}
+          {(part.edge_chamfer ?? 0) > 0.1 && (part.part_shape === 'rectangular' || !part.part_shape) && (
             <rect
               data-bg="1"
               x={part.edge_chamfer}
@@ -2667,17 +2679,21 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
             <line x1={0} y1={toSvgY(0)} x2={12} y2={toSvgY(0)} stroke="#dc2626" strokeWidth={strokeUnit * 1.5} />
             <line x1={0} y1={toSvgY(0)} x2={0} y2={toSvgY(12)} stroke="#16a34a" strokeWidth={strokeUnit * 1.5} />
             <text x={lx / 2} y={-strokeUnit * 4} textAnchor="middle" fontSize={strokeUnit * 7} fill="#475569" fontFamily="monospace">
-              X = {lx} mm
+              {part.part_shape === 'circular' ? `Ø ${Math.min(lx, ly)} mm` : `X = ${lx} mm`}
             </text>
-            <text x={-strokeUnit * 5} y={ly / 2} textAnchor="end" fontSize={strokeUnit * 7} fill="#475569" fontFamily="monospace">
-              Y = {ly}
-            </text>
+            {part.part_shape !== 'circular' && (
+              <text x={-strokeUnit * 5} y={ly / 2} textAnchor="end" fontSize={strokeUnit * 7} fill="#475569" fontFamily="monospace">
+                Y = {ly}
+              </text>
+            )}
           </g>
 
-          {/* 3. 已有 3D 特征浅色底图参考 */}
+          {/* 3. 已有 3D 特征浅色底图参考（按真实形状画：圆孔/圆形凸台/多边形/圆弧槽/真实圆角矩形） */}
           <g pointerEvents="none" opacity={0.45}>
             {part.features.map((f) => {
               if (!f.enabled) return null;
+              const fill = f.type === 'boss' ? '#fef3c7' : '#e0f2fe';
+              const stroke = f.type === 'boss' ? '#b45309' : '#64748b';
               if (f.type === 'hole' && f.diameter) {
                 return (
                   <circle
@@ -2685,13 +2701,44 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                     cx={f.x}
                     cy={toSvgY(f.y)}
                     r={f.diameter / 2}
-                    fill="#dbeafe"
-                    stroke="#64748b"
+                    fill={fill}
+                    stroke={stroke}
                     strokeWidth={strokeUnit * 0.9}
                   />
                 );
               }
-              if ((f.type === 'pocket' || f.type === 'slot' || f.type === 'boss') && f.length && f.width) {
+              if (f.type !== 'pocket' && f.type !== 'slot' && f.type !== 'boss') return null;
+              // 六边形/星形/圆弧槽/弯曲槽/旋转槽/贯通槽等：直接画真实 polygon_points，不能拿外接矩形糊弄
+              if (f.polygon_points && f.polygon_points.length >= 3) {
+                return (
+                  <polygon
+                    key={`ref_${f.id}`}
+                    points={f.polygon_points.map((p) => `${p[0]},${toSvgY(p[1])}`).join(' ')}
+                    fill={fill}
+                    stroke={stroke}
+                    strokeWidth={strokeUnit * 0.9}
+                    strokeLinejoin="round"
+                  />
+                );
+              }
+              // 圆形凸台（boss_shape='circle'，没有 length/width 也能画）
+              if (f.type === 'boss' && f.boss_shape === 'circle') {
+                const br = (f.diameter ?? f.width ?? f.length ?? 0) / 2;
+                if (br > 0) {
+                  return (
+                    <circle
+                      key={`ref_${f.id}`}
+                      cx={f.x}
+                      cy={toSvgY(f.y)}
+                      r={br}
+                      fill={fill}
+                      stroke={stroke}
+                      strokeWidth={strokeUnit * 0.9}
+                    />
+                  );
+                }
+              }
+              if (f.length && f.width) {
                 return (
                   <rect
                     key={`ref_${f.id}`}
@@ -2700,8 +2747,8 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                     width={f.length}
                     height={f.width}
                     rx={f.corner_radius}
-                    fill={f.type === 'boss' ? '#fef3c7' : '#e0f2fe'}
-                    stroke={f.type === 'boss' ? '#b45309' : '#64748b'}
+                    fill={fill}
+                    stroke={stroke}
                     strokeWidth={strokeUnit * 0.9}
                   />
                 );
