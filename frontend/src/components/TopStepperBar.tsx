@@ -61,6 +61,7 @@ interface TopStepperBarProps {
   onOpenTools: () => void;
   onOpenAI: () => void;
   onOpenAgent?: () => void;
+  onOpenGlobalAI?: () => void;
   onStartTour: () => void;
 }
 
@@ -89,6 +90,7 @@ export const TopStepperBar: React.FC<TopStepperBarProps> = React.memo(({
   onOpenTools,
   onOpenAI,
   onOpenAgent,
+  onOpenGlobalAI,
   onStartTour,
 }) => {
   const projectFileRef = useRef<HTMLInputElement | null>(null);
@@ -290,6 +292,18 @@ export const TopStepperBar: React.FC<TopStepperBarProps> = React.memo(({
           >
             <Bot className="w-3 h-3 text-emerald-400" />
             <span className="hidden lg:inline">AI Agent</span>
+          </button>
+        )}
+
+        {onOpenGlobalAI && (
+          <button
+            type="button"
+            onClick={onOpenGlobalAI}
+            title="全局 AI 助手：在任何步骤用一句大白话改机床 / 材料 / 后处理 / 工艺参数"
+            className="h-7 px-2.5 rounded bg-[#232832] hover:bg-[#2c3340] border border-[#323947] text-[11px] font-medium text-slate-200 inline-flex items-center gap-1.5 transition-colors"
+          >
+            <Sparkles className="w-3 h-3 text-violet-400" />
+            <span className="hidden lg:inline">全局 AI</span>
           </button>
         )}
 

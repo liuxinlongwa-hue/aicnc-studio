@@ -48,6 +48,7 @@ with **A3 / Q235 steel** as the default material.
   - **reasoning effort defaults to high** for DeepSeek (configurable in AI settings)
   - **AI safety gate**: AI edits are not auto-applied by default; deletes, out-of-range RPM and large parameter jumps require confirmation
   - **Multi-step Agent (Beta)**: plan → edit → deterministic CAM/safety re-check → fix again, up to 5 rounds; proposals only, apply manually
+- **Global AI assistant**: a top-bar "Global AI" available on any step — change machine/material/post-process switches/process parameters with one plain-language sentence (proposal only, apply manually); type @ in the chat to reference tools (multiple allowed) or features
 - **More controller dialects**: Mitsubishi M60/M70, Mitsubishi ATC, FluidNC, FANUC 0i-MF, GRBL 1.1, **Syntec 6M, Haas VF-2, LinuxCNC, Mach3, Siemens 840D (ISO)**; GRBL/FluidNC/Siemens expand canned cycles and block G41/G43/M06
 - **3D surface machining (Beta)**: from imported STL/STEP mesh — ① roughing ② waterline finishing ③ parallel finishing; beginners get a one-click "rough → waterline" flow and plain-language descriptions
 - **Haas G187 smoothing + tap pre-chamfer**: Haas smoothing emits G187 P3 E0.02; threaded holes are auto-chamfered before tapping; default tool library adds M4~M12 pilot drills

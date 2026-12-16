@@ -26,6 +26,7 @@ import type {
   ImageAnalyzeResponse,
   PartModel,
   PartShape,
+  ToolItem,
 } from '../types/cnc';
 import {
   analyzeDrawingImage,
@@ -38,6 +39,7 @@ import {
 
 interface Step1ImportProps {
   part: PartModel;
+  tools?: ToolItem[];
   aiConfig: AIProviderConfig;
   aiMessages?: AIChatMessage[];
   recentActions?: string[];
@@ -103,6 +105,7 @@ function makeSurfaceFeature(part: PartModel, kind: SurfaceKind): FeatureItem {
 
 export const Step1Import: React.FC<Step1ImportProps> = ({
   part,
+  tools = [],
   aiConfig,
   aiMessages = [],
   recentActions = [],
@@ -123,6 +126,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
   const cadInputRef = useRef<HTMLInputElement | null>(null);
   const engraveImgRef = useRef<HTMLInputElement | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const promptTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [activeTab, setActiveTab] = useState<Step1Tab>('prompt');
   const [busy, setBusy] = useState<'prompt' | 'image' | 'cad' | 'step' | 'engrave_img' | null>(null);
@@ -132,8 +136,37 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
 
   // 大白话 AI 多轮建模状态（支持直接修改与自然语言撤销）
   const [promptText, setPromptText] = useState('');
+  const [mentionMenu, setMentionMenu] = useState<{ start: number; query: string } | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
   const [incrementalMode, setIncrementalMode] = useState(true);
   const [expandedMsgIds, setExpandedMsgIds] = useState<Record<string, boolean>>({});
+
+  const mentionQuery = (mentionMenu?.query ?? '').toLowerCase();
+  const mentionToolCandidates = mentionMenu
+    ? tools
+        .filter((t) => t.enabled !== false)
+        .filter((t) => !mentionQuery || `t${t.t_number} ${t.name} ${t.diameter}`.toLowerCase().includes(mentionQuery))
+        .slice(0, 8)
+    : [];
+  const mentionFeatureCandidates = mentionMenu
+    ? part.features
+        .filter((f) => !mentionQuery || f.name.toLowerCase().includes(mentionQuery))
+        .slice(0, 6)
+    : [];
+  const mentionOptions: Array<{ key: string; insert: string; label: string; hint: string }> = [
+    ...mentionToolCandidates.map((t) => ({
+      key: `tool-${t.id}`,
+      insert: `@T${t.t_number} ${t.name}`,
+      label: `T${t.t_number} · ${t.name}`,
+      hint: `刀具 Ø${t.diameter}mm`,
+    })),
+    ...mentionFeatureCandidates.map((f) => ({
+      key: `feat-${f.id}`,
+      insert: `@${f.name}`,
+      label: f.name,
+      hint: '特征引用',
+    })),
+  ];
 
   // 图纸 / STEP 导入状态
   const [imgResult, setImgResult] = useState<ImageAnalyzeResponse | null>(null);
@@ -167,6 +200,34 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
     }
   }, [aiMessages.length, busy]);
 
+  const updatePromptMention = (value: string, caret: number) => {
+    setPromptText(value);
+    const before = value.slice(0, caret);
+    const m = before.match(/@([^\s@]{0,30})$/);
+    if (m) {
+      setMentionMenu({ start: caret - m[0].length, query: m[1] });
+      setMentionIndex(0);
+    } else {
+      setMentionMenu(null);
+    }
+  };
+
+  const applyMentionOption = (insert: string) => {
+    if (!mentionMenu) return;
+    const end = mentionMenu.start + 1 + mentionMenu.query.length;
+    const next = promptText.slice(0, mentionMenu.start) + insert + ' ' + promptText.slice(end);
+    setPromptText(next);
+    setMentionMenu(null);
+    const pos = mentionMenu.start + insert.length + 1;
+    requestAnimationFrame(() => {
+      const el = promptTextareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(pos, pos);
+      }
+    });
+  };
+
   const runPromptText = async (rawPrompt: string, displayUserText?: string, clarifyMsgId?: string) => {
     const text = rawPrompt.trim();
     if (!text || inFlightPromptRef.current) return;
@@ -191,6 +252,17 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
     onAppendAIMessage?.({ role: 'user', text: displayUserText || text, channel: 'model' });
 
     try {
+      const mentionItems: Array<{ kind: 'tool' | 'feature'; id: string; label: string }> = [];
+      for (const t of tools) {
+        if (t.enabled !== false && text.includes(`@T${t.t_number} ${t.name}`)) {
+          mentionItems.push({ kind: 'tool', id: t.id, label: `T${t.t_number} ${t.name}` });
+        }
+      }
+      for (const f of part.features) {
+        if (f.name && text.includes(`@${f.name}`)) {
+          mentionItems.push({ kind: 'feature', id: f.id, label: f.name });
+        }
+      }
       const chatTurns = aiMessages.slice(-10).map((m) => ({
         role: m.role,
         content: m.text,
@@ -201,6 +273,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
         ai_config: aiConfig,
         chat_history: chatTurns,
         recent_actions: recentActions.slice(-10),
+        mentions: mentionItems,
       });
 
       if (res.needs_clarification && res.clarification && res.clarification.options.length > 0) {
@@ -779,24 +852,77 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
             </div>
 
             <form onSubmit={handleBuildFromPrompt} className="space-y-2">
-              <textarea
-                rows={3}
-                value={promptText}
-                onChange={(e) => setPromptText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (
-                    e.key === 'Enter' &&
-                    !e.shiftKey &&
-                    !e.nativeEvent.isComposing &&
-                    e.keyCode !== 229
-                  ) {
-                    e.preventDefault();
-                    if (promptText.trim() && busy === null) handleBuildFromPrompt();
-                  }
-                }}
-                placeholder="用大白话直接建模或修改：如「做一块100×80×20钢板，中心挖Ø20通孔」「把孔径改成24」「顶部四边倒R3圆角」(Enter 发送)"
-                className="w-full rounded-lg border border-[#cfd7e3] bg-[#fafbfd] px-3 py-2 text-[12.5px] text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#2563eb] focus:outline-none resize-none leading-relaxed"
-              />
+              <div className="relative">
+                <textarea
+                  ref={promptTextareaRef}
+                  rows={3}
+                  value={promptText}
+                  onChange={(e) => updatePromptMention(e.target.value, e.target.selectionStart)}
+                  onBlur={() => setMentionMenu(null)}
+                  onKeyDown={(e) => {
+                    if (mentionMenu && mentionOptions.length > 0) {
+                      if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        setMentionIndex((i) => (i + 1) % mentionOptions.length);
+                        return;
+                      }
+                      if (e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        setMentionIndex((i) => (i - 1 + mentionOptions.length) % mentionOptions.length);
+                        return;
+                      }
+                      if (e.key === 'Escape') {
+                        e.preventDefault();
+                        setMentionMenu(null);
+                        return;
+                      }
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        const pick = mentionOptions[Math.min(mentionIndex, mentionOptions.length - 1)];
+                        applyMentionOption(pick.insert);
+                        return;
+                      }
+                    }
+                    if (
+                      e.key === 'Enter' &&
+                      !e.shiftKey &&
+                      !e.nativeEvent.isComposing &&
+                      e.keyCode !== 229
+                    ) {
+                      e.preventDefault();
+                      if (promptText.trim() && busy === null) handleBuildFromPrompt();
+                    }
+                  }}
+                  placeholder="用大白话直接建模或修改：如「做一块100×80×20钢板，中心挖Ø20通孔」「把孔径改成24」「顶部四边倒R3圆角」；输入 @ 可引用刀具/特征 (Enter 发送)"
+                  className="w-full rounded-lg border border-[#cfd7e3] bg-[#fafbfd] px-3 py-2 text-[12.5px] text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#2563eb] focus:outline-none resize-none leading-relaxed"
+                />
+                {mentionMenu && mentionOptions.length > 0 && (
+                  <div className="absolute left-0 right-0 bottom-full mb-1 z-40 max-h-64 overflow-y-auto rounded-lg border border-[#cbd5e1] bg-white shadow-xl p-1.5">
+                    <div className="px-1.5 pb-1 text-[10px] text-slate-400">
+                      输入 @ 引用刀具 / 特征（选中后继续输入 @ 可再引用多把刀）
+                    </div>
+                    {mentionOptions.map((opt, oi) => (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => applyMentionOption(opt.insert)}
+                        className={`w-full text-left px-2 py-1 rounded flex items-center gap-2 ${
+                          oi === mentionIndex ? 'bg-blue-50 text-blue-900' : 'hover:bg-slate-50 text-slate-800'
+                        }`}
+                      >
+                        <span className="text-[11.5px] font-medium truncate">{opt.label}</span>
+                        <span className="ml-auto text-[10px] text-slate-400 shrink-0">{opt.hint}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {mentionMenu && mentionOptions.length === 0 && (
+                  <div className="absolute left-0 right-0 bottom-full mb-1 z-40 rounded-lg border border-[#cbd5e1] bg-white shadow-xl px-3 py-2 text-[11px] text-slate-400">
+                    没有匹配的刀具 / 特征。输入 @ 后可直接输入「4」找 Ø4 的刀。
+                  </div>
+                )}
+              </div>
 
               <div className="flex items-center justify-between gap-2 pt-0.5">
                 <div className="flex items-center gap-1.5">

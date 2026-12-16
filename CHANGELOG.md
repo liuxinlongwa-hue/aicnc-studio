@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.5.0 — 2026-12-17
+
+### 全局 AI 助手（任何步骤都可用）
+- 顶栏新增「全局 AI」：一句大白话修改 机床 / 材料 / 后处理开关 / 工艺参数 / 跳转步骤
+- 新增 /api/ai/global-command：只返回候选（machine_id / material_id / settings / overrides / goto_step），必须点「应用」
+
+### 聊天框 @ 引用刀具与特征
+- AI 聊天输入框输入 @ 弹出候选菜单：可选刀具（可多次 @ 引用多把刀）或特征
+- 引用通过 mentions 传给 AI；AI 把相关特征的 preferred_tool_id 设为该刀，选刀时优先生效
+
+### 贯通槽延伸长度可控
+- OperationOverride 新增 overshoot_mm；Step3 贯通槽多一个「通槽两端延伸 (mm)」输入（留空 = 刀半径+2mm）
+- AI 可用一句话 / override 设置 overshoot_mm
+
 ## v0.4.3 — 2026-12-17
 
 ### 贯通槽刀路两端超程

@@ -20,6 +20,7 @@ import type {
   FeatureItem,
   FeaturePatch,
   FeatureReviewResponse,
+  GlobalCommandResponse,
   HistorySnapshot,
   MachineOverride,
   MachineProfile,
@@ -46,6 +47,7 @@ import { Step4SimulateCheck } from './components/Step4SimulateCheck';
 import { Step5Export } from './components/Step5Export';
 import { AISettingsDialog } from './components/AISettingsDialog';
 import { AIAgentDialog } from './components/AIAgentDialog';
+import { GlobalAIDialog } from './components/GlobalAIDialog';
 import { ToolLibraryDialog } from './components/ToolLibraryDialog';
 import { startOnboardingTour } from './components/OnboardingTour';
 import { syncSketchesWithFeatures } from './utils/sketchGeometry';
@@ -270,6 +272,7 @@ export default function App() {
 
   const [aiDialogOpen, setAiDialogOpen] = useState(false);
   const [agentDialogOpen, setAgentDialogOpen] = useState(false);
+  const [globalAiOpen, setGlobalAiOpen] = useState(false);
   const [toolDialogOpen, setToolDialogOpen] = useState(false);
   const [safetyPopoverOpen, setSafetyPopoverOpen] = useState(false);
   const [sketchMode, setSketchMode] = useState(false);
@@ -1201,6 +1204,39 @@ export default function App() {
     showGlobalToast(`已应用 AI Agent 方案（${res.rounds} 轮）`);
   };
 
+  const handleApplyGlobalCommand = (res: GlobalCommandResponse) => {
+    if (res.machine_id) {
+      const found = [...machines, ...customMachines].find((m) => m.id === res.machine_id);
+      if (found) {
+        setMachineId(found.id);
+        setToolChangeMode(found.default_tool_change_mode);
+        setMachineOverride({});
+        setAiParamResult(null);
+      }
+    }
+    if (res.material_id && part) {
+      updatePartWithHistory({ ...part, material_id: res.material_id }, 'AI 全局：切换材料');
+    }
+    const s = res.settings;
+    if (s) {
+      setUseArcs(s.use_arcs);
+      setUseLineNumbers(s.use_line_numbers);
+      setUseHsmSmoothing(s.use_hsm_smoothing);
+      setIncludeFlipSetup(s.include_flip_setup);
+      setWorkRotationDeg(s.work_rotation_deg);
+      setIncludeDryRunTrace(s.include_dry_run_trace);
+      setIncludeSoftJawFixture(s.include_soft_jaw_fixture);
+      setMinimizeToolChanges(s.minimize_tool_changes);
+      setCutAggressiveness(s.cut_aggressiveness);
+      setToolChangeMode(s.tool_change_mode);
+    }
+    if (res.overrides) setOverrides(res.overrides);
+    if (res.goto_step) handleSelectTab(res.goto_step);
+    setGlobalAiOpen(false);
+    showGlobalToast('已应用全局 AI 调整');
+  };
+
+
   // 3D 主工作区全套快捷键（支持 Windows Ctrl 与 macOS ⌘ Command + Z/Y/A/C/V/X/D/Del/Esc）
   useEffect(() => {
     const isEditable = (el: EventTarget | null): boolean => {
@@ -1702,6 +1738,7 @@ export default function App() {
         onOpenTools={() => setToolDialogOpen(true)}
         onOpenAI={() => setAiDialogOpen(true)}
         onOpenAgent={() => setAgentDialogOpen(true)}
+        onOpenGlobalAI={() => setGlobalAiOpen(true)}
         onStartTour={launchTour}
       />
 
@@ -2066,6 +2103,7 @@ export default function App() {
             {currentStep === 1 && (
               <Step1Import
                 part={part}
+                tools={tools}
                 aiConfig={aiConfig}
                 aiMessages={aiMessages}
                 recentActions={recentActions}
@@ -2321,6 +2359,30 @@ export default function App() {
           tool_change_mode: toolChangeMode,
         }}
         onApply={handleApplyAgentResult}
+      />
+      <GlobalAIDialog
+        open={globalAiOpen}
+        onClose={() => setGlobalAiOpen(false)}
+        part={part}
+        machine={plan?.machine ?? [...machines, ...customMachines].find((m) => m.id === machineId) ?? machines[0] ?? null}
+        machines={[...machines, ...customMachines].map((m) => ({ id: m.id, name: m.short_name }))}
+        materials={materials.map((m) => ({ id: m.id, name: m.name }))}
+        tools={tools}
+        overrides={overrides}
+        settings={{
+          use_arcs: useArcs,
+          use_line_numbers: useLineNumbers,
+          use_hsm_smoothing: useHsmSmoothing,
+          include_flip_setup: includeFlipSetup,
+          work_rotation_deg: workRotationDeg,
+          include_dry_run_trace: includeDryRunTrace,
+          include_soft_jaw_fixture: includeSoftJawFixture,
+          minimize_tool_changes: minimizeToolChanges,
+          cut_aggressiveness: cutAggressiveness,
+          tool_change_mode: toolChangeMode,
+        }}
+        aiConfig={aiConfig}
+        onApply={handleApplyGlobalCommand}
       />
       <ToolLibraryDialog
         open={toolDialogOpen}

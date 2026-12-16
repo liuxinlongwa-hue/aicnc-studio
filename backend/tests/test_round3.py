@@ -11,8 +11,8 @@ from fastapi.testclient import TestClient
 
 from app.data.presets import DEFAULT_TOOLS, MACHINES, MATERIALS
 from app.main import app
-from app.models.schemas import AIProviderConfig, FeatureItem, PartModel
-from app.services import agent_service
+from app.models.schemas import AIProviderConfig, FeatureItem, MentionRef, PartModel
+from app.services import agent_service, ai_service, global_assistant
 
 
 def _fake_resp(content: dict):
@@ -455,6 +455,137 @@ class TestWideSpanSlotCoverage(unittest.TestCase):
         self.assertLess(float(segs[:, 0].min()), -89.5, "X 左端应超程")
         self.assertGreater(float(segs[:, 0].max()), 89.5, "X 右端应超程")
         self.assertTrue(any(s.get("pass_role") == "ramp" for s in res["toolpath_segments"]))
+
+
+class TestOvershootAndToolOverride(unittest.TestCase):
+    def _part(self) -> dict:
+        return {
+            "id": "p", "name": "p", "source": "preset",
+            "length_x": 179, "width_y": 106, "thickness_z": 20,
+            "stock_x": 179, "stock_y": 106, "stock_z": 20, "stock_top_allowance": 0,
+            "origin_mode": "top_center", "material_id": "a3_steel", "dimensions_verified": True,
+            "features": [{
+                "id": "sl", "name": "X向通槽", "type": "slot", "x": 89.5, "y": 53,
+                "length": 179, "width": 20, "depth": 5, "span_axis": "x",
+                "corner_radius": 10, "slot_strategy": "linear_ramp",
+                "engrave_strokes": [[[0, 53, 0], [179, 53, 0]]],
+            }],
+        }
+
+    def test_overshoot_override_sets_extension(self) -> None:
+        res = TestClient(app).post("/api/plan", json={
+            "part": self._part(), "machine_id": "mitsubishi_m70_manual",
+            "include_flip_setup": False,
+            "overrides": [{"feature_id": "sl", "overshoot_mm": 10}],
+        }).json()
+        self.assertTrue(res["can_export"])
+        sl = res["operations"][0]
+        self.assertEqual(sl["overshoot_mm"], 10)
+        ss = [s for s in res["toolpath_segments"] if s["op_id"] == sl["id"] and s["kind"] == "cut"]
+        self.assertAlmostEqual(min(min(s["x1"], s["x2"]) for s in ss), -89.5 - 10, delta=0.05)
+        self.assertAlmostEqual(max(max(s["x1"], s["x2"]) for s in ss), 89.5 + 10, delta=0.05)
+
+    def test_tool_id_override_forces_user_tool(self) -> None:
+        res = TestClient(app).post("/api/plan", json={
+            "part": self._part(), "machine_id": "mitsubishi_m70_manual",
+            "include_flip_setup": False,
+            "overrides": [{"feature_id": "sl", "tool_id": "t5_em4"}],
+        }).json()
+        self.assertTrue(res["can_export"])
+        sl = res["operations"][0]
+        self.assertEqual(sl["tool_id"], "t5_em4")
+        self.assertEqual(sl["tool_diameter"], 4.0)
+
+    def test_feature_preferred_tool_id_is_honoured(self) -> None:
+        part = self._part()
+        part["features"][0]["preferred_tool_id"] = "t5_em4"
+        res = TestClient(app).post("/api/plan", json={
+            "part": part, "machine_id": "mitsubishi_m70_manual", "include_flip_setup": False,
+        }).json()
+        self.assertTrue(res["can_export"])
+        self.assertEqual(res["operations"][0]["tool_id"], "t5_em4")
+        self.assertEqual(res["operations"][0]["tool_diameter"], 4.0)
+
+
+class TestMentionRefs(unittest.TestCase):
+    def test_mentions_are_forwarded_and_preferred_tool_kept(self) -> None:
+        content = {"summary": "已按 @T5 指定用刀", "part": {
+            "name": "p", "length_x": 100, "width_y": 60, "thickness_z": 20,
+            "stock_x": 100, "stock_y": 60, "stock_z": 20, "stock_top_allowance": 0,
+            "material_id": "a3_steel",
+            "features": [{
+                "id": "sl", "name": "X向通槽", "type": "slot", "x": 50, "y": 30,
+                "length": 100, "width": 20, "depth": 5, "span_axis": "x",
+                "engrave_strokes": [[[0, 30, 0], [100, 30, 0]]],
+                "preferred_tool_id": "t5_em4",
+            }],
+        }}
+        mock = AsyncMock(return_value=_fake_resp(content))
+        cfg = AIProviderConfig(provider="deepseek", base_url="https://api.deepseek.com", api_key="k", model="deepseek-flash")
+        with patch.object(ai_service, "_post_chat_completions_with_retry", mock):
+            res = asyncio.run(ai_service.build_part_from_prompt(
+                "用 @T5 Ø4 立铣刀 加工这个槽", None, cfg,
+                mentions=[MentionRef(kind="tool", id="t5_em4", label="T5 Ø4 立铣刀")],
+            ))
+        self.assertEqual(res.part.features[0].preferred_tool_id, "t5_em4")
+        payload = mock.call_args.args[2]
+        up = json.loads(payload["messages"][-1]["content"])
+        self.assertEqual(up["user_mentions"][0]["id"], "t5_em4")
+        self.assertIn("preferred_tool_id", payload["messages"][0]["content"])
+
+
+class TestGlobalAssistant(unittest.TestCase):
+    def test_global_command_returns_global_changes(self) -> None:
+        part = PartModel(
+            id="p", name="p", length_x=179, width_y=106, thickness_z=20,
+            stock_x=179, stock_y=106, stock_z=20, stock_top_allowance=0,
+            material_id="a3_steel", dimensions_verified=True,
+            features=[FeatureItem(id="sl", name="X向通槽", type="slot", x=89.5, y=53,
+                                  length=179, width=20, depth=5, span_axis="x",
+                                  corner_radius=10, slot_strategy="linear_ramp",
+                                  engrave_strokes=[[[0, 53, 0], [179, 53, 0]]])],
+        )
+        req = {
+            "goal": "换 Haas 并打开高速平滑，通槽延伸 6mm，材料换铝",
+            "part": part.model_dump(),
+            "machine": MACHINES["mitsubishi_m70_manual"].model_dump(),
+            "machines": [{"id": "haas_vf2", "name": "Haas VF-2"},
+                         {"id": "mitsubishi_m70_manual", "name": "三菱"}],
+            "materials": [{"id": "al_6061", "name": "6061 铝"}],
+            "tools": [t.model_dump() for t in DEFAULT_TOOLS],
+            "overrides": [],
+            "settings": {},
+            "goal_note": "",
+        }
+        content = {
+            "summary": "换 Haas、铝，开高速平滑，通槽延伸 6mm",
+            "machine_id": "haas_vf2", "material_id": "al_6061",
+            "settings": {"use_hsm_smoothing": True, "use_arcs": False},
+            "overrides": [{"feature_id": "sl", "overshoot_mm": 6}],
+            "goto_step": None,
+        }
+        mock = AsyncMock(return_value=_fake_resp(content))
+        with patch.object(global_assistant, "_post_chat_completions_with_retry", mock):
+            res = TestClient(app).post("/api/ai/global-command", json=req).json()
+        self.assertTrue(res["used_live_ai"])
+        self.assertEqual(res["machine_id"], "haas_vf2")
+        self.assertEqual(res["material_id"], "al_6061")
+        self.assertTrue(res["settings"]["use_hsm_smoothing"])
+        self.assertFalse(res["settings"]["use_arcs"])
+        self.assertEqual(res["overrides"][0]["overshoot_mm"], 6)
+
+    def test_global_command_validates_unknown_ids(self) -> None:
+        part = PartModel(id="p", name="p", length_x=50, width_y=40, thickness_z=10)
+        req = {"goal": "换机床", "part": part.model_dump(),
+               "machine": MACHINES["mitsubishi_m70_manual"].model_dump(),
+               "machines": [{"id": "haas_vf2", "name": "Haas"}], "materials": [],
+               "tools": [], "overrides": [], "settings": {}}
+        mock = AsyncMock(return_value=_fake_resp(
+            {"summary": "x", "machine_id": "not_exist", "material_id": "no_mat"}))
+        with patch.object(global_assistant, "_post_chat_completions_with_retry", mock):
+            res = TestClient(app).post("/api/ai/global-command", json=req).json()
+        self.assertIsNone(res["machine_id"])
+        self.assertIsNone(res["material_id"])
 
 
 if __name__ == "__main__":

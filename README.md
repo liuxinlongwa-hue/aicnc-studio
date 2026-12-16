@@ -46,6 +46,7 @@ FastAPI · React 18 · Three.js · OpenCASCADE · LLM
   - **思考深度默认高**：DeepSeek `reasoning_effort` 默认 `high`，可在 AI 设置中改
   - **AI 安全门槛**：默认不再自动应用 AI 修改；删除、超范围转速、大幅修改参数会升级为“高风险”并要求确认
   - **多步自主 Agent（Beta）**：计划→修改→CAM 安检复核→再修正，最多 5 轮；只给候选方案，必须点“应用方案”
+- **全局 AI 助手**：任意步骤顶栏点「全局 AI」，一句话改机床/材料/后处理开关/工艺参数（候选方案，需手动应用）；聊天框输 @ 可选刀具（可多把）或特征
 - **更多控制器方言**：Mitsubishi M60/M70、Mitsubishi ATC、FluidNC、FANUC 0i-MF、GRBL 1.1、**新代 Syntec 6M、Haas VF-2、LinuxCNC、Mach3、Siemens 840D(ISO)**；GRBL/FluidNC/Siemens 自动展开固定循环并禁用 G41/G43/M06
 - **3D 曲面加工（Beta）**：导入 STL/STEP 网格后可做 ① 等高开粗 ② 水线（等高）精加工 ③ 平行精加工；新手有「一键推荐：先开粗 → 等高精加工」和逐项白话解释
 - **Haas G187 平滑 + 攻丝前倒角**：Haas 开启高速平滑自动用 G187 P3 E0.02；带螺纹的孔自动加倒角再攻丝；默认刀库补 M4~M12 底孔钻头

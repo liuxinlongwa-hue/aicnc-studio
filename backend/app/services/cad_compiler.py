@@ -881,6 +881,10 @@ def apply_atomic_operations(
         elif kind in ("add_parametric", "replace_by_type"):
             spec = op.get("spec") if isinstance(op.get("spec"), dict) else op
             new_feats = compile_parametric_spec(spec, part, id_prefix=f"f_op{idx}")
+            _ptid = op.get("preferred_tool_id") or (spec.get("preferred_tool_id") if isinstance(spec, dict) else None)
+            if _ptid:
+                for _nf in new_feats:
+                    _nf.preferred_tool_id = str(_ptid).strip()
             if kind == "replace_by_type":
                 rep_types = set(op.get("replace_types") or [])
                 if not rep_types and new_feats:
@@ -947,6 +951,8 @@ def apply_atomic_operations(
                     f.cut_direction = op["cut_direction"]
                 if op.get("slot_strategy") in ("auto", "trochoidal", "linear_ramp"):
                     f.slot_strategy = op["slot_strategy"]
+                if op.get("preferred_tool_id") is not None:
+                    f.preferred_tool_id = str(op["preferred_tool_id"]).strip() or None
                 for _bf in ("anti_witness_mark", "spring_pass", "use_cutter_comp", "enabled"):
                     if op.get(_bf) is not None:
                         setattr(f, _bf, bool(op[_bf]))

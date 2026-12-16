@@ -25,6 +25,8 @@ from app.models.schemas import (
     FeatureItem,
     FeatureReviewRequest,
     FeatureReviewResponse,
+    GlobalCommandRequest,
+    GlobalCommandResponse,
     ImageAnalyzeResponse,
     PartModel,
     PlanRequest,
@@ -43,6 +45,7 @@ from app.services.ai_service import (
     test_ai_connection,
 )
 from app.services.agent_service import run_process_agent
+from app.services.global_assistant import run_global_assistant
 from app.services.cam_engine import (
     apply_machine_override,
     describe_origin,
@@ -309,6 +312,7 @@ async def ai_build_from_prompt(req: TextToCADRequest):
         req.ai_config,
         chat_history=req.chat_history,
         recent_actions=req.recent_actions,
+        mentions=req.mentions,
     )
 
 
@@ -418,6 +422,12 @@ async def ai_agent_plan(req: AgentPlanRequest):
 @app.post("/api/ai/test", response_model=AITestResponse)
 async def ai_test(req: AITestRequest):
     return await test_ai_connection(req.ai_config)
+
+
+@app.post("/api/ai/global-command", response_model=GlobalCommandResponse)
+async def ai_global_command(req: GlobalCommandRequest):
+    """全局 AI 助手：一句大白话 → 候选的机床/材料/后处理设置/工艺覆盖（需前端确认后应用）。"""
+    return await run_global_assistant(req)
 
 
 @app.post("/api/ai/optimize-params", response_model=AIOptimizeParamsResponse)

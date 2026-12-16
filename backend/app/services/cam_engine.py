@@ -501,6 +501,13 @@ def _select_tool_for_feature(
             status, msgs = _validate_tool_against_feature(chosen, feature, machine, material, op_type)
             return chosen, op_type, status, msgs
 
+    if not (override and override.tool_id) and getattr(feature, "preferred_tool_id", None):
+        chosen = next((t for t in enabled_tools if t.id == feature.preferred_tool_id), None)
+        if chosen:
+            op_type = _infer_op_type(feature, chosen, override, is_steel)
+            status, msgs = _validate_tool_against_feature(chosen, feature, machine, material, op_type)
+            return chosen, op_type, status, [f"按用户 @ 指定刀具：{chosen.name}"] + msgs
+
     if not enabled_tools:
         return None, "contour_finish", "error", ["您尚未在刀库中勾选任何可用刀具，请打开顶部「刀库」至少勾选 1 把刀具。"]
 
@@ -1530,7 +1537,7 @@ def _build_operation_toolpath(
                 _dx, _dy = _pe[0] - _ps[0], _pe[1] - _ps[1]
                 _plen = math.hypot(_dx, _dy)
                 if _plen > 1e-6:
-                    _over = max(3.0, d / 2.0 + 2.0)
+                    _over = max(3.0, d / 2.0 + 2.0) if op.overshoot_mm is None else max(0.0, min(50.0, op.overshoot_mm))
                     _ux, _uy = _dx / _plen, _dy / _plen
                     raw_curve = (
                         [(_ps[0] - _ux * _over, _ps[1] - _uy * _over)]
@@ -2927,6 +2934,7 @@ def generate_operations_and_toolpaths(
             safe_z=effective_safe_z,
             coolant=coolant,
             coolant_mode=eff_coolant_mode,  # type: ignore[arg-type]
+            overshoot_mm=(ov.overshoot_mm if ov and ov.overshoot_mm is not None else None),
             load_percent=load_pct,
             vc_m_min=vc_val,
             fz_mm=fz_val,

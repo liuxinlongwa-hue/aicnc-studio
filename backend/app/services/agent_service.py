@@ -40,7 +40,7 @@ from app.services.post_processor import generate_gcode_files
 _OVERRIDE_FIELDS = {
     "tool_id", "rpm", "feed_xy", "feed_z", "feed_finish", "step_down", "step_over",
     "hole_strategy", "cut_direction", "slot_strategy", "anti_witness_mark",
-    "spring_pass", "use_cutter_comp", "spindle_direction", "coolant", "corner_decel_pct",
+    "spring_pass", "use_cutter_comp", "spindle_direction", "coolant", "corner_decel_pct", "overshoot_mm",
 }
 
 
@@ -153,6 +153,8 @@ def _merge_agent_overrides(
                 elif k == "corner_decel_pct":
                     iv = max(45, min(100, int(round(float(val)))))
                     entry[k] = iv
+                elif k == "overshoot_mm":
+                    entry[k] = round(max(0.0, min(50.0, float(val))), 2)
                 elif k in ("step_down", "step_over"):
                     fv = round(float(val), 3)
                     if k == "step_down":
@@ -230,7 +232,9 @@ def _agent_system_prompt(max_rounds: int) -> str:
         "update_feature / delete_feature / set_part_edges / set_part_dimensions / duplicate_feature / "
         "array_feature / mirror_feature。overrides 字段仅限：tool_id, rpm, feed_xy, feed_z, feed_finish, step_down, "
         "step_over, hole_strategy, cut_direction, slot_strategy, anti_witness_mark, spring_pass, "
-        "use_cutter_comp, spindle_direction, coolant, corner_decel_pct。\n"
+        "use_cutter_comp, spindle_direction, coolant, corner_decel_pct, overshoot_mm。\n"
+        "用户点名用刀时：overrides 里 tool_id 必须填 context.tools 中真实存在的 id，不要编造；"
+        "用户说「通槽两端延伸 XX」用 overshoot_mm（0~50mm，默认=刀半径+2mm）。\n"
         "settings 可建议修改的后处理/排程项仅限：use_arcs, use_line_numbers, use_hsm_smoothing, "
         "include_flip_setup, work_rotation_deg, include_dry_run_trace, include_soft_jaw_fixture, "
         "minimize_tool_changes, cut_aggressiveness, tool_change_mode；未要求时不要改 settings。\n"

@@ -109,6 +109,14 @@ export const GLOSSARY: Record<string, GlossaryEntry> = {
     plain: '攻丝前先在螺纹孔口倒一个小斜角，丝锥进去时不容易崩牙。',
     recommend: '系统已对带螺纹的孔自动倒 C 角，不用手动设置。',
   },
+  overshoot: {
+    key: 'overshoot',
+    title: '贯通槽两端延伸（超程）',
+    plain: '通槽的刀路在两端多走出一段（超出工件边界），把槽口彻底切穿、不留下毛刺和端墙。',
+    effectUp: '延伸太少（或 0）：两端可能留一薄层没切净，或有端墙。',
+    effectDown: '延伸太多：空刀时间变长，也可能撞到夹紧或夹具。',
+    recommend: '默认=刀半径+2mm；普通钢件用默认即可，特殊装夹可手动改小。',
+  },
   rapid_z: {
     key: 'rapid_z',
     title: '安全抬刀高度（Safe Z）',

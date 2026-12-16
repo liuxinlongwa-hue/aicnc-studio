@@ -77,6 +77,7 @@ export interface FeatureItem {
   engrave_strokes?: number[][][];
   enabled: boolean;
   notes: string;
+  preferred_tool_id?: string | null;
 }
 
 export interface SketchEntity {
@@ -265,6 +266,7 @@ export interface OperationOverride {
   use_cutter_comp?: boolean | null;
   coolant?: boolean | null;
   corner_decel_pct?: number | null;
+  overshoot_mm?: number | null;
 }
 
 export interface ToolpathSegment {
@@ -573,6 +575,22 @@ export interface AgentSettings {
   minimize_tool_changes: boolean;
   cut_aggressiveness: CutAggressiveness;
   tool_change_mode: ToolChangeMode;
+}
+
+export interface GlobalOption {
+  id: string;
+  name: string;
+}
+
+export interface GlobalCommandResponse {
+  used_live_ai: boolean;
+  provider_label: string;
+  summary: string;
+  machine_id?: string | null;
+  material_id?: string | null;
+  settings?: AgentSettings | null;
+  overrides?: OperationOverride[] | null;
+  goto_step?: number | null;
 }
 
 export interface AgentPlanResponse {

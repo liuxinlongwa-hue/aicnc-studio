@@ -103,6 +103,8 @@ class FeatureItem(BaseModel):
     # 是否启用加工
     enabled: bool = True
     notes: str = ""
+    # 用户 @ 提及指定用刀 / AI 按引用设的首选刀具（tool_id）
+    preferred_tool_id: Optional[str] = None
 
 
 class SketchEntity(BaseModel):
@@ -304,6 +306,8 @@ class OperationOverride(BaseModel):
     spindle_direction: Optional[SpindleDirection] = None
     coolant: Optional[bool] = None
     corner_decel_pct: Optional[int] = None
+    # 贯通槽两端超程长度 (mm)：None=默认(刀半径+2mm)，0=不超程
+    overshoot_mm: Optional[float] = None
 
 
 class ToolpathSegment(BaseModel):
@@ -374,6 +378,7 @@ class OperationPlan(BaseModel):
     safe_z: float = 20.0
     coolant: bool = True
     coolant_mode: CoolantMode = "flood"
+    overshoot_mm: Optional[float] = None
     estimated_seconds: float = 0.0
     load_percent: float = 0.0
     vc_m_min: float = 0.0
@@ -535,12 +540,21 @@ class ImageAnalyzeResponse(BaseModel):
     items_to_verify: list[str]
 
 
+class MentionRef(BaseModel):
+    """聊天框 @ 引用的对象：刀具或特征。"""
+
+    kind: Literal["tool", "feature"]
+    id: str
+    label: str = ""
+
+
 class TextToCADRequest(BaseModel):
     prompt: str
     current_part: Optional[PartModel] = None
     ai_config: Optional[AIProviderConfig] = None
     chat_history: list[AIChatTurn] = Field(default_factory=list)
     recent_actions: list[str] = Field(default_factory=list)
+    mentions: list[MentionRef] = Field(default_factory=list)
 
 
 class ClarificationOption(BaseModel):
@@ -685,3 +699,34 @@ class AgentPlanResponse(BaseModel):
     question: str = ""
     rounds: int = 0
     suggested_settings: AgentSettings = Field(default_factory=AgentSettings)
+
+
+
+class GlobalOption(BaseModel):
+    """全局 AI 助手可见的机床 / 材料选项。"""
+
+    id: str
+    name: str = ""
+
+
+class GlobalCommandRequest(BaseModel):
+    goal: str
+    part: PartModel
+    machine: MachineProfile
+    machines: list[GlobalOption] = Field(default_factory=list)
+    materials: list[GlobalOption] = Field(default_factory=list)
+    tools: list[ToolItem] = Field(default_factory=list)
+    overrides: list[OperationOverride] = Field(default_factory=list)
+    settings: AgentSettings = Field(default_factory=AgentSettings)
+    ai_config: Optional[AIProviderConfig] = None
+
+
+class GlobalCommandResponse(BaseModel):
+    used_live_ai: bool
+    provider_label: str = ""
+    summary: str = ""
+    machine_id: Optional[str] = None
+    material_id: Optional[str] = None
+    settings: Optional[AgentSettings] = None
+    overrides: Optional[list[OperationOverride]] = None
+    goto_step: Optional[int] = None

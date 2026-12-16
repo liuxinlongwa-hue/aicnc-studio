@@ -698,6 +698,33 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                           <div />
                         )}
                       </div>
+
+                      {op.op_type === 'slot_mill' &&
+                        part.features.find((f) => f.id === op.feature_id)?.span_axis && (
+                          <label className="block mt-2">
+                            <span className="text-[10px] text-slate-500 flex items-center gap-0.5">
+                              通槽两端延伸 (mm) <RichTooltip glossaryKey="overshoot" />
+                            </span>
+                            <input
+                              type="number"
+                              step="0.5"
+                              min={0}
+                              max={50}
+                              value={ov.overshoot_mm ?? ''}
+                              placeholder="留空=刀半径+2mm"
+                              onChange={(e) =>
+                                onUpdateOverride({
+                                  ...ov,
+                                  overshoot_mm: e.target.value === '' ? null : Number(e.target.value),
+                                })
+                              }
+                              className="mt-0.5 w-full h-7 px-1.5 rounded border border-slate-300 bg-white font-mono text-xs"
+                            />
+                            <span className="text-[10px] text-slate-400">
+                              0=不延伸；留空=自动（刀半径+2mm）。AI 也能改，例如说「通槽两端各延伸 5mm」。
+                            </span>
+                          </label>
+                        )}
                     </div>
                   </div>
                 )}

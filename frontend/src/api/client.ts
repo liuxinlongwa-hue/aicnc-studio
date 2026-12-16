@@ -8,6 +8,8 @@ import type {
   CutAggressiveness,
   FeatureItem,
   FeatureReviewResponse,
+  GlobalCommandResponse,
+  GlobalOption,
   ImageAnalyzeResponse,
   MachineOverride,
   MachineProfile,
@@ -38,6 +40,24 @@ export function runAiAgent(payload: {
   current_settings: AgentSettings;
 }): Promise<AgentPlanResponse> {
   return requestJson<AgentPlanResponse>(`${API_BASE}/ai/agent-plan`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function runGlobalCommand(payload: {
+  goal: string;
+  part: PartModel;
+  machine: MachineProfile;
+  machines: GlobalOption[];
+  materials: GlobalOption[];
+  tools: ToolItem[];
+  overrides: OperationOverride[];
+  settings: AgentSettings;
+  ai_config?: AIProviderConfig | null;
+}): Promise<GlobalCommandResponse> {
+  return requestJson<GlobalCommandResponse>(`${API_BASE}/ai/global-command`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -175,6 +195,7 @@ export function buildPartFromPrompt(payload: {
   ai_config: AIProviderConfig;
   chat_history?: AIChatTurn[];
   recent_actions?: string[];
+  mentions?: { kind: 'tool' | 'feature'; id: string; label?: string }[];
 }): Promise<TextToCADResponse> {
   return requestJson<TextToCADResponse>(`${API_BASE}/ai/build-from-prompt`, {
     method: 'POST',
