@@ -863,7 +863,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
         width: round2(Math.max(4, maxY - minY)),
         depth: round2(dep),
         through: dep >= part.thickness_z - 0.2,
-        corner_radius: round2(extrudeCornerR),
+        corner_radius: 0,
         hole_strategy: 'auto',
         anti_witness_mark: true,
         wall_finish_allowance: 0.15,

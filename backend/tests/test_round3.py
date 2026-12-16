@@ -874,6 +874,20 @@ class TestSkipUnmachinableTriangle(unittest.TestCase):
         self.assertTrue(tri["skipped"])
         self.assertIn("尖角", tri["messages"][0])
         self.assertEqual(len(res["warning_paths"]), 3)
+    def test_polygon_with_legacy_corner_radius_4_but_sharp_points_still_skipped(self) -> None:
+        part = self._part()
+        part["features"][0]["polygon_points"] = [
+            [round(50 + (p[0] - 50) * 2.0, 2), round(40 + (p[1] - 40) * 2.0, 2)]
+            for p in part["features"][0]["polygon_points"]
+        ]
+        part["features"][0].update({"length": 40, "width": 34.64, "corner_radius": 4})
+        res = TestClient(app).post("/api/plan", json={
+            "part": part, "machine_id": "mitsubishi_m70_manual", "include_flip_setup": False,
+        }).json()
+        tri = next(o for o in res["operations"] if o["feature_id"] == "f_tri")
+        self.assertTrue(tri["skipped"])
+        self.assertIn("内角圆弧不足", tri["messages"][0])
+
 
 
 
