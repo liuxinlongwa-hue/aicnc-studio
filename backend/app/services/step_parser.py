@@ -101,6 +101,7 @@ def parse_uploaded_3d_model(filename: str, content: bytes) -> tuple[PartModel, l
             FeatureItem(id="f_contour", name="外轮廓精修", type="contour", x=lx / 2.0, y=ly / 2.0, length=lx, width=ly, depth=round(max(0.3, min(lz, max(4.0, lz - 4.0))), 2), corner_radius=3.0, use_cutter_comp=True),
         ],
     )
+    notes.extend(_auto_add_surface_features(part))
     return part, notes
 
 
@@ -365,6 +366,7 @@ def _parse_step_with_ocp(filename: str, content: bytes) -> Optional[tuple[PartMo
             f"已使用 OpenCASCADE 工业 B-Rep 内核精准解析 STEP 实体：{lx:g} × {ly:g} × {lz:g} mm。",
             f"自动提取到 {len(dedup_holes)} 个竖直孔特征与 {len(raw_pockets)} 个内部台阶/型腔面，并已在 3D 画布还原真实网格！",
         ]
+        notes.extend(_auto_add_surface_features(part))
         return part, notes
     except Exception:
         import traceback
@@ -772,3 +774,45 @@ def _parse_step_cartesian_bbox(content: bytes) -> Optional[tuple[float, float, f
     if dx > 1.0 and dy > 1.0 and dz > 0.5:
         return (dx, dy, dz)
     return None
+
+
+def _auto_add_surface_features(part: PartModel) -> list[str]:
+    """STL/无 2.5D 特征的 3D 导入默认只有 bbox 外轮廓 → 检测到高度起伏就自动补 3D 曲面开粗+等高。"""
+    if not part.custom_mesh_positions or len(part.custom_mesh_positions) < 9:
+        return []
+    if any(
+        f.enabled and f.type in ("pocket", "slot", "hole", "boss", "engrave_text", "engrave_image")
+        for f in part.features
+    ):
+        return []
+    if any(f.type in ("surface_rough", "surface_waterline", "surface_finish") for f in part.features):
+        return []
+    try:
+        from app.services.cam_engine import _surface_heightfield
+
+        res = _surface_heightfield(part, max(0.3, min(part.length_x, part.width_y) / 80.0))
+        if res is None:
+            return []
+        _xs, _ys, h = res
+        vals = h[h > -1e8]
+        if len(vals) < 20 or float(vals.max() - vals.min()) <= 0.5:
+            return []
+        base = dict(
+            x=part.length_x / 2.0, y=part.width_y / 2.0, length=part.length_x, width=part.width_y,
+            depth=part.thickness_z, through=False, corner_radius=0, hole_strategy="auto", chamfer=0, enabled=True,
+        )
+        part.features.append(FeatureItem(
+            id="f_surface_rough_auto", name="3D 曲面等高开粗（自动）", type="surface_rough",
+            wall_finish_allowance=0.15, floor_finish_allowance=0.1,
+            notes="导入 3D 网格自动添加：先分层开粗", **base,
+        ))
+        part.features.append(FeatureItem(
+            id="f_surface_waterline_auto", name="3D 等高（水线）精加工（自动）", type="surface_waterline",
+            wall_finish_allowance=0, floor_finish_allowance=0,
+            notes="导入 3D 网格自动添加：沿高度场等高精修", **base,
+        ))
+        return [
+            "检测到 3D 曲面高度起伏：已自动添加「3D 曲面等高开粗 → 等高（水线）精加工」（第 1 步可改/可删）。"
+        ]
+    except Exception:
+        return []
