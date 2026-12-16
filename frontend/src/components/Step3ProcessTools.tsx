@@ -658,6 +658,46 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                           />
                         </label>
                       </div>
+
+                      <div className="grid grid-cols-2 gap-2 mt-2">
+                        <label>
+                          <span className="text-[10px] text-slate-500 flex items-center gap-0.5">
+                            精修进给 F <RichTooltip glossaryKey="feed_finish" />
+                          </span>
+                          <input
+                            type="number"
+                            step="20"
+                            value={ov.feed_finish ?? op.feed_finish}
+                            onChange={(e) =>
+                              onUpdateOverride({ ...ov, feed_finish: Number(e.target.value) || op.feed_finish })
+                            }
+                            className="mt-0.5 w-full h-7 px-1.5 rounded border border-slate-300 bg-white font-mono text-xs"
+                          />
+                        </label>
+                        {(op.op_type === 'pocket_adaptive' || op.op_type === 'slot_mill' || op.op_type === 'slot_trochoidal') ? (
+                          <label>
+                            <span className="text-[10px] text-slate-500 flex items-center gap-0.5">
+                              拐角减速 % <RichTooltip glossaryKey="corner_decel" />
+                            </span>
+                            <input
+                              type="number"
+                              step="5"
+                              min={45}
+                              max={100}
+                              value={ov.corner_decel_pct ?? op.corner_decel_pct}
+                              onChange={(e) =>
+                                onUpdateOverride({
+                                  ...ov,
+                                  corner_decel_pct: Number(e.target.value) || op.corner_decel_pct,
+                                })
+                              }
+                              className="mt-0.5 w-full h-7 px-1.5 rounded border border-slate-300 bg-white font-mono text-xs"
+                            />
+                          </label>
+                        ) : (
+                          <div />
+                        )}
+                      </div>
                     </div>
                   </div>
                 )}

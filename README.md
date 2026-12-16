@@ -106,8 +106,10 @@ AI_REASONING_EFFORT=high
 cd backend && .venv/bin/python -m unittest discover -s tests -v
 
 # 前端类型检查 + 生产构建
-cd frontend && ./node_modules/.bin/tsc --noEmit && ./node_modules/.bin/vite build
+cd frontend && pnpm test && ./node_modules/.bin/tsc --noEmit && ./node_modules/.bin/vite build
 ```
+
+仓库自带 [GitHub Actions CI](.github/workflows/ci.yml)：push/PR 时自动跑后端 unittest 与前端 tsc / Vitest / build。
 
 ## 目录结构
 

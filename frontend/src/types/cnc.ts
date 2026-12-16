@@ -241,6 +241,7 @@ export interface OperationOverride {
   rpm?: number | null;
   feed_xy?: number | null;
   feed_z?: number | null;
+  feed_finish?: number | null;
   step_down?: number | null;
   step_over?: number | null;
   hole_strategy?: HoleStrategy | null;
@@ -251,6 +252,7 @@ export interface OperationOverride {
   spring_pass?: boolean | null;
   use_cutter_comp?: boolean | null;
   coolant?: boolean | null;
+  corner_decel_pct?: number | null;
 }
 
 export interface ToolpathSegment {
@@ -546,6 +548,19 @@ export interface AgentStep {
   status: Severity;
 }
 
+export interface AgentSettings {
+  use_arcs: boolean;
+  use_line_numbers: boolean;
+  use_hsm_smoothing: boolean;
+  include_flip_setup: boolean;
+  work_rotation_deg: number;
+  include_dry_run_trace: boolean;
+  include_soft_jaw_fixture: boolean;
+  minimize_tool_changes: boolean;
+  cut_aggressiveness: CutAggressiveness;
+  tool_change_mode: ToolChangeMode;
+}
+
 export interface AgentPlanResponse {
   used_live_ai: boolean;
   provider_label: string;
@@ -558,4 +573,5 @@ export interface AgentPlanResponse {
   remaining_errors: string[];
   question: string;
   rounds: number;
+  suggested_settings: AgentSettings;
 }

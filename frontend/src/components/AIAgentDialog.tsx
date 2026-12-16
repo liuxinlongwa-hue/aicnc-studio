@@ -3,6 +3,7 @@ import { AlertTriangle, Bot, CheckCircle2, Loader2, Play, X } from 'lucide-react
 import { runAiAgent } from '../api/client';
 import type {
   AgentPlanResponse,
+  AgentSettings,
   AIProviderConfig,
   CutAggressiveness,
   MachineOverride,
@@ -23,6 +24,7 @@ interface AIAgentDialogProps {
   overrides: OperationOverride[];
   cutAggressiveness: CutAggressiveness;
   aiConfig: AIProviderConfig;
+  settings: AgentSettings;
   onApply: (result: AgentPlanResponse) => void;
 }
 
@@ -41,6 +43,7 @@ export const AIAgentDialog: React.FC<AIAgentDialogProps> = ({
   overrides,
   cutAggressiveness,
   aiConfig,
+  settings,
   onApply,
 }) => {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -83,6 +86,7 @@ export const AIAgentDialog: React.FC<AIAgentDialogProps> = ({
         cut_aggressiveness: cutAggressiveness,
         ai_config: aiConfig,
         max_rounds: maxRounds,
+        current_settings: settings,
       });
       setResult(res);
     } catch (e) {

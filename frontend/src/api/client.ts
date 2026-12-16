@@ -1,5 +1,6 @@
 import type {
   AgentPlanResponse,
+  AgentSettings,
   AIChatTurn,
   AIOptimizeParamsResponse,
   AIProviderConfig,
@@ -34,6 +35,7 @@ export function runAiAgent(payload: {
   cut_aggressiveness: CutAggressiveness;
   ai_config: AIProviderConfig;
   max_rounds?: number;
+  current_settings: AgentSettings;
 }): Promise<AgentPlanResponse> {
   return requestJson<AgentPlanResponse>(`${API_BASE}/ai/agent-plan`, {
     method: 'POST',

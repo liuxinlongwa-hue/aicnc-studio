@@ -139,5 +139,56 @@ class TestSurfaceFinish(unittest.TestCase):
         self.assertEqual(fs[0].depth, 5)
 
 
+class TestAgentSettings(unittest.TestCase):
+    def test_agent_returns_suggested_settings_and_counts_settings_as_action(self) -> None:
+        # Ø1.2 孔本身不能导出；第 1 轮只改 settings（无 done），必须继续第 2 轮修几何。
+        responses = [
+            _fake_resp({"analysis": "关闭圆弧并开启翻面",
+                        "operations": [], "overrides": [],
+                        "settings": {"use_arcs": False, "include_flip_setup": False},
+                        "done": False}),
+            _fake_resp({"analysis": "小孔改到 Ø2.5",
+                        "operations": [{"op": "update_feature", "feature_id": "h1", "diameter": 2.5}],
+                        "overrides": [], "settings": {}, "done": True}),
+        ]
+        mock = AsyncMock(side_effect=responses)
+        with patch.object(agent_service, "_post_chat_completions_with_retry", mock):
+            res = asyncio.run(agent_service.run_process_agent(
+                "关圆弧、开翻面，并把小孔修到能加工", _agent_part(),
+                MACHINES["mitsubishi_m70_manual"], MATERIALS["a3_steel"], DEFAULT_TOOLS, [],
+                "conservative",
+                AIProviderConfig(provider="deepseek", base_url="https://api.deepseek.com", api_key="k", model="deepseek-flash"),
+                3,
+            ))
+        self.assertEqual(res.rounds, 2)
+        self.assertFalse(res.suggested_settings.use_arcs)
+        self.assertFalse(res.suggested_settings.include_flip_setup)
+        self.assertEqual(res.part.features[0].diameter, 2.5)
+
+
+class TestFeedFinishCornerOverride(unittest.TestCase):
+    def test_feed_finish_and_corner_decel_override_apply(self) -> None:
+        part = {
+            "id": "p_ff", "name": "ff", "source": "preset",
+            "length_x": 80, "width_y": 60, "thickness_z": 20,
+            "stock_x": 84, "stock_y": 64, "stock_z": 21.5, "stock_top_allowance": 1.0,
+            "origin_mode": "top_center", "material_id": "a3_steel", "dimensions_verified": True,
+            "features": [
+                {"id": "pk1", "name": "圆角型腔", "type": "pocket", "x": 40, "y": 30,
+                 "length": 24, "width": 16, "depth": 6, "corner_radius": 3},
+            ],
+        }
+        res = TestClient(app).post("/api/plan", json={
+            "part": part,
+            "machine_id": "mitsubishi_m70_manual",
+            "include_flip_setup": False,
+            "overrides": [{"feature_id": "pk1", "feed_finish": 123, "corner_decel_pct": 50}],
+        }).json()
+        self.assertTrue(res["can_export"])
+        op = next(o for o in res["operations"] if o["feature_id"] == "pk1")
+        self.assertEqual(op["feed_finish"], 123)
+        self.assertEqual(op["corner_decel_pct"], 50)
+
+
 if __name__ == "__main__":
     unittest.main()

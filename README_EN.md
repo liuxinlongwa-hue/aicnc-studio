@@ -105,8 +105,10 @@ AI_REASONING_EFFORT=high
 
 ```bash
 cd backend && .venv/bin/python -m unittest discover -s tests -v
-cd frontend && ./node_modules/.bin/tsc --noEmit && ./node_modules/.bin/vite build
+cd frontend && pnpm test && ./node_modules/.bin/tsc --noEmit && ./node_modules/.bin/vite build
 ```
+
+CI runs on every push/PR via [GitHub Actions](.github/workflows/ci.yml): backend unittest + frontend tsc / Vitest / build.
 
 ## Project layout
 

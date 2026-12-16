@@ -2635,6 +2635,10 @@ def generate_operations_and_toolpaths(
                 coolant = ov.coolant
                 if not coolant:
                     eff_coolant_mode = "dry_air"
+            if ov.feed_finish is not None:
+                feed_finish = max(20, ov.feed_finish)
+            if ov.corner_decel_pct is not None:
+                corner_decel_pct = max(45, min(100, ov.corner_decel_pct))
 
         dir_cn = "顺铣" if cut_dir == "climb" else ("逆铣" if cut_dir == "conventional" else "")
         sp_txt = " · M04反转(左旋)" if spindle_dir == "M04" else ""

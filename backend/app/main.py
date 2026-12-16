@@ -411,6 +411,7 @@ async def ai_agent_plan(req: AgentPlanRequest):
         cut_aggressiveness=req.cut_aggressiveness,
         ai_config=req.ai_config,
         max_rounds=req.max_rounds,
+        current_settings=req.current_settings,
     )
 
 

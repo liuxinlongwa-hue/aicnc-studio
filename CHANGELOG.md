@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.3.1 — 2026-12-17
+
+### 工程化
+- 新增 GitHub Actions CI：后端 unittest + 前端 tsc/vitest/build
+- 前端接入 Vitest，提取 applyPatchesToPart / formatPatchCompact 为独立模块，补 11 条前端单测
+
+### AI 后处理与工艺覆盖
+- 多步 Agent 支持读取/建议后处理参数（use_arcs、use_line_numbers、use_hsm_smoothing、include_flip_setup、work_rotation_deg、include_dry_run_trace、include_soft_jaw_fixture、minimize_tool_changes、cut_aggressiveness、tool_change_mode），应用方案时自动回写 UI
+- OperationOverride 新增 feed_finish（精修进给）与 corner_decel_pct（拐角减速）覆盖：贯通 AI 审查/Agent 白名单与钳制、Step3 手动手动输入、前端风险门槛、白话术语说明
+
 ## v0.3.0 — 2026-12-17
 
 ### AI 安全门槛与自主 Agent

@@ -279,6 +279,7 @@ class OperationOverride(BaseModel):
     rpm: Optional[int] = None
     feed_xy: Optional[int] = None
     feed_z: Optional[int] = None
+    feed_finish: Optional[int] = None
     step_down: Optional[float] = None
     step_over: Optional[float] = None
     hole_strategy: Optional[HoleStrategy] = None
@@ -289,6 +290,7 @@ class OperationOverride(BaseModel):
     use_cutter_comp: Optional[bool] = None
     spindle_direction: Optional[SpindleDirection] = None
     coolant: Optional[bool] = None
+    corner_decel_pct: Optional[int] = None
 
 
 class ToolpathSegment(BaseModel):
@@ -623,6 +625,21 @@ class AgentStep(BaseModel):
     status: Severity = "ok"
 
 
+class AgentSettings(BaseModel):
+    """后处理 / 排程层参数（由多步 Agent 可建议修改，也用于展示当前状态）。"""
+
+    use_arcs: bool = True
+    use_line_numbers: bool = False
+    use_hsm_smoothing: bool = False
+    include_flip_setup: bool = True
+    work_rotation_deg: float = 0.0
+    include_dry_run_trace: bool = True
+    include_soft_jaw_fixture: bool = False
+    minimize_tool_changes: bool = True
+    cut_aggressiveness: CutAggressiveness = "conservative"
+    tool_change_mode: ToolChangeMode = "split_by_tool"
+
+
 class AgentPlanRequest(BaseModel):
     goal: str
     part: PartModel
@@ -634,6 +651,7 @@ class AgentPlanRequest(BaseModel):
     cut_aggressiveness: CutAggressiveness = "conservative"
     ai_config: Optional[AIProviderConfig] = None
     max_rounds: int = 3
+    current_settings: AgentSettings = Field(default_factory=AgentSettings)
 
 
 class AgentPlanResponse(BaseModel):
@@ -648,3 +666,4 @@ class AgentPlanResponse(BaseModel):
     remaining_errors: list[str] = Field(default_factory=list)
     question: str = ""
     rounds: int = 0
+    suggested_settings: AgentSettings = Field(default_factory=AgentSettings)

@@ -13,6 +13,7 @@ from typing import Any, Optional
 
 from app.models.schemas import (
     AgentPlanResponse,
+    AgentSettings,
     AgentStep,
     AIProviderConfig,
     CutAggressiveness,
@@ -37,9 +38,9 @@ from app.services.post_processor import generate_gcode_files
 
 
 _OVERRIDE_FIELDS = {
-    "tool_id", "rpm", "feed_xy", "feed_z", "step_down", "step_over",
+    "tool_id", "rpm", "feed_xy", "feed_z", "feed_finish", "step_down", "step_over",
     "hole_strategy", "cut_direction", "slot_strategy", "anti_witness_mark",
-    "spring_pass", "use_cutter_comp", "spindle_direction", "coolant",
+    "spring_pass", "use_cutter_comp", "spindle_direction", "coolant", "corner_decel_pct",
 }
 
 
@@ -50,19 +51,24 @@ def evaluate_agent_state(
     tools: list[ToolItem],
     overrides: list[OperationOverride],
     cut_aggressiveness: str = "conservative",
+    settings: Optional[AgentSettings] = None,
 ) -> dict[str, Any]:
     """与 /api/plan 同一条 CAM→post→lint 管线，返回紧凑的可供 LLM 阅读的检查结果。"""
+    settings = settings or AgentSettings()
     ops, segs, _tc = generate_operations_and_toolpaths(
         part=part, machine=machine, material=material, tools=tools, overrides=overrides,
-        use_arcs=True, cut_aggressiveness=cut_aggressiveness, minimize_tool_changes=True,
+        use_arcs=settings.use_arcs, cut_aggressiveness=settings.cut_aggressiveness,
+        minimize_tool_changes=settings.minimize_tool_changes,
     )
     gfiles = generate_gcode_files(
         part=part, machine=machine, material=material,
-        tool_change_mode="split_by_tool", operations=ops, segments=segs,
-        include_flip_setup=False, include_dry_run_trace=False, include_soft_jaw_fixture=False,
+        tool_change_mode=settings.tool_change_mode, operations=ops, segments=segs,
+        use_line_numbers=settings.use_line_numbers, include_flip_setup=settings.include_flip_setup,
+        work_rotation_deg=settings.work_rotation_deg, include_dry_run_trace=settings.include_dry_run_trace,
+        include_soft_jaw_fixture=settings.include_soft_jaw_fixture, use_hsm_smoothing=settings.use_hsm_smoothing,
     )
     checks, can_export = lint_gcode_and_plan(
-        part=part, machine=machine, tool_change_mode="split_by_tool",
+        part=part, machine=machine, tool_change_mode=settings.tool_change_mode,
         operations=ops, gcode_files=gfiles, segments=segs,
     )
     errors: list[str] = []
@@ -139,6 +145,12 @@ def _merge_agent_overrides(
                     else:
                         iv = max(10, min(3000, iv))
                     entry[k] = iv
+                elif k == "feed_finish":
+                    iv = max(10, min(5000, int(round(float(val)))))
+                    entry[k] = iv
+                elif k == "corner_decel_pct":
+                    iv = max(45, min(100, int(round(float(val)))))
+                    entry[k] = iv
                 elif k in ("step_down", "step_over"):
                     fv = round(float(val), 3)
                     if k == "step_down":
@@ -171,6 +183,35 @@ def _merge_agent_overrides(
     return out, logs[:12]
 
 
+def _merge_agent_settings(raw: Any, current: AgentSettings) -> tuple[AgentSettings, list[str]]:
+    """把模型给出的后处理/排程建议合并进当前 settings，并做类型/枚举/范围钳制。"""
+    if not isinstance(raw, dict):
+        return current, []
+    data = current.model_dump()
+    logs: list[str] = []
+    bool_keys = {
+        "use_arcs", "use_line_numbers", "use_hsm_smoothing", "include_flip_setup",
+        "include_dry_run_trace", "include_soft_jaw_fixture", "minimize_tool_changes",
+    }
+    for k, v in raw.items():
+        if k in bool_keys:
+            data[k] = bool(v)
+            logs.append(f"{k}={data[k]}")
+        elif k == "work_rotation_deg":
+            try:
+                data[k] = max(-180.0, min(180.0, float(v)))
+                logs.append(f"{k}={data[k]}")
+            except (TypeError, ValueError):
+                pass
+        elif k == "cut_aggressiveness" and v in ("conservative", "standard", "performance"):
+            data[k] = v
+            logs.append(f"{k}={v}")
+        elif k == "tool_change_mode" and v in ("split_by_tool", "manual_m00", "atc"):
+            data[k] = v
+            logs.append(f"{k}={v}")
+    return AgentSettings(**data), logs[:12]
+
+
 def _agent_system_prompt(max_rounds: int) -> str:
     return (
         "你是多步自主 CNC 工艺 Agent，任务是用不超过 " + str(max_rounds) + " 轮修改，让当前零件达到"
@@ -179,14 +220,18 @@ def _agent_system_prompt(max_rounds: int) -> str:
         '  "analysis": "本轮中文总结（不超过 60 字）",\n'
         '  "operations": [...原子操作...],\n'
         '  "overrides": [{"feature_id":"...","rpm":1500,"feed_xy":300,"step_down":0.8}],\n'
+        '  "settings": {"use_arcs":true,"minimize_tool_changes":true,"include_flip_setup":false,"use_hsm_smoothing":true},\n'
         '  "done": false,\n'
         '  "question": ""\n'
         "}\n"
         "可用 operations 与 build_part_from_prompt 完全一致：add_parametric / replace_by_type / "
         "update_feature / delete_feature / set_part_edges / set_part_dimensions / duplicate_feature / "
-        "array_feature / mirror_feature。overrides 字段仅限：tool_id, rpm, feed_xy, feed_z, step_down, "
+        "array_feature / mirror_feature。overrides 字段仅限：tool_id, rpm, feed_xy, feed_z, feed_finish, step_down, "
         "step_over, hole_strategy, cut_direction, slot_strategy, anti_witness_mark, spring_pass, "
-        "use_cutter_comp, spindle_direction, coolant。\n"
+        "use_cutter_comp, spindle_direction, coolant, corner_decel_pct。\n"
+        "settings 可建议修改的后处理/排程项仅限：use_arcs, use_line_numbers, use_hsm_smoothing, "
+        "include_flip_setup, work_rotation_deg, include_dry_run_trace, include_soft_jaw_fixture, "
+        "minimize_tool_changes, cut_aggressiveness, tool_change_mode；未要求时不要改 settings。\n"
         "硬性要求：必须根据上下文 evaluation.errors 的真实原因修，不要瞎改；未要求时不得删除既有特征；"
         "每轮只做最小必要修改；如果已经 can_export=true 且 errors 为空，返回 done=true 且 operations=[]、"
         "overrides=[]；如果用户目标含糊到必须先问问题，返回 done=false、operations=[]、question 填短问题。"
@@ -204,18 +249,21 @@ async def run_process_agent(
     cut_aggressiveness: CutAggressiveness,
     ai_config: Optional[AIProviderConfig],
     max_rounds: int = 3,
+    current_settings: Optional[AgentSettings] = None,
 ) -> AgentPlanResponse:
     max_rounds = max(1, min(5, int(max_rounds or 3)))
+    cur_settings = current_settings or AgentSettings(cut_aggressiveness=cut_aggressiveness)
     provider, base_url, api_key, model, temperature = _resolve_effective_config(ai_config)
     goal_clean = (goal or "").strip() or "检查当前方案的安全/工艺问题并自动修复，直到可安全导出。"
 
     if not (api_key or provider == "ollama"):
-        ev = evaluate_agent_state(part, machine, material, tools, overrides, cut_aggressiveness)
+        ev = evaluate_agent_state(part, machine, material, tools, overrides, settings=cur_settings)
         return AgentPlanResponse(
             used_live_ai=False, provider_label="未配置 AI Key",
             summary="未配置 AI Key，无法启动多步 Agent；你仍可用规则审查或 AI 设置填写 Key。",
             goal=goal_clean, part=part, overrides=overrides,
             can_export=ev["can_export"], remaining_errors=ev["errors"], rounds=0,
+            suggested_settings=cur_settings,
         )
 
     cur_part = part.model_copy(deep=True)
@@ -227,7 +275,7 @@ async def run_process_agent(
 
     try:
         for round_idx in range(1, max_rounds + 1):
-            ev = evaluate_agent_state(cur_part, machine, material, tools, cur_overrides, cut_aggressiveness)
+            ev = evaluate_agent_state(cur_part, machine, material, tools, cur_overrides, settings=cur_settings)
             context = {
                 "goal": goal_clean,
                 "round": round_idx,
@@ -245,6 +293,7 @@ async def run_process_agent(
                     for t in tools if t.enabled
                 ],
                 "overrides": [o.model_dump(exclude_none=True) for o in cur_overrides],
+                "settings": cur_settings.model_dump(),
                 "evaluation": ev,
                 "previous_rounds": [{"analysis": s.title, "detail": s.detail} for s in steps],
             }
@@ -272,6 +321,7 @@ async def run_process_agent(
             question = str(parsed.get("question") or "").strip()
             raw_ops = parsed.get("operations") if isinstance(parsed.get("operations"), list) else []
             raw_ovs = parsed.get("overrides") if isinstance(parsed.get("overrides"), list) else []
+            raw_settings = parsed.get("settings") if isinstance(parsed.get("settings"), dict) else {}
 
             logs: list[str] = []
             new_part = cur_part
@@ -290,25 +340,29 @@ async def run_process_agent(
                 logs.extend(ov_logs)
             cur_part = new_part
             cur_overrides = new_ovs
-            ev_after = evaluate_agent_state(cur_part, machine, material, tools, cur_overrides, cut_aggressiveness)
+            new_settings, st_logs = _merge_agent_settings(raw_settings, cur_settings)
+            if st_logs:
+                logs.extend(st_logs)
+            cur_settings = new_settings
+            ev_after = evaluate_agent_state(cur_part, machine, material, tools, cur_overrides, settings=cur_settings)
             st_status: str = "ok" if ev_after["can_export"] else ("error" if ev_after["errors"] else "warn")
             steps.append(
                 AgentStep(
                     index=round_idx, title=last_analysis[:80] or f"第 {round_idx} 轮",
                     detail="；".join(logs[:8]) or ("无修改" if not (raw_ops or raw_ovs) else "已应用修改"),
-                    actions=len(raw_ops) + len(ov_logs), can_export=ev_after["can_export"], status=st_status,
+                    actions=len(raw_ops) + len(ov_logs) + len(st_logs), can_export=ev_after["can_export"], status=st_status,
                 )
             )
             if ev_after["can_export"] and not ev_after["errors"]:
                 break
             if question:
                 break
-            if parsed.get("done") or (not raw_ops and not raw_ovs):
+            if parsed.get("done") or (not raw_ops and not raw_ovs and not st_logs):
                 break
     except Exception as exc:  # noqa: BLE001
         steps.append(AgentStep(index=len(steps) + 1, title="Agent 运行异常", detail=str(exc)[:180], status="error"))
 
-    ev_final = evaluate_agent_state(cur_part, machine, material, tools, cur_overrides, cut_aggressiveness)
+    ev_final = evaluate_agent_state(cur_part, machine, material, tools, cur_overrides, settings=cur_settings)
     if ev_final["can_export"] and not ev_final["errors"]:
         summary = last_analysis or "多步 Agent 已完成并验证可安全导出。"
     elif question:
@@ -329,4 +383,5 @@ async def run_process_agent(
         remaining_errors=ev_final["errors"],
         question=question,
         rounds=len(steps),
+        suggested_settings=cur_settings,
     )
