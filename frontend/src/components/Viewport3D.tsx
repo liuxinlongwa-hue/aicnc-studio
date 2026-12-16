@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { clipPolygonToRect } from '../utils/clipPolygon';
+import { Brush, Evaluator, SUBTRACTION, ADDITION } from 'three-bvh-csg';
 import {
   Box,
   CheckSquare,
@@ -41,6 +42,160 @@ import {
   resolvePartTopEdgeTreatments,
   smoothCreaseNormals,
 } from '../utils/bevelGeometry';
+
+function buildSideVolumeWorldGeo(
+  sf: FeatureItem,
+  lx: number,
+  ly: number,
+  lz: number,
+  ox: number,
+  oy: number,
+): THREE.BufferGeometry | null {
+  const planeId = sf.sketch_plane_id || '';
+  const isLR = planeId === 'face_left' || planeId === 'face_right';
+  const pw = isLR ? ly : lx;
+  const ph = lz;
+  let rawPts: Array<[number, number]> = [];
+  if ((sf.type === 'hole' || sf.type === 'boss') && sf.diameter) {
+    const rr = sf.diameter / 2;
+    for (let k = 0; k < 64; k++) {
+      const a = (Math.PI * 2 * k) / 64;
+      rawPts.push([sf.x + rr * Math.cos(a), sf.y + rr * Math.sin(a)]);
+    }
+  } else if (sf.polygon_points && sf.polygon_points.length >= 3) {
+    rawPts = sf.polygon_points.map(([a, b]) => [a, b] as [number, number]);
+  } else if (sf.length && sf.width) {
+    const r2 = sf.type === 'slot' ? Math.min(sf.length, sf.width) / 2 : (sf.corner_radius ?? 0);
+    const shp = createRoundedRectShape(sf.length, sf.width, r2);
+    rawPts = shp.getPoints(24).map((p2) => [p2.x + sf.x, p2.y + sf.y] as [number, number]);
+  }
+  if (rawPts.length < 3) return null;
+  const clippedPts = clipPolygonToRect(rawPts, 0, 0, pw, ph);
+  if (clippedPts.length < 3) return null;
+  const ssh = new THREE.Shape();
+  clippedPts.forEach((p2, i2) => (i2 === 0 ? ssh.moveTo(p2[0], p2[1]) : ssh.lineTo(p2[0], p2[1])));
+  ssh.closePath();
+  const isBoss = sf.type === 'boss';
+  // 布尔刀体必须稍微穿出表面，否则共面布尔会保留原面，看起来像没切
+  const OVER = 0.5;
+  const sd = Math.max(0.1, Math.min(isBoss ? 200 : lz * 2, Math.abs(sf.depth || 1))) + OVER;
+  const sgeo = new THREE.ExtrudeGeometry(ssh, { depth: sd, bevelEnabled: false, curveSegments: 20 });
+  const sm = new THREE.Matrix4();
+  const xFaceL = -ox;
+  const xFaceR = lx - ox;
+  const zFront = oy;
+  const zBack = -(ly - oy);
+  if (planeId === 'face_back') {
+    sm.set(1, 0, 0, -ox, 0, 1, 0, -lz, 0, 0, isBoss ? -1 : 1, isBoss ? zBack + OVER : zBack - OVER, 0, 0, 0, 1);
+  } else if (planeId === 'face_left') {
+    sm.set(0, 0, isBoss ? -1 : 1, isBoss ? xFaceL + OVER : xFaceL - OVER, 0, 1, 0, -lz, -1, 0, 0, oy, 0, 0, 0, 1);
+  } else if (planeId === 'face_right') {
+    sm.set(0, 0, isBoss ? 1 : -1, isBoss ? xFaceR - OVER : xFaceR + OVER, 0, 1, 0, -lz, -1, 0, 0, oy, 0, 0, 0, 1);
+  } else {
+    sm.set(1, 0, 0, -ox, 0, 1, 0, -lz, 0, 0, isBoss ? 1 : -1, isBoss ? zFront - OVER : zFront + OVER, 0, 0, 0, 1);
+  }
+   sgeo.applyMatrix4(sm);
+  // 负行列式（前面/右面）会把三角绕序翻转 → three-bvh-csg 会把刀体当空心/没切。
+  if (sm.determinant() < 0) {
+    const posA = sgeo.attributes.position;
+    if (sgeo.index) {
+      const ia = sgeo.index.array;
+      for (let i = 0; i < ia.length; i += 3) {
+        const t = ia[i + 1];
+        ia[i + 1] = ia[i + 2];
+        ia[i + 2] = t;
+      }
+      sgeo.index.needsUpdate = true;
+    } else {
+      const pa = posA.array as unknown as number[];
+      for (let i = 0; i < posA.count; i += 3) {
+        for (let k = 0; k < 3; k++) {
+          const t = pa[(i + 1) * 3 + k];
+          pa[(i + 1) * 3 + k] = pa[(i + 2) * 3 + k];
+          pa[(i + 2) * 3 + k] = t;
+        }
+      }
+      posA.needsUpdate = true;
+    }
+    sgeo.computeVertexNormals();
+  }
+  return sgeo;
+}
+function buildTopClippedWorldGeo(
+  sf: FeatureItem,
+  lx: number,
+  ly: number,
+  ox: number,
+  oy: number,
+): THREE.BufferGeometry | null {
+  if (!sf.polygon_points || sf.polygon_points.length < 3) return null;
+  const sh = new THREE.Shape();
+  sf.polygon_points.forEach(([x, y], idx) => {
+    const px = x - lx / 2;
+    const py = y - ly / 2;
+    if (idx === 0) sh.moveTo(px, py);
+    else sh.lineTo(px, py);
+  });
+  sh.closePath();
+  const depth = Math.max(0.1, Math.abs(sf.depth || 1));
+  const g = new THREE.ExtrudeGeometry(sh, { depth: depth + 0.5, bevelEnabled: false, curveSegments: 20 });
+  g.rotateX(-Math.PI / 2);
+  const bx = lx / 2 - ox;
+  const bz = oy - ly / 2;
+  g.translate(bx, -depth, bz);
+  return g;
+}
+
+function applySideBooleansToBody(
+  extrudeGeo: THREE.BufferGeometry,
+  part: PartModel,
+  lx: number,
+  ly: number,
+  lz: number,
+  ox: number,
+  oy: number,
+): THREE.BufferGeometry {
+  const sfs = part.features.filter(
+    (f) =>
+      f.enabled &&
+      f.sketch_plane_is_side &&
+      (f.type === 'hole' || f.type === 'pocket' || f.type === 'slot' || f.type === 'boss'),
+  );
+  const topClipSfs = part.features.filter(
+    (f) => f.enabled && f.sketch_clipped && !f.sketch_plane_is_side && (f.type === 'pocket' || f.type === 'slot'),
+  );
+  if (sfs.length === 0 && topClipSfs.length === 0) return extrudeGeo;
+  try {
+    const bx = lx / 2 - ox;
+    const bz = oy - ly / 2;
+    const worldBody = extrudeGeo.clone();
+    worldBody.translate(bx, -lz, bz);
+    let brush = new Brush(worldBody);
+    brush.updateMatrixWorld();
+    const evaluator = new Evaluator();
+    for (const sf of sfs) {
+      const cgeo = buildSideVolumeWorldGeo(sf, lx, ly, lz, ox, oy);
+      if (!cgeo) continue;
+      const cb = new Brush(cgeo);
+      cb.updateMatrixWorld();
+      brush = evaluator.evaluate(brush, cb, sf.type === 'boss' ? ADDITION : SUBTRACTION);
+    }
+    for (const sf of topClipSfs) {
+      const cgeo = buildTopClippedWorldGeo(sf, lx, ly, ox, oy);
+      if (!cgeo) continue;
+      const cb = new Brush(cgeo);
+      cb.updateMatrixWorld();
+      brush = evaluator.evaluate(brush, cb, SUBTRACTION);
+    }
+    const out = brush.geometry.clone();
+    out.computeVertexNormals();
+    out.translate(-bx, lz, -bz);
+    return out;
+  } catch (err) {
+    console.warn('侧面特征 CSG 失败，保留原实体 + 半透明体积提示', err);
+    return extrudeGeo;
+  }
+}
 
 export type ViewportMode = 'model' | 'toolpath' | 'simulate';
 type PickFilterMode = 'auto' | 'face' | 'edge' | 'corner';
@@ -1914,9 +2069,11 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         const hw = f.length / 2;
         const hh = f.width / 2;
         if (f.polygon_points && f.polygon_points.length >= 3) {
+          if (f.sketch_clipped) continue; // 超边裁剪特征改走 CSG 布尔（Earcut 孔触边会产生薄壳/碎三角）
           // 多边形/圆弧槽：将各顶点安全收敛至 baseShape 内轮廓内侧，防止顶边倒圆角内缩导致 Earcut 掏空静默失效
           // 贯通槽必须一直画到工件边缘（只留 0.05mm 防 Earcut 退化），普通槽仍留 0.35mm 安全边
-          const clampMargin = f.span_axis ? 0.05 : 0.35;
+          // sketch_clipped 是裁剪到边界的轮廓：不再向内缩 0.35，否则边缘会留一圈 0.35mm 薄壳
+          const clampMargin = f.sketch_clipped ? 0.005 : f.span_axis ? 0.05 : 0.35;
           const minSafeX = coreInsetL + clampMargin;
           const maxSafeX = lx - coreInsetR - clampMargin;
           const minSafeY = coreInsetF + clampMargin;
@@ -2002,13 +2159,16 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         carvedFootprints.push({ x: f.x, y: f.y, rx: effCutR, ry: effCutR, isCircle: true });
       }
 
-      const extrudeGeo = new THREE.ExtrudeGeometry(baseShape, {
+      let extrudeGeo: THREE.BufferGeometry = new THREE.ExtrudeGeometry(baseShape, {
         depth: lz,
         bevelEnabled: false,
         curveSegments: 64,
       });
       extrudeGeo.rotateX(-Math.PI / 2);
       smoothCreaseNormals(extrudeGeo, 42);
+      if (!useDexelStock) {
+        extrudeGeo = applySideBooleansToBody(extrudeGeo, part, lx, ly, lz, ox, oy);
+      }
 
       if (!useDexelStock && part.has_body !== false) {
         const bodyMesh = new THREE.Mesh(extrudeGeo, bodyMat);
@@ -2194,17 +2354,20 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
               topTreatments?.back.kind === 'fillet' ||
               topTreatments?.left.kind === 'fillet' ||
               topTreatments?.right.kind === 'fillet');
-          const edges = new THREE.EdgesGeometry(extrudeGeo, 42);
-          const edgeLine = new THREE.LineSegments(
-            edges,
-            new THREE.LineBasicMaterial({
-              color: '#1e293b',
-              transparent: true,
-              opacity: hasAnyTopFillet ? 0.16 : 0.48,
-            }),
-          );
-          edgeLine.position.set(bx, -lz, bz);
-          group.add(edgeLine);
+          const _hasBooleanGeo = part.features.some((f) => f.enabled && (f.sketch_plane_is_side || f.sketch_clipped));
+          if (!_hasBooleanGeo) {
+            const edges = new THREE.EdgesGeometry(extrudeGeo, 42);
+            const edgeLine = new THREE.LineSegments(
+              edges,
+              new THREE.LineBasicMaterial({
+                color: '#1e293b',
+                transparent: true,
+                opacity: hasAnyTopFillet ? 0.16 : 0.48,
+              }),
+            );
+            edgeLine.position.set(bx, -lz, bz);
+            group.add(edgeLine);
+          }
 
           // 5. 渲染拉伸凸台 (Boss)：在顶面 Z=0 上方生成真实 3D 金属凸台实体
           for (const bf of part.features) {
@@ -3746,15 +3909,15 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       }
       sgeo.applyMatrix4(sm);
       const smat = isBoss
-        ? new THREE.MeshStandardMaterial({ color: '#d97706', transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false, roughness: 0.5 })
-        : new THREE.MeshBasicMaterial({ color: '#2563eb', transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false });
+        ? new THREE.MeshStandardMaterial({ color: '#d97706', transparent: true, opacity: 0.0, side: THREE.DoubleSide, depthWrite: false, roughness: 0.5 })
+        : new THREE.MeshBasicMaterial({ color: '#2563eb', transparent: true, opacity: 0.0, side: THREE.DoubleSide, depthWrite: false });
       const smesh = new THREE.Mesh(sgeo, smat);
       smesh.renderOrder = 4;
       smesh.userData.featureId = sf.id;
       group.add(smesh);
       const sedge = new THREE.LineSegments(
-        new THREE.EdgesGeometry(sgeo),
-        new THREE.LineBasicMaterial({ color: isBoss ? '#b45309' : '#1d4ed8', transparent: true, opacity: 0.85 }),
+        new THREE.EdgesGeometry(sgeo, 30),
+        new THREE.LineBasicMaterial({ color: isBoss ? '#b45309' : '#1d4ed8', transparent: true, opacity: 0.75 }),
       );
       group.add(sedge);
     }

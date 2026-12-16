@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.3 — 2026-12-17
+
+### 侧边切除/凸台真正从实体挖出（three-bvh-csg）
+- 引入 three-bvh-csg + three-mesh-bvh；侧面 hole/pocket/slot/boss 真实布尔：切除真的凹进去、凸台真的长出来，不再只是半透明圈
+- 修复共面布尔保留原面：刀体外伸 0.5mm；修复负行列式刀体三角绕序翻转导致 front/right 面“布尔无效”
+- 布尔后重算法线；并去掉布尔实体上的 EdgesGeometry 三角杂线
+- 顶面超边裁剪（sketch_clipped）不再用 Earcut 触边孔（会留 0.35mm 薄壳+碎三角线），改走 CSG 减料，能切穿外边界、无薄壳
+
 ## v0.9.2 — 2026-12-17
 
 ### 超边草图轮廓裁剪：能掏多少掏多少
