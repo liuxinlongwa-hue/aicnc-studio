@@ -257,6 +257,7 @@ export interface OperationOverride {
   feed_finish?: number | null;
   feed_ramp?: number | null;
   max_feed_xy?: number | null;
+  ramp_angle_deg?: number | null;
   step_down?: number | null;
   step_over?: number | null;
   hole_strategy?: HoleStrategy | null;
@@ -329,6 +330,7 @@ export interface OperationPlan {
   feed_z: number;
   feed_finish?: number;
   feed_ramp?: number | null;
+  ramp_angle_deg?: number | null;
   corner_decel_pct?: number;
   step_down: number;
   step_over: number;

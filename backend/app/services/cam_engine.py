@@ -1759,6 +1759,10 @@ def _build_operation_toolpath(
                 z = max(z_bottom, -li * ap)
                 z_prev = 0.3 if li == 1 else max(z_bottom, -(li - 1) * ap)
                 ramp_r = min(max(0.4, (min_rad - tool_r) * 0.35), max(0.5, d * 0.35))
+                if op.ramp_angle_deg is not None and op.ramp_angle_deg > 0:
+                    _ang = math.radians(max(0.5, min(45.0, float(op.ramp_angle_deg))))
+                    _want_r = abs(z_prev - z) / (2.0 * math.pi * math.tan(_ang))
+                    ramp_r = max(0.3, min(max(0.5, (min_rad - tool_r) * 0.85), _want_r))
                 if li == 1:
                     add_seg("plunge", (cx_p, cy_p, 2.0), (cx_p, cy_p, z_prev), feed=max(op.feed_z * 2, 240))
                 else:
@@ -1808,6 +1812,10 @@ def _build_operation_toolpath(
             z = max(z_bottom, -li * ap)
             z_prev = 2.0 if li == 1 else max(z_bottom, -(li - 1) * ap)
             ramp_r = min(half_w * 0.45, half_h * 0.45, max(0.5, d * 0.35))
+            if op.ramp_angle_deg is not None and op.ramp_angle_deg > 0:
+                _ang = math.radians(max(0.5, min(45.0, float(op.ramp_angle_deg))))
+                _want_r = abs(z_prev - z) / (2.0 * math.pi * math.tan(_ang))
+                ramp_r = max(0.3, min(max(0.5, min(half_w, half_h) * 0.9), _want_r))
             if li > 1:
                 add_seg("rapid", (fx, fy, safe_z), (fx, fy, z_prev + 1.0))
             add_seg("plunge", (fx, fy, z_prev + (0.5 if li == 1 else 1.0)), (fx + ramp_r, fy, z_prev))
@@ -3193,6 +3201,7 @@ def generate_operations_and_toolpaths(
             feed_z=feed_z,
             feed_finish=feed_finish,
             feed_ramp=(ov.feed_ramp if ov else None),
+            ramp_angle_deg=(ov.ramp_angle_deg if ov and ov.ramp_angle_deg is not None else None),
             corner_decel_pct=corner_decel_pct,
             step_down=step_down,
             step_over=step_over,

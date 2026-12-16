@@ -46,6 +46,42 @@ def lint_gcode_and_plan(
         )
     err_ops = [op for op in operations if op.status == "error" and not op.skipped]
     warn_ops = [op for op in operations if op.status == "warn"]
+    # 1.1 空刀路 / 路径断连健康检查（类似 Fusion 的 Empty toolpath / No passes to link 警告）
+    if segments is not None:
+        _seg_by_op: dict[str, list[ToolpathSegment]] = {}
+        for _s in segments:
+            _seg_by_op.setdefault(_s.op_id, []).append(_s)
+        _empty_ops = [op for op in operations if not op.skipped and not _seg_by_op.get(op.id)]
+        _disc = 0
+        for _op in operations:
+            if _op.skipped:
+                continue
+            _seq = _seg_by_op.get(_op.id, [])
+            for _i in range(1, len(_seq)):
+                _a, _b = _seq[_i - 1], _seq[_i]
+                if _a.kind == "rapid" or _b.kind == "rapid":
+                    continue
+                _gap = ((_a.x2 - _b.x1) ** 2 + (_a.y2 - _b.y1) ** 2 + (_a.z2 - _b.z1) ** 2) ** 0.5
+                if _gap > 0.05:
+                    _disc += 1
+        if _empty_ops or _disc:
+            _bits: list[str] = []
+            if _empty_ops:
+                _bits.append(
+                    f"{len(_empty_ops)} 道空刀路（未生成任何切削移动）："
+                    + "、".join(o.feature_name for o in _empty_ops[:3])
+                )
+            if _disc:
+                _bits.append(f"{_disc} 处相邻切削段首尾不相接（无法连接）")
+            checks.append(
+                SafetyCheckItem(
+                    id="chk_toolpath_health",
+                    title="空刀路 / 路径连接检查",
+                    status="warn",
+                    detail="；".join(_bits) + "。空刀路不会产生任何切削，也不应被当作已加工。",
+                    suggestion="请检查 3D 曲面网格/雕刻笔画是否为空、特征是否在毛坯内，或重新生成刀路后再导出。",
+                )
+            )
     if err_ops:
         checks.append(
             SafetyCheckItem(

@@ -297,6 +297,7 @@ class OperationOverride(BaseModel):
     feed_finish: Optional[int] = None
     feed_ramp: Optional[int] = None
     max_feed_xy: Optional[int] = None
+    ramp_angle_deg: Optional[float] = None
     step_down: Optional[float] = None
     step_over: Optional[float] = None
     hole_strategy: Optional[HoleStrategy] = None
@@ -375,6 +376,7 @@ class OperationPlan(BaseModel):
     feed_z: int = 0
     feed_finish: int = 0
     feed_ramp: Optional[int] = None
+    ramp_angle_deg: Optional[float] = None
     corner_decel_pct: int = 100
     step_down: float = 0.0
     step_over: float = 0.0

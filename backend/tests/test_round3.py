@@ -918,5 +918,102 @@ class TestRectRoundedOuterContour(unittest.TestCase):
         )
 
 
+class TestRampAngleOverride(unittest.TestCase):
+    def _part(self) -> dict:
+        return {
+            "id": "p", "name": "p", "source": "preset", "length_x": 100, "width_y": 80,
+            "thickness_z": 20, "stock_x": 104, "stock_y": 84, "stock_z": 21.5,
+            "stock_top_allowance": 1, "origin_mode": "top_center", "material_id": "a3_steel",
+            "dimensions_verified": True,
+            "features": [{"id": "pk", "name": "型腔", "type": "pocket", "x": 50, "y": 40,
+                          "length": 40, "width": 30, "depth": 5, "corner_radius": 5}],
+        }
+
+    def _ramp_angle(self, ramp_angle: float | None) -> float:
+        overrides = [] if ramp_angle is None else [{"feature_id": "pk", "ramp_angle_deg": ramp_angle}]
+        res = TestClient(app).post("/api/plan", json={
+            "part": self._part(), "machine_id": "mitsubishi_m70_manual",
+            "include_flip_setup": False, "overrides": overrides,
+        }).json()
+        op = next(o for o in res["operations"] if o["op_type"] == "pocket_adaptive")
+        segs = [s for s in res["toolpath_segments"] if s["op_id"] == op["id"] and s.get("pass_role") == "ramp"]
+        horiz = 0.0
+        dz = 0.0
+        for s in segs:
+            if "arc" in s["kind"] and s.get("i") is not None:
+                rad = math.hypot(s["i"], s["j"])
+                cx, cy = s["x1"] + s["i"], s["y1"] + s["j"]
+                a1 = math.atan2(s["y1"] - cy, s["x1"] - cx)
+                a2 = math.atan2(s["y2"] - cy, s["x2"] - cx)
+                sw = a2 - a1
+                if s["kind"] == "arc_ccw":
+                    if sw <= 1e-5:
+                        sw += 2 * math.pi
+                elif sw >= -1e-5:
+                    sw -= 2 * math.pi
+                horiz += rad * abs(sw)
+            else:
+                horiz += math.hypot(s["x2"] - s["x1"], s["y2"] - s["y1"])
+            dz += abs(s["z2"] - s["z1"])
+        return math.degrees(math.atan2(dz, max(horiz, 1e-6)))
+
+    def test_ramp_angle_changes_pocket_entry_slope(self) -> None:
+        self.assertAlmostEqual(self._ramp_angle(10.0), 10.0, delta=1.5)
+        self.assertAlmostEqual(self._ramp_angle(20.0), 20.0, delta=2.0)
+
+
+class TestEmptyToolpathHealthWarning(unittest.TestCase):
+    def test_surface_finish_without_mesh_reports_empty_toolpath_warning(self) -> None:
+        part = {
+            "id": "p", "name": "空刀路测试", "source": "preset", "length_x": 100, "width_y": 80,
+            "thickness_z": 20, "stock_x": 104, "stock_y": 84, "stock_z": 21.5,
+            "stock_top_allowance": 1, "origin_mode": "top_center", "material_id": "a3_steel",
+            "dimensions_verified": True,
+            "features": [
+                {"id": "f_top", "name": "顶面飞面", "type": "top_face", "x": 50, "y": 40,
+                 "length": 100, "width": 80, "depth": 1},
+                {"id": "sf", "name": "无网格曲面", "type": "surface_finish", "x": 50, "y": 40,
+                 "length": 100, "width": 80, "depth": 5},
+            ],
+        }
+        res = TestClient(app).post("/api/plan", json={
+            "part": part, "machine_id": "mitsubishi_m70_manual", "include_flip_setup": False,
+        }).json()
+        warn = next(c for c in res["safety_checks"] if c["id"] == "chk_toolpath_health")
+        self.assertEqual(warn["status"], "warn")
+        self.assertIn("空刀路", warn["detail"])
+        self.assertIn("无网格曲面", warn["detail"])
+        self.assertTrue(res["can_export"], "空刀路只是警告，其余有效工序仍可导出")
+
+    def test_disconnected_adjacent_cut_segments_are_reported(self) -> None:
+        from app.models.schemas import PlanResponse
+        from app.services.gcode_linter import lint_gcode_and_plan
+
+        part = {
+            "id": "p", "name": "p", "source": "preset", "length_x": 100, "width_y": 80,
+            "thickness_z": 20, "stock_x": 104, "stock_y": 84, "stock_z": 21.5,
+            "stock_top_allowance": 1, "origin_mode": "top_center", "material_id": "a3_steel",
+            "dimensions_verified": True,
+            "features": [{"id": "pk", "name": "型腔", "type": "pocket", "x": 50, "y": 40,
+                          "length": 40, "width": 30, "depth": 5, "corner_radius": 5}],
+        }
+        res = TestClient(app).post("/api/plan", json={
+            "part": part, "machine_id": "mitsubishi_m70_manual", "include_flip_setup": False,
+        }).json()
+        plan = PlanResponse(**res)
+        segs = list(plan.toolpath_segments)
+        for i in range(1, len(segs)):
+            if segs[i - 1].kind != "rapid" and segs[i].kind != "rapid":
+                segs[i] = segs[i].model_copy(update={"x1": segs[i].x1 + 5.0})
+                break
+        checks, _can = lint_gcode_and_plan(
+            part=PartModel(**part), machine=plan.machine, tool_change_mode=plan.tool_change_mode,
+            operations=plan.operations, gcode_files=plan.gcode_files, segments=segs,
+        )
+        health = next(c for c in checks if c.id == "chk_toolpath_health")
+        self.assertEqual(health.status, "warn")
+        self.assertIn("无法连接", health.detail)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -61,6 +61,8 @@ export function assessPatchRisk(
         if (p.field === 'step_down' && nv > part.thickness_z) raise('high', `${p.feature_name} 每层切深超过工件厚度`);
       } else if (p.field === 'corner_decel_pct') {
         if (nv < 45 || nv > 100) raise('high', `${p.feature_name} 拐角减速百分比超出 45~100 范围`);
+      } else if (p.field === 'ramp_angle_deg') {
+        if (nv < 0.5 || nv > 45) raise('high', `${p.feature_name} 斜插角度 ${nv}° 超出 0.5~45° 范围`);
       } else if (p.field === 'tool_id' && op && String(p.new_value) !== op.tool_id) {
         raise('medium', `${p.feature_name} 更换刀具`);
       }

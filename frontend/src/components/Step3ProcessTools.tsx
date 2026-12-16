@@ -677,7 +677,7 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                         {(op.op_type === 'pocket_adaptive' || op.op_type === 'slot_mill' || op.op_type === 'slot_trochoidal') ? (
                           <label>
                             <span className="text-[10px] text-slate-500 flex items-center gap-0.5">
-                              拐角减速 % <RichTooltip glossaryKey="corner_decel" />
+                              拐角减速 %（转角进给） <RichTooltip glossaryKey="corner_decel" />
                             </span>
                             <input
                               type="number"
@@ -693,6 +693,18 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                               }
                               className="mt-0.5 w-full h-7 px-1.5 rounded border border-slate-300 bg-white font-mono text-xs"
                             />
+                            <span className="block mt-0.5 text-[9.5px] leading-tight text-slate-400">
+                              ≈ 转角进给 F
+                              {Math.max(
+                                40,
+                                Math.round(
+                                  ((ov.feed_finish ?? op.feed_finish ?? 0) *
+                                    Math.max(0.45, Math.min(1, (ov.corner_decel_pct ?? op.corner_decel_pct ?? 100) / 100))) /
+                                    5,
+                                ) * 5,
+                              )}{' '}
+                              = 精修进给 × 百分比
+                            </span>
                           </label>
                         ) : (
                           <div />
@@ -749,6 +761,29 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                             className="mt-0.5 w-full h-7 px-1.5 rounded border border-slate-300 bg-white font-mono text-xs"
                           />
                         </label>
+                        {op.op_type === 'pocket_adaptive' && (
+                          <label>
+                            <span className="text-[10px] text-slate-500">斜插角度 (°)</span>
+                            <input
+                              type="number"
+                              step="0.5"
+                              min={0.5}
+                              max={45}
+                              value={ov.ramp_angle_deg ?? ''}
+                              placeholder="留空=自动"
+                              onChange={(e) =>
+                                onUpdateOverride({
+                                  ...ov,
+                                  ramp_angle_deg: e.target.value === '' ? null : Number(e.target.value),
+                                })
+                              }
+                              className="mt-0.5 w-full h-7 px-1.5 rounded border border-slate-300 bg-white font-mono text-xs"
+                            />
+                            <span className="block mt-0.5 text-[9.5px] leading-tight text-slate-400">
+                              角度越大坡道越短；只对型腔螺旋/斜插下刀生效
+                            </span>
+                          </label>
+                        )}
                         <label>
                           <span className="text-[10px] text-slate-500">最大进给上限 Fmax</span>
                           <input
