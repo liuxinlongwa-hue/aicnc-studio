@@ -1,0 +1,48 @@
+name: 🐛 Bug 报告 / Bug report
+description: 报告一个可复现的问题 / Report a reproducible problem
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么？
+      description: 请写清操作步骤、预期结果和实际结果。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 进入「建模与雕刻」
+        2. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及模块
+      options:
+        - 建模 / 草图 / AI 对话
+        - 机床与毛坯
+        - 工艺与刀路
+        - 3D 仿真
+        - G 代码导出
+        - 导入 STEP / STL / 图片
+        - 雕刻
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: 环境
+      placeholder: macOS 15 / Python 3.12 / Chrome 131 / 机床型号
+  - type: textarea
+    id: logs
+    attributes:
+      label: 补充信息（截图、控制台报错、脱敏后的模型）
+      description: 请勿粘贴 API Key 或私人图纸。
+    validations:
+      required: false
