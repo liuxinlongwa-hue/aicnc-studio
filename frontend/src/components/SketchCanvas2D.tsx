@@ -1136,6 +1136,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
   };
 
   const handleExtrudeBoss = (targetsOverride?: SketchEntity[]) => {
+    if (isSidePlane) return; // 侧面按简化策略：只支持向内切除（凹），侧面凸台已停用
     const targets = targetsOverride ?? selectedExtrudable;
     if (targets.length === 0) return;
     const created: FeatureItem[] = [];
@@ -2010,6 +2011,10 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
             onClick: () => handleExtrudeBoss([ent]),
           },
         );
+        if (isSidePlane) {
+          const _bi = items.findIndex((it) => it.id === 'ext_boss');
+          if (_bi >= 0) items.splice(_bi, 1);
+        }
         if (!hasExistingBody && (ent.kind === 'rect' || ent.kind === 'circle' || ent.kind === 'polygon')) {
           items.push({
             id: 'ext_body',
@@ -3925,10 +3930,12 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                     <span className="text-[10px] text-slate-500">批量切深 (mm)</span>
                     <input type="number" step={0.5} min={0.5} max={part.thickness_z} value={extrudeDepth} onChange={(e) => setExtrudeDepth(Number(e.target.value) || 5)} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                   </label>
+                  {!isSidePlane && (
                   <label>
                     <span className="text-[10px] text-slate-500">凸台高 (mm)</span>
                     <input type="number" step={0.5} min={0.5} value={extrudeBossHeight} onChange={(e) => setExtrudeBossHeight(Number(e.target.value) || 4)} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                   </label>
+                  )}
                 </div>
                 <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
                   <input type="checkbox" checked={extrudeThrough} onChange={(e) => setExtrudeThrough(e.target.checked)} />
@@ -3943,6 +3950,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                     <ArrowDownToLine className="w-3 h-3" />
                     <span>批量拉伸切除 ({selectedExtrudable.length})</span>
                   </button>
+                  {!isSidePlane && (
                   <button
                     type="button"
                     onClick={() => handleExtrudeBoss()}
@@ -3951,6 +3959,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                     <ArrowUpFromLine className="w-3 h-3" />
                     <span>批量凸台</span>
                   </button>
+                  )}
                 </div>
               </div>
             )}
@@ -4147,10 +4156,12 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                     <span className="text-[10px] text-slate-500">切除深 (mm)</span>
                     <input type="number" step={0.5} min={0.5} max={part.thickness_z} value={extrudeDepth} onChange={(e) => setExtrudeDepth(Number(e.target.value) || 5)} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                   </label>
+                  {!isSidePlane && (
                   <label>
                     <span className="text-[10px] text-slate-500">凸台高 (mm)</span>
                     <input type="number" step={0.5} min={0.5} value={extrudeBossHeight} onChange={(e) => setExtrudeBossHeight(Number(e.target.value) || 4)} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                   </label>
+                  )}
                 </div>
                 {selectedEntity.kind === 'circle' && (
                   <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
@@ -4173,6 +4184,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                     <ArrowDownToLine className="w-3 h-3" />
                     <span>拉伸切除</span>
                   </button>
+                  {!isSidePlane && (
                   <button
                     type="button"
                     onClick={() => handleExtrudeBoss([selectedEntity])}
@@ -4181,7 +4193,13 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                     <ArrowUpFromLine className="w-3 h-3" />
                     <span>拉伸凸台</span>
                   </button>
+                  )}
                 </div>
+                {isSidePlane && (
+                  <div className="rounded border border-slate-200 bg-slate-50 px-2 py-1.5 text-[10.5px] text-slate-600">
+                    侧面草图只支持向内「拉伸切除」（凹）；侧面凸台已停用。
+                  </div>
+                )}
                 {!hasExistingBody && (selectedEntity.kind === 'rect' ||
                   selectedEntity.kind === 'circle' ||
                   selectedEntity.kind === 'polygon' ||
@@ -4208,7 +4226,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                     </button>
                   </div>
                 )}
-                {hasExistingBody && (
+                {hasExistingBody && !isSidePlane && (
                   <div className="mt-1.5 rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-[10.5px] leading-relaxed text-amber-800">
                     当前已有 3D 本体 → 混合设计请用上面「拉伸凸台」<b>加料（并集）</b> 或「拉伸切除」<b>去料（差集）</b>，会保留原法兰；
                     「拉伸为零件本体」会覆盖原外形，已隐藏（如需重新做本体请用「空白草图起步」）。

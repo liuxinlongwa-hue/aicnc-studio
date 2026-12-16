@@ -159,7 +159,7 @@ function applySideBooleansToBody(
     (f) =>
       f.enabled &&
       f.sketch_plane_is_side &&
-      (f.type === 'hole' || f.type === 'pocket' || f.type === 'slot' || f.type === 'boss'),
+      (f.type === 'hole' || f.type === 'pocket' || f.type === 'slot'), // 侧面凸台已停用
   );
   const topClipSfs = part.features.filter(
     (f) => f.enabled && f.sketch_clipped && !f.sketch_plane_is_side && (f.type === 'pocket' || f.type === 'slot'),
@@ -3865,13 +3865,13 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     }
     // ── 侧面草图特征：不按顶面渲染；在所选侧面画半透明切除/凸台体积，并裁剪到该面边界内 ──
     for (const sf of part.features) {
-      if (!sf.enabled || !sf.sketch_plane_is_side) continue;
+      if (!sf.enabled || !sf.sketch_plane_is_side || sf.type === 'boss') continue; // 侧面凸台已停用
       const planeId = sf.sketch_plane_id || '';
       const isLR = planeId === 'face_left' || planeId === 'face_right';
       const pw = isLR ? ly : lx;
       const ph = lz;
       let rawPts: Array<[number, number]> = [];
-      if ((sf.type === 'hole' || sf.type === 'boss') && sf.diameter) {
+      if (sf.type === 'hole' && sf.diameter) {
         const rr = sf.diameter / 2;
         for (let k = 0; k < 64; k++) {
           const a = (Math.PI * 2 * k) / 64;
@@ -3890,7 +3890,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       const ssh = new THREE.Shape();
       clippedPts.forEach((p2, i2) => (i2 === 0 ? ssh.moveTo(p2[0], p2[1]) : ssh.lineTo(p2[0], p2[1])));
       ssh.closePath();
-      const isBoss = sf.type === 'boss';
+      const isBoss: boolean = false; // 侧面凸台已停用，这里只处理向内切除
       const sd = Math.max(0.1, Math.min(isBoss ? 200 : lz * 2, Math.abs(sf.depth || 1)));
       const sgeo = new THREE.ExtrudeGeometry(ssh, { depth: sd, bevelEnabled: false, curveSegments: 20 });
       const sm = new THREE.Matrix4();
