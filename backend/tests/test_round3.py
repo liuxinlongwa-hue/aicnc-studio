@@ -555,7 +555,7 @@ class TestGlobalAssistant(unittest.TestCase):
             "tools": [t.model_dump() for t in DEFAULT_TOOLS],
             "overrides": [],
             "settings": {},
-            "goal_note": "",
+            "mentions": [{"kind": "machine", "id": "haas_vf2", "label": "Haas VF-2"}],
         }
         content = {
             "summary": "换 Haas、铝，开高速平滑，通槽延伸 6mm",
@@ -573,6 +573,8 @@ class TestGlobalAssistant(unittest.TestCase):
         self.assertTrue(res["settings"]["use_hsm_smoothing"])
         self.assertFalse(res["settings"]["use_arcs"])
         self.assertEqual(res["overrides"][0]["overshoot_mm"], 6)
+        ctx = json.loads(mock.call_args.args[2]["messages"][-1]["content"])
+        self.assertEqual(ctx["user_mentions"][0]["kind"], "machine")
 
     def test_global_command_validates_unknown_ids(self) -> None:
         part = PartModel(id="p", name="p", length_x=50, width_y=40, thickness_z=10)
@@ -586,6 +588,67 @@ class TestGlobalAssistant(unittest.TestCase):
             res = TestClient(app).post("/api/ai/global-command", json=req).json()
         self.assertIsNone(res["machine_id"])
         self.assertIsNone(res["material_id"])
+
+
+class TestFeedOverrides(unittest.TestCase):
+    def _part(self) -> dict:
+        return {
+            "id": "p", "name": "p", "source": "preset",
+            "length_x": 100, "width_y": 60, "thickness_z": 20,
+            "stock_x": 104, "stock_y": 64, "stock_z": 21.5, "stock_top_allowance": 1,
+            "origin_mode": "top_center", "material_id": "a3_steel", "dimensions_verified": True,
+            "features": [{"id": "pk", "name": "型腔", "type": "pocket", "x": 50, "y": 30,
+                          "length": 30, "width": 20, "depth": 5, "corner_radius": 3}],
+        }
+
+    def test_feed_ramp_override_is_used_by_ramp_moves(self) -> None:
+        res = TestClient(app).post("/api/plan", json={
+            "part": self._part(), "machine_id": "mitsubishi_m70_manual",
+            "include_flip_setup": False,
+            "overrides": [{"feature_id": "pk", "feed_ramp": 77}],
+        }).json()
+        op = res["operations"][0]
+        self.assertEqual(op["feed_ramp"], 77)
+        ramps = [s for s in res["toolpath_segments"] if s["op_id"] == op["id"] and s.get("pass_role") == "ramp"]
+        self.assertTrue(ramps)
+        self.assertTrue(all(s.get("feed") == 77 for s in ramps))
+
+    def test_max_feed_xy_caps_all_feeds(self) -> None:
+        res = TestClient(app).post("/api/plan", json={
+            "part": self._part(), "machine_id": "mitsubishi_m70_manual",
+            "include_flip_setup": False,
+            "overrides": [{"feature_id": "pk", "feed_xy": 500, "max_feed_xy": 180}],
+        }).json()
+        op = res["operations"][0]
+        self.assertLessEqual(op["feed_xy"], 180)
+        self.assertLessEqual(op["feed_finish"], 180)
+        self.assertLessEqual(op["feed_z"], 180)
+
+
+class TestDesktopFaceMill(unittest.TestCase):
+    def test_16mm_2flute_face_mill_allowed_on_750w_desktop_steel(self) -> None:
+        t16 = DEFAULT_TOOLS[0].model_copy(update={
+            "id": "face16", "t_number": 20, "name": "Ø16 2刃刀盘", "diameter": 16,
+            "flutes": 2, "flute_length": 8.0, "stickout": 30.0, "suitable_for_steel": True,
+        })
+        part = {
+            "id": "p", "name": "p", "source": "preset", "length_x": 70, "width_y": 60,
+            "thickness_z": 20, "stock_x": 74, "stock_y": 64, "stock_z": 21.5,
+            "stock_top_allowance": 1, "origin_mode": "top_center", "material_id": "a3_steel",
+            "dimensions_verified": True,
+            "features": [{"id": "f_top", "name": "顶面飞面", "type": "top_face",
+                          "x": 35, "y": 30, "length": 70, "width": 60, "depth": 1}],
+        }
+        res = TestClient(app).post("/api/plan", json={
+            "part": part, "machine_id": "fluidnc_servo_750w",
+            "include_flip_setup": False, "tools": [t16.model_dump()],
+        }).json()
+        self.assertTrue(res["can_export"])
+        op = res["operations"][0]
+        self.assertEqual(op["op_type"], "face_mill")
+        self.assertEqual(op["tool_diameter"], 16.0)
+        self.assertEqual(op["status"], "warn")
+        self.assertTrue(any("刀盘" in m for m in op["messages"]))
 
 
 if __name__ == "__main__":

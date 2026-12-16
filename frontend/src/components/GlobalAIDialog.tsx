@@ -71,6 +71,9 @@ export const GlobalAIDialog: React.FC<GlobalAIDialogProps> = ({
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<GlobalCommandResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const goalRef = useRef<HTMLTextAreaElement | null>(null);
+  const [mentionMenu, setMentionMenu] = useState<{ start: number; query: string } | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
 
   useEffect(() => {
     const dlg = dialogRef.current;
@@ -86,11 +89,53 @@ export const GlobalAIDialog: React.FC<GlobalAIDialogProps> = ({
     }
   }, [open]);
 
+  const updateGoalMention = (value: string, caret: number) => {
+    setGoal(value);
+    const m = value.slice(0, caret).match(/@([^\s@]{0,30})$/);
+    if (m) {
+      setMentionMenu({ start: caret - m[0].length, query: m[1] });
+      setMentionIndex(0);
+    } else {
+      setMentionMenu(null);
+    }
+  };
+
+  const applyMention = (insert: string) => {
+    if (!mentionMenu) return;
+    const end = mentionMenu.start + 1 + mentionMenu.query.length;
+    const next = goal.slice(0, mentionMenu.start) + insert + ' ' + goal.slice(end);
+    setGoal(next);
+    setMentionMenu(null);
+    const pos = mentionMenu.start + insert.length + 1;
+    requestAnimationFrame(() => {
+      const el = goalRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(pos, pos);
+      }
+    });
+  };
+
   const run = async () => {
     if (!part || !machine || loading || !goal.trim()) return;
     setLoading(true);
     setResult(null);
     setErrorMsg('');
+    const mentionItems: Array<{ kind: 'tool' | 'feature' | 'machine' | 'material'; id: string; label: string }> = [];
+    for (const t of tools) {
+      if (t.enabled !== false && goal.includes(`@T${t.t_number} ${t.name}`)) {
+        mentionItems.push({ kind: 'tool', id: t.id, label: `T${t.t_number} ${t.name}` });
+      }
+    }
+    for (const m of machines.slice(0, 5)) {
+      if (goal.includes('@' + m.name)) mentionItems.push({ kind: 'machine', id: m.id, label: m.name });
+    }
+    for (const m of materials.slice(0, 5)) {
+      if (goal.includes('@' + m.name)) mentionItems.push({ kind: 'material', id: m.id, label: m.name });
+    }
+    for (const f of (part?.features ?? []).slice(0, 5)) {
+      if (goal.includes('@' + f.name)) mentionItems.push({ kind: 'feature', id: f.id, label: f.name });
+    }
     try {
       const res = await runGlobalCommand({
         goal: goal.trim(),
@@ -102,6 +147,7 @@ export const GlobalAIDialog: React.FC<GlobalAIDialogProps> = ({
         overrides,
         settings,
         ai_config: aiConfig,
+        mentions: mentionItems,
       });
       setResult(res);
     } catch (e) {
@@ -110,6 +156,32 @@ export const GlobalAIDialog: React.FC<GlobalAIDialogProps> = ({
       setLoading(false);
     }
   };
+
+  const mentionOptions: Array<{ key: string; insert: string; label: string; hint: string }> = [];
+  if (mentionMenu) {
+    const mq = mentionMenu.query.toLowerCase();
+    for (const t of tools.filter((t) => t.enabled !== false).slice(0, 5)) {
+      const lbl = `T${t.t_number} · ${t.name}`;
+      if (!mq || `${lbl} ${t.diameter}`.toLowerCase().includes(mq)) {
+        mentionOptions.push({ key: 'tool-' + t.id, insert: `@T${t.t_number} ${t.name}`, label: lbl, hint: '刀具 Ø' + t.diameter + 'mm' });
+      }
+    }
+    for (const m of machines.slice(0, 5)) {
+      if (!mq || m.name.toLowerCase().includes(mq)) {
+        mentionOptions.push({ key: 'machine-' + m.id, insert: '@' + m.name, label: m.name, hint: '机床' });
+      }
+    }
+    for (const m of materials.slice(0, 5)) {
+      if (!mq || m.name.toLowerCase().includes(mq)) {
+        mentionOptions.push({ key: 'material-' + m.id, insert: '@' + m.name, label: m.name, hint: '材料' });
+      }
+    }
+    for (const f of (part?.features ?? []).slice(0, 5)) {
+      if (!mq || f.name.toLowerCase().includes(mq)) {
+        mentionOptions.push({ key: 'feature-' + f.id, insert: '@' + f.name, label: f.name, hint: '特征' });
+      }
+    }
+  }
 
   const settingDiffs = result?.settings
     ? (Object.keys(SETTING_LABELS) as (keyof AgentSettings)[]).filter(
@@ -146,19 +218,69 @@ export const GlobalAIDialog: React.FC<GlobalAIDialogProps> = ({
         </div>
 
         <div className="p-5 space-y-3 overflow-y-auto text-xs">
-          <textarea
-            value={goal}
-            onChange={(e) => setGoal(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                void run();
-              }
-            }}
-            rows={2}
-            placeholder="例如：把机床换成 Haas VF-2 / 打开高速平滑 / 所有孔转速 1500 / 通槽两端延伸 5mm / 用 T5 刀"
-            className="w-full rounded-md border border-slate-300 bg-white p-2 text-xs"
-          />
+          <div className="relative">
+            <textarea
+              ref={goalRef}
+              value={goal}
+              onChange={(e) => updateGoalMention(e.target.value, e.target.selectionStart)}
+              onBlur={() => setMentionMenu(null)}
+              onKeyDown={(e) => {
+                if (mentionMenu && mentionOptions.length > 0) {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setMentionIndex((i) => (i + 1) % mentionOptions.length);
+                    return;
+                  }
+                  if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setMentionIndex((i) => (i - 1 + mentionOptions.length) % mentionOptions.length);
+                    return;
+                  }
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setMentionMenu(null);
+                    return;
+                  }
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    applyMention(mentionOptions[Math.min(mentionIndex, mentionOptions.length - 1)].insert);
+                    return;
+                  }
+                }
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void run();
+                }
+              }}
+              rows={2}
+              placeholder="例如：把机床换成 Haas VF-2 / 打开高速平滑 / 所有孔转速 1500 / 通槽两端延伸 5mm；输入 @ 可引用刀具、特征、机床、材料"
+              className="w-full rounded-md border border-slate-300 bg-white p-2 text-xs"
+            />
+            {mentionMenu && mentionOptions.length > 0 && (
+              <div className="absolute left-0 right-0 bottom-full mb-1 z-40 max-h-60 overflow-y-auto rounded-lg border border-[#cbd5e1] bg-white shadow-xl p-1.5">
+                <div className="px-1.5 pb-1 text-[10px] text-slate-400">
+                  输入 @ 引用：刀具 / 特征 / 机床 / 材料（可重复 @ 引用多个）
+                </div>
+                {mentionOptions.map((opt, oi) => (
+                  <button key={opt.key} type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => applyMention(opt.insert)}
+                    className={`w-full text-left px-2 py-1 rounded flex items-center gap-2 ${
+                      oi === mentionIndex ? 'bg-violet-100 text-violet-900' : 'hover:bg-slate-50 text-slate-800'
+                    }`}
+                  >
+                    <span className="text-[11.5px] font-medium truncate">{opt.label}</span>
+                    <span className="ml-auto text-[10px] text-slate-400 shrink-0">{opt.hint}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {mentionMenu && mentionOptions.length === 0 && (
+              <div className="absolute left-0 right-0 bottom-full mb-1 z-40 rounded-lg border border-[#cbd5e1] bg-white shadow-xl px-3 py-2 text-[11px] text-slate-400">
+                没有匹配项：可以 @ 刀具、特征、机床或材料
+              </div>
+            )}
+          </div>
           <div className="flex flex-wrap gap-1.5">
             {EXAMPLES.map((ex) => (
               <button

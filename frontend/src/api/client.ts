@@ -56,6 +56,7 @@ export function runGlobalCommand(payload: {
   overrides: OperationOverride[];
   settings: AgentSettings;
   ai_config?: AIProviderConfig | null;
+  mentions?: { kind: 'tool' | 'feature' | 'machine' | 'material'; id: string; label?: string }[];
 }): Promise<GlobalCommandResponse> {
   return requestJson<GlobalCommandResponse>(`${API_BASE}/ai/global-command`, {
     method: 'POST',

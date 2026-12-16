@@ -188,8 +188,8 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
           )}
           <span>
             {aiParamLoading
-              ? 'AI 正在按您的机床刚性与材料计算安全方案...'
-              : 'AI 分析我的机床与材料，自动推荐保守 Z 下刀与进给'}
+              ? 'AI 正在按机床主轴 / 冷却 / 材料 / 刀具综合计算...'
+              : 'AI 一键推荐合理进给（按机床主轴 + 冷却 + 材料 + 刀综合算）'}
           </span>
         </button>
 
@@ -725,6 +725,57 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                             </span>
                           </label>
                         )}
+                      <div className="grid grid-cols-2 gap-2 mt-2">
+                        <label>
+                          <span className="text-[10px] text-slate-500">下刀进给 Fz</span>
+                          <input
+                            type="number"
+                            step="10"
+                            value={ov.feed_z ?? op.feed_z}
+                            onChange={(e) => onUpdateOverride({ ...ov, feed_z: Number(e.target.value) || op.feed_z })}
+                            className="mt-0.5 w-full h-7 px-1.5 rounded border border-slate-300 bg-white font-mono text-xs"
+                          />
+                        </label>
+                        <label>
+                          <span className="text-[10px] text-slate-500">斜插进给 Framp</span>
+                          <input
+                            type="number"
+                            step="10"
+                            value={ov.feed_ramp ?? op.feed_ramp ?? ''}
+                            placeholder="留空=自动 70% F"
+                            onChange={(e) =>
+                              onUpdateOverride({ ...ov, feed_ramp: e.target.value === '' ? null : Number(e.target.value) })
+                            }
+                            className="mt-0.5 w-full h-7 px-1.5 rounded border border-slate-300 bg-white font-mono text-xs"
+                          />
+                        </label>
+                        <label>
+                          <span className="text-[10px] text-slate-500">最大进给上限 Fmax</span>
+                          <input
+                            type="number"
+                            step="10"
+                            value={ov.max_feed_xy ?? ''}
+                            placeholder="留空=不限制"
+                            onChange={(e) =>
+                              onUpdateOverride({ ...ov, max_feed_xy: e.target.value === '' ? null : Number(e.target.value) })
+                            }
+                            className="mt-0.5 w-full h-7 px-1.5 rounded border border-slate-300 bg-white font-mono text-xs"
+                          />
+                        </label>
+                        <label>
+                          <span className="text-[10px] text-slate-500">步距 ae</span>
+                          <input
+                            type="number"
+                            step="0.1"
+                            value={ov.step_over ?? op.step_over}
+                            onChange={(e) => onUpdateOverride({ ...ov, step_over: Number(e.target.value) || op.step_over })}
+                            className="mt-0.5 w-full h-7 px-1.5 rounded border border-slate-300 bg-white font-mono text-xs"
+                          />
+                        </label>
+                      </div>
+                      <div className="text-[10px] text-slate-400 mt-1">
+                        这些是“每道工序”的工艺参数。想让系统按机床功率/主轴/冷却/材料/刀综合重算，点上方「AI 分析我的机床与材料，自动推荐保守 Z 下刀与进给」。
+                      </div>
                     </div>
                   </div>
                 )}

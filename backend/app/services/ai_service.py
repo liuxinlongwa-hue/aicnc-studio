@@ -608,7 +608,7 @@ async def _call_live_llm_for_features(
         "   - 注意：如果选中的是型腔底面（position[2] < 0，例如 Z=-8），在其上向下掏空 6mm 时，depth 必须填绝对深度 8+6=14（若打通则 through=true, depth=thickness_z）！\n"
         "   - 注意：如果选中的是侧面（face_front/back/left/right）要求改宽/改长/加厚，请用 target_scope='part' 修改 length_x/width_y/thickness_z；若要求在侧面打孔，需在 findings 里友好提醒三轴 CNC 加工侧面孔需要翻面装夹（OP2）。\n"
         "4) target_scope='delete_feature'（删掉/撤掉所选孔/槽/凸台/刻字，禁止删除 top_face）：feature_id 填写要删除的特征 ID，field 固定为 'delete'。\n"
-        "4.5) target_scope='override'（只改加工工艺参数，不改几何）：feature_id 必须是已有特征 ID；合法 field 仅限：rpm, feed_xy, feed_z, feed_finish, step_down, step_over, hole_strategy, cut_direction, slot_strategy, anti_witness_mark, spring_pass, use_cutter_comp, spindle_direction, coolant, corner_decel_pct, overshoot_mm, tool_id。\n"
+        "4.5) target_scope='override'（只改加工工艺参数，不改几何）：feature_id 必须是已有特征 ID；合法 field 仅限：rpm, feed_xy, feed_z, feed_finish, feed_ramp, max_feed_xy, step_down, step_over, hole_strategy, cut_direction, slot_strategy, anti_witness_mark, spring_pass, use_cutter_comp, spindle_direction, coolant, corner_decel_pct, overshoot_mm, tool_id。\n"
         "   - 用户说「进给改慢 / 转速 1200 / 每层吃刀 0.5 / 步距 2 / 顺铣还是逆铣 / 加弹簧光刀 / 开刀补 / 改冷却 / 换把刀 / 精修进给更慢 / 拐角减速更明显 / 通槽两端延伸 4mm」等工艺参数改动，一律用 target_scope='override'，new_value 填最终值（例如 rpm: 1200、feed_xy: 180、feed_finish: 120、corner_decel_pct: 45、overshoot_mm: 4）。当前生效数值见 context.current_operations，不要乱改用户没提的其它参数。\n"
         "   - 用户点名要用哪把刀时：field='tool_id'，new_value 必须填 context.tools/current_operations 里真实存在的刀具 id（例如 t5_em4），不要编造；如果用户只说「Ø4 立铣刀」这类，从 tools 里找直径和类型最匹配的 enabled 刀并填它的 id。\n"
         "   - overshoot_mm 只对贯通槽 slot 有效，单位为 mm（0~50，默认=刀半径+2mm）；用户说「两端多延伸/少延伸/超程 XX」就改它。\n"
@@ -687,7 +687,7 @@ async def _call_live_llm_for_features(
         "tool_id", "rpm", "feed_xy", "feed_z", "feed_finish", "step_down", "step_over",
         "hole_strategy", "cut_direction", "slot_strategy", "anti_witness_mark",
         "spring_pass", "use_cutter_comp", "spindle_direction", "coolant", "corner_decel_pct",
-        "overshoot_mm",
+        "overshoot_mm", "feed_ramp", "max_feed_xy",
     }
     tool_ids = {t.id for t in tools}
     valid_ids = {f.id for f in part.features}
@@ -795,7 +795,7 @@ async def _call_live_llm_for_features(
                 val = item.get("new_value")
                 ok = True
                 try:
-                    if field in ("rpm", "feed_xy", "feed_z", "feed_finish"):
+                    if field in ("rpm", "feed_xy", "feed_z", "feed_finish", "feed_ramp", "max_feed_xy"):
                         val = int(round(float(val)))
                         ok = val > 0
                     elif field == "corner_decel_pct":

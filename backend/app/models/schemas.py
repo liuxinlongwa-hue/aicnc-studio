@@ -295,6 +295,8 @@ class OperationOverride(BaseModel):
     feed_xy: Optional[int] = None
     feed_z: Optional[int] = None
     feed_finish: Optional[int] = None
+    feed_ramp: Optional[int] = None
+    max_feed_xy: Optional[int] = None
     step_down: Optional[float] = None
     step_over: Optional[float] = None
     hole_strategy: Optional[HoleStrategy] = None
@@ -372,6 +374,7 @@ class OperationPlan(BaseModel):
     feed_xy: int = 0
     feed_z: int = 0
     feed_finish: int = 0
+    feed_ramp: Optional[int] = None
     corner_decel_pct: int = 100
     step_down: float = 0.0
     step_over: float = 0.0
@@ -543,7 +546,7 @@ class ImageAnalyzeResponse(BaseModel):
 class MentionRef(BaseModel):
     """聊天框 @ 引用的对象：刀具或特征。"""
 
-    kind: Literal["tool", "feature"]
+    kind: Literal["tool", "feature", "machine", "material"]
     id: str
     label: str = ""
 
@@ -719,6 +722,7 @@ class GlobalCommandRequest(BaseModel):
     overrides: list[OperationOverride] = Field(default_factory=list)
     settings: AgentSettings = Field(default_factory=AgentSettings)
     ai_config: Optional[AIProviderConfig] = None
+    mentions: list[MentionRef] = Field(default_factory=list)
 
 
 class GlobalCommandResponse(BaseModel):

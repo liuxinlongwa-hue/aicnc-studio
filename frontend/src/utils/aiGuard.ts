@@ -51,7 +51,7 @@ export function assessPatchRisk(
         if (machine && (nv < machine.min_rpm || nv > machine.max_rpm)) {
           raise('high', `${p.feature_name} 转速 ${nv} 超出机床范围 ${machine.min_rpm}~${machine.max_rpm}`);
         }
-      } else if (p.field === 'feed_xy' || p.field === 'feed_z' || p.field === 'feed_finish' || p.field === 'step_down' || p.field === 'step_over') {
+      } else if (p.field === 'feed_xy' || p.field === 'feed_z' || p.field === 'feed_finish' || p.field === 'feed_ramp' || p.field === 'max_feed_xy' || p.field === 'step_down' || p.field === 'step_over') {
         const base = Number((op as unknown as Record<string, unknown> | undefined)?.[p.field] ?? 0);
         if (base > 0 && (nv > base * 1.8 || nv < base * 0.25)) {
           raise('high', `${p.feature_name} 的 ${p.field} 变化过大（${base} → ${nv}）`);

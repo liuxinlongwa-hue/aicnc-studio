@@ -38,7 +38,7 @@ from app.services.post_processor import generate_gcode_files
 
 
 _OVERRIDE_FIELDS = {
-    "tool_id", "rpm", "feed_xy", "feed_z", "feed_finish", "step_down", "step_over",
+    "tool_id", "rpm", "feed_xy", "feed_z", "feed_finish", "feed_ramp", "max_feed_xy", "step_down", "step_over",
     "hole_strategy", "cut_direction", "slot_strategy", "anti_witness_mark",
     "spring_pass", "use_cutter_comp", "spindle_direction", "coolant", "corner_decel_pct", "overshoot_mm",
 }
@@ -147,7 +147,7 @@ def _merge_agent_overrides(
                     else:
                         iv = max(10, min(3000, iv))
                     entry[k] = iv
-                elif k == "feed_finish":
+                elif k in ("feed_finish", "feed_ramp", "max_feed_xy"):
                     iv = max(10, min(5000, int(round(float(val)))))
                     entry[k] = iv
                 elif k == "corner_decel_pct":

@@ -46,6 +46,11 @@ _GLOBAL_SYSTEM_PROMPT = (
     "- 不认识或含糊的要求：summary 说明无法理解，其他字段全部 null/空。\n"
 )
 
+_GLOBAL_SYSTEM_PROMPT += (
+    "\n【@ 引用】context.user_mentions 是用户用 @ 选中的引用：kind=machine → 若用户要求换机床就填该 id 到 machine_id；kind=material → material_id；"
+    "kind=tool → 让相关特征 overrides.tool_id 为该 id；kind=feature → 用户这句默认针对该特征（feature_id 用它）。没被 @ 的不要改。"
+)
+
 
 async def run_global_assistant(req: GlobalCommandRequest) -> GlobalCommandResponse:
     provider, base_url, api_key, model, temperature = _resolve_effective_config(req.ai_config)
@@ -81,6 +86,7 @@ async def run_global_assistant(req: GlobalCommandRequest) -> GlobalCommandRespon
         ],
         "part": {"name": req.part.name, "length_x": req.part.length_x,
                  "width_y": req.part.width_y, "thickness_z": req.part.thickness_z},
+        "user_mentions": [m.model_dump() for m in req.mentions],
     }
     messages = [
         {"role": "system", "content": _GLOBAL_SYSTEM_PROMPT},

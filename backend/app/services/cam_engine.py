@@ -519,6 +519,12 @@ def _select_tool_for_feature(
             if face_mills:
                 chosen = max(face_mills, key=lambda t: t.diameter)
                 return chosen, "face_mill", "ok", [f"工业主轴（{machine.spindle_kw}kW）选用 {chosen.name} 快速飞平毛坯氧化皮。"]
+        if machine.category == "desktop" or machine.spindle_kw < 3.0:
+            small_face_mills = [t for t in steel_tools if t.type == "face_mill" and t.diameter <= 20.0]
+            if small_face_mills:
+                chosen = max(small_face_mills, key=lambda t: t.diameter)
+                st, vmsgs = _validate_tool_against_feature(chosen, feature, machine, material, "face_mill")
+                return chosen, "face_mill", st, msgs + [f"桌面主轴：选用 Ø{chosen.diameter:g} 刀盘轻载飞面（切深自动压低）。"] + vmsgs
         end_mills = [t for t in steel_tools if t.type == "end_mill" and (not is_steel or machine.spindle_kw >= 3.0 or t.diameter <= 6.0)]
         if end_mills:
             if minimize_tool_changes and preferred_end_mill and any(t.id == preferred_end_mill.id for t in end_mills):
@@ -829,14 +835,24 @@ def _validate_tool_against_feature(
             msgs.append(f"螺旋镗孔要求立铣刀直径小于孔径 Ø{hole_d:g}。")
 
     if (machine.category == "desktop" or machine.spindle_kw < 2.2) and is_steel:
-        # 伺服低速大扭矩主轴允许 Ø10 以内钻头钻孔（钻削转速低、轴向力小）；高速电主轴不行
-        big_limit = 10.0 if (op_type == "peck_drill" and machine.spindle_type == "servo_spindle") else 6.0
-        if tool.diameter > big_limit:
-            status = "error"
-            msgs.append(f"当前主轴（{machine.spindle_kw}kW / 桌面刚性）加工 {material.name} 严禁使用 Ø{tool.diameter:g} 大刀。")
-        elif status == "ok":
-            status = "warn"
-            msgs.append(f"轻载主轴（{machine.spindle_kw}kW）加工 A3 钢：已自动压低切深与进给，请加强吹气/微量润滑。")
+        if op_type == "face_mill":
+            # 飞面刀盘是浅层轴向切削，不能按立铣刀“大刀径=重载”一刀切禁用。
+            # 0.75kW 桌面机实测 Ø16 2刃刀盘飞面可行：系统已按小主轴自动压低飞面 ap（见 _calc_speeds_and_feeds）。
+            if status == "ok":
+                status = "warn"
+            if tool.diameter > 20.0:
+                msgs.append(f"轻载主轴（{machine.spindle_kw}kW）用 Ø{tool.diameter:g} 刀盘偏大：已把飞面 ap 压低，首次试切建议进给倍率 50%。")
+            else:
+                msgs.append(f"飞面刀盘 Ø{tool.diameter:g} 按浅层轻载处理：已按 {machine.spindle_kw}kW 桌面主轴自动压低飞面切深。")
+        else:
+            # 伺服低速大扭矩主轴允许 Ø10 以内钻头钻孔（钻削转速低、轴向力小）；高速电主轴不行
+            big_limit = 10.0 if (op_type == "peck_drill" and machine.spindle_type == "servo_spindle") else 6.0
+            if tool.diameter > big_limit:
+                status = "error"
+                msgs.append(f"当前主轴（{machine.spindle_kw}kW / 桌面刚性）加工 {material.name} 严禁使用 Ø{tool.diameter:g} 大刀。")
+            elif status == "ok":
+                status = "warn"
+                msgs.append(f"轻载主轴（{machine.spindle_kw}kW）加工 A3 钢：已自动压低切深与进给，请加强吹气/微量润滑。")
 
     if not msgs:
         msgs.append("刀具尺寸、有效刃长、主轴功率与当前工序匹配安全。")
@@ -1046,6 +1062,8 @@ def _build_operation_toolpath(
     # 分段智能进给：斜坡降速 / 切入降速 / 内拐角减速 / 独立精修 / 弹簧光刀
     feed_rough = max(45, op.feed_xy)
     feed_ramp = max(40, int(round(feed_rough * 0.70 / 5.0) * 5))
+    if op.feed_ramp is not None and op.feed_ramp > 0:
+        feed_ramp = max(20, int(op.feed_ramp))
     feed_lead_in = max(45, int(round(feed_rough * 0.80 / 5.0) * 5))
     feed_finish = max(45, op.feed_finish if op.feed_finish > 0 else int(round(feed_rough * 0.72 / 5.0) * 5))
     feed_spring = max(50, int(round(feed_finish * 1.15 / 5.0) * 5))
@@ -1722,8 +1740,13 @@ def _build_operation_toolpath(
                 ratio = ri / rings
                 rw = half_w * ratio
                 rh = half_h * ratio
-                # 高效圆角清腔：粗加工环拐角采用平滑 G03/G02 圆角过渡，防止 90° 硬拐角吃刀突增震刀！
-                rc = min(rw * 0.32, rh * 0.32, max(0.8, d * 0.30))
+                # 粗切环的角半径必须与最终精修轮廓一致（扣刀半径后）：
+                # 以前用固定 rc（~0.3d）给粗切环导圆角，而最后精修按实际 corner_radius 走；
+                # 两者不一致时，最后一步到四角会突然按矩形补切一大块（卡刀/吃刀突增）。
+                _fin_w = max(0.3, ((feature.length or 30.0) - d) / 2.0)
+                _fin_h = max(0.3, ((feature.width or 20.0) - d) / 2.0)
+                _r_corner_c = max(0.0, min(_fin_w * 0.45, _fin_h * 0.45, (feature.corner_radius or 0.0) - r))
+                rc = min(rw, rh, max(0.0, _r_corner_c - wall_al) * ratio)
                 if use_arcs and rc >= 0.45:
                     if ccw_inner:
                         c1 = (fx - rw + rc, fy - rh, z)
@@ -2872,6 +2895,11 @@ def generate_operations_and_toolpaths(
                 feed_finish = max(20, ov.feed_finish)
             if ov.corner_decel_pct is not None:
                 corner_decel_pct = max(45, min(100, ov.corner_decel_pct))
+            if ov.max_feed_xy is not None and ov.max_feed_xy > 0:
+                _fcap = max(30, int(ov.max_feed_xy))
+                feed_xy = min(feed_xy, _fcap)
+                feed_z = min(feed_z, _fcap)
+                feed_finish = min(feed_finish, _fcap)
 
         dir_cn = "顺铣" if cut_dir == "climb" else ("逆铣" if cut_dir == "conventional" else "")
         sp_txt = " · M04反转(左旋)" if spindle_dir == "M04" else ""
@@ -2928,6 +2956,7 @@ def generate_operations_and_toolpaths(
             feed_xy=feed_xy,
             feed_z=feed_z,
             feed_finish=feed_finish,
+            feed_ramp=(ov.feed_ramp if ov else None),
             corner_decel_pct=corner_decel_pct,
             step_down=step_down,
             step_over=step_over,
