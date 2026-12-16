@@ -46,7 +46,7 @@ FastAPI · React 18 · Three.js · OpenCASCADE · LLM
   - **思考深度默认高**：DeepSeek `reasoning_effort` 默认 `high`，可在 AI 设置中改
   - **AI 安全门槛**：默认不再自动应用 AI 修改；删除、超范围转速、大幅修改参数会升级为“高风险”并要求确认
   - **多步自主 Agent（Beta）**：计划→修改→CAM 安检复核→再修正，最多 5 轮；只给候选方案，必须点“应用方案”
-- **更多控制器方言**：Mitsubishi M60/M70、Mitsubishi ATC、FluidNC、FANUC 0i-MF、GRBL 1.1、**新代 Syntec 6M、Haas VF-2、LinuxCNC、Mach3**；GRBL/FluidNC 自动展开固定循环并禁用 G41/G43/M06
+- **更多控制器方言**：Mitsubishi M60/M70、Mitsubishi ATC、FluidNC、FANUC 0i-MF、GRBL 1.1、**新代 Syntec 6M、Haas VF-2、LinuxCNC、Mach3、Siemens 840D(ISO)**；GRBL/FluidNC/Siemens 自动展开固定循环并禁用 G41/G43/M06
 - **3D 自由曲面精加工（Beta）**：导入 STL/STEP 后可基于网格高度场做球头刀平行行切
 - **后处理白话说明**：Step5 内置 G 代码小白解读面板，说明 G54/G90/S/F/M03 与换刀方式
 - **3D 实体建模**：圆孔 / 型腔 / 槽 / 凸台 / 外轮廓 / 倒角 / 圆角 / 文字 / 图片雕刻；2D 参数化草图与尺寸约束
@@ -60,6 +60,7 @@ FastAPI · React 18 · Three.js · OpenCASCADE · LLM
 - **雕刻**：中英文单线字体、骨架化中文、768px 矢量线稿、OpenCV 轮廓 + Chaikin 平滑、高分辨率 3D 浮雕
 - **多模型 AI 对接**：DeepSeek、OpenAI、通义千问、智谱、本地 Ollama、任意 OpenAI 兼容服务；无 Key 时走离线兜底
 - **无刀库友好**：按刀拆分 .nc（每把重对 Z0）、单文件 M00 暂停、ATC 自动换刀；还能生成翻面、试走、软爪治具
+- **刀柄 / 夹头防撞 + 灵活机床**：自动校验刀具悬伸/刃长/刀柄直径是否够加工深度；自定义机床支持新增、编辑、删除
 
 ## 快速启动
 

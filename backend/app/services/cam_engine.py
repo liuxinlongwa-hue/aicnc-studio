@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import math
+
+from app.services.dialect import is_simple_controller
 from typing import Optional
 
 try:
@@ -2533,7 +2535,7 @@ def generate_operations_and_toolpaths(
         spring_p = ov.spring_pass if (ov and ov.spring_pass is not None) else feat.spring_pass
         req_comp = ov.use_cutter_comp if (ov and ov.use_cutter_comp is not None) else feat.use_cutter_comp
         # FluidNC 不支持 G41/G42 刀补，仅在工业控制器上启用
-        eff_comp = bool(req_comp and machine.controller not in ("fluidnc", "grbl") and op_type in ("pocket_adaptive", "slot_trochoidal", "contour_finish"))
+        eff_comp = bool(req_comp and not is_simple_controller(machine) and op_type in ("pocket_adaptive", "slot_trochoidal", "contour_finish"))
 
         if tool is None:
             operations.append(
@@ -2685,6 +2687,9 @@ def generate_operations_and_toolpaths(
             tool_number=tool.t_number,
             tool_name=tool.name,
             tool_diameter=tool.diameter,
+            flute_length=tool.flute_length,
+            stickout=tool.stickout,
+            shank_diameter=tool.shank_diameter,
             rpm=rpm,
             spindle_direction=spindle_dir,  # type: ignore[arg-type]
             feed_xy=feed_xy,

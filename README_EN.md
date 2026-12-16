@@ -48,7 +48,7 @@ with **A3 / Q235 steel** as the default material.
   - **reasoning effort defaults to high** for DeepSeek (configurable in AI settings)
   - **AI safety gate**: AI edits are not auto-applied by default; deletes, out-of-range RPM and large parameter jumps require confirmation
   - **Multi-step Agent (Beta)**: plan → edit → deterministic CAM/safety re-check → fix again, up to 5 rounds; proposals only, apply manually
-- **More controller dialects**: Mitsubishi M60/M70, Mitsubishi ATC, FluidNC, FANUC 0i-MF, GRBL 1.1, **Syntec 6M, Haas VF-2, LinuxCNC, Mach3**; GRBL/FluidNC expand canned cycles and block G41/G43/M06
+- **More controller dialects**: Mitsubishi M60/M70, Mitsubishi ATC, FluidNC, FANUC 0i-MF, GRBL 1.1, **Syntec 6M, Haas VF-2, LinuxCNC, Mach3, Siemens 840D (ISO)**; GRBL/FluidNC/Siemens expand canned cycles and block G41/G43/M06
 - **3D freeform surface finishing (Beta)**: ball-nose parallel finishing from imported STL/STEP height fields
 - **Plain-language G-code guide**: a beginner panel explaining G54/G90/S/F/M03 and tool-change modes
 - **3D solid modeling**: holes, pockets, slots, bosses, contours, chamfers, fillets, text and image engraving, plus a 2D parametric sketch canvas.
@@ -62,6 +62,7 @@ with **A3 / Q235 steel** as the default material.
 - **Engraving**: single-line engineering font, skeletonized Chinese glyphs, 768 px vector line tracing with contour tracing + Chaikin smoothing, higher-resolution 3D relief.
 - **Bring your own LLM**: DeepSeek, OpenAI, Qwen, Zhipu, local Ollama, any OpenAI-compatible endpoint; offline fallback when no key is configured.
 - **No-ATC friendly**: split `.nc` per tool (re-zero Z for every tool), single-file M00 pause, or ATC; plus flip setup, dry-run trace and soft-jaw fixture programs.
+- **Toolholder collision check + flexible machines**: validates tool stickout/flute/shank against cut depth; custom machines support add / edit / delete
 
 ## Quick start
 

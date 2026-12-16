@@ -601,7 +601,7 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                               />
                               <span>增加一刀弹簧光刀</span>
                             </label>
-                            {plan.machine.controller !== 'fluidnc' && plan.machine.controller !== 'grbl' && (
+                            {plan.machine.controller !== 'fluidnc' && plan.machine.controller !== 'grbl' && plan.machine.controller !== 'siemens_840d' && (
                               <label
                                 className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer"
                                 title="精修最后一刀输出 G41/G42 D 半径补偿，车间首件超差 0.02mm 可直接改机床 D 补"

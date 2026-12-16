@@ -12,6 +12,7 @@ from app.models.schemas import (
     ToolpathSegment,
 )
 from app.services.cam_engine import compute_origin_offset
+from app.services.dialect import is_simple_controller
 
 _WORD_RE = re.compile(r"([A-Z])([-+]?\d*\.?\d+)")
 _COORD_MISSING_DOT_RE = re.compile(r"\b([XYZIJQR])([-+]?\d+)(?![.\d])")
@@ -60,6 +61,55 @@ def lint_gcode_and_plan(
                 detail=f"全部 {len(operations)} 道工序刀具直径、有效刃长与内圆角均校验通过。",
             )
         )
+
+    # 1.5 刀柄 / 夹头悬伸与侧壁刮擦检查（新增：悬伸不足=夹头撞件，粗柄深窄槽=刮侧壁）
+    if segments:
+        op_zmin: dict[str, float] = {}
+        for seg in segments:
+            z = min(seg.z1, seg.z2)
+            if seg.op_id not in op_zmin or z < op_zmin[seg.op_id]:
+                op_zmin[seg.op_id] = z
+        holder_hits: list[str] = []
+        for op in operations:
+            depth = abs(op_zmin.get(op.id, 0.0))
+            stickout = op.stickout if (op.stickout and op.stickout > 0) else (op.flute_length or op.tool_diameter * 5)
+            if depth > stickout - 0.3:
+                holder_hits.append(
+                    f"{op.feature_name}：最深处 Z={-depth:.1f}mm 超过刀具悬伸 {stickout:.1f}mm，刀柄/夹头有撞件风险"
+                )
+                continue
+            if op.shank_diameter and op.shank_diameter > op.tool_diameter + 0.01:
+                feat = next((f for f in part.features if f.id == op.feature_id), None)
+                opening = None
+                if feat is not None:
+                    if feat.type in ("slot_mill", "slot_trochoidal", "pocket_adaptive"):
+                        opening = min(feat.width or 0.0, feat.length or 0.0)
+                    elif feat.type == "hole":
+                        opening = feat.diameter or 0.0
+                if opening and op.shank_diameter > opening - 0.05 and depth > (op.flute_length or 0.0) + 0.05:
+                    holder_hits.append(
+                        f"{op.feature_name}：槽/孔宽 {opening:.1f}mm 小于刀柄直径 {op.shank_diameter:.1f}mm，"
+                        f"且深 {depth:.1f}mm 超过刃长，刀柄会刮侧壁"
+                    )
+        if holder_hits:
+            checks.append(
+                SafetyCheckItem(
+                    id="chk_holder",
+                    title="刀柄 / 夹头碰撞检查",
+                    status="error",
+                    detail=holder_hits[0],
+                    suggestion="换用悬伸/刃长更长的刀具，或减小切深，或改用与槽宽匹配的小径刀。",
+                )
+            )
+        else:
+            checks.append(
+                SafetyCheckItem(
+                    id="chk_holder",
+                    title="刀柄 / 夹头碰撞检查",
+                    status="ok",
+                    detail=f"全部 {len(operations)} 道工序的刀具悬伸与刀柄直径均覆盖加工深度，无撞柄/刮侧壁风险。",
+                )
+            )
 
     # 2. 虎钳 / 压板禁区三维实体碰撞检查
     if part.fixtures and segments:
@@ -123,7 +173,7 @@ def lint_gcode_and_plan(
     for gf in gcode_files:
         total_lines += gf.line_count
         size_kb = len(gf.content.encode("utf-8")) / 1024.0
-        if machine.controller not in ("fluidnc", "grbl") and size_kb > 240.0:
+        if not is_simple_controller(machine) and size_kb > 240.0:
             large_m60_files.append(f"{gf.filename} ({size_kb:.0f}KB)")
 
         motion = "G00"
@@ -133,6 +183,7 @@ def lint_gcode_and_plan(
 
         for line_no, raw_line in enumerate(gf.content.splitlines(), start=1):
             clean = raw_line.strip().upper()
+            clean = clean.split(";", 1)[0]  # Siemens 分号注释
             while "(" in clean:
                 next_clean = re.sub(r"\([^()]*\)", "", clean)
                 if next_clean == clean:
@@ -143,7 +194,7 @@ def lint_gcode_and_plan(
                 continue
 
             # 三菱 M60 强制小数点检查（跳过 G28 回零中的 Z0. 已带点，以及行号 N）
-            if machine.controller not in ("fluidnc", "grbl"):
+            if not is_simple_controller(machine):
                 clean_no_n = re.sub(r"^N\d+\s+", "", clean)
                 if not clean_no_n.startswith("G05.1") and _COORD_MISSING_DOT_RE.search(clean_no_n):
                     missing_dot_hits.append(f"{gf.filename}:{line_no} ({clean_no_n[:30]})")
@@ -155,7 +206,7 @@ def lint_gcode_and_plan(
             line_g_codes = [f"G{int(float(val)):02d}" for k, val in words if k == "G"]
             line_m_codes = [f"M{int(float(val)):02d}" for k, val in words if k == "M"]
 
-            if machine.controller in ("fluidnc", "grbl"):
+            if is_simple_controller(machine):
                 for bad in ("G41", "G42", "G43", "G81", "G83", "G73", "G84", "M06"):
                     if bad in line_g_codes or bad in line_m_codes:
                         unsupported_codes.append(f"{gf.filename}:{line_no} 含 {bad}")
@@ -279,7 +330,7 @@ def lint_gcode_and_plan(
                 status="warn" if large_m60_files else "ok",
                 detail=(
                     f"FluidNC 语法干净（已展开 G83 啄钻、无 G41/G43 非法码）。{arc_note}"
-                    if machine.controller in ("fluidnc", "grbl")
+                    if is_simple_controller(machine)
                     else f"全部坐标强制带小数点（防 M60 误读）、G41/G42 与 G40 成对校验通过。{arc_note}{mem_warn}"
                 ),
             )

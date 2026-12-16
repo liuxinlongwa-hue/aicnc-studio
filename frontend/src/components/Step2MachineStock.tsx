@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Factory, Gauge, Monitor, Plus, Trash2 } from 'lucide-react';
+import { Factory, Gauge, Monitor, Pencil, Plus, Trash2 } from 'lucide-react';
 import type {
   ControllerType,
   CoolantMode,
@@ -26,6 +26,7 @@ interface Step2MachineStockProps {
   onChangeMachine: (machine: MachineProfile) => void;
   onAddCustomMachine?: (machine: MachineProfile) => void;
   onDeleteCustomMachine?: (id: string) => void;
+  onUpdateCustomMachine?: (machine: MachineProfile) => void;
   onChangeMachineOverride: (ov: MachineOverride) => void;
   onChangeToolChangeMode: (mode: ToolChangeMode) => void;
   onChangePart: (part: PartModel) => void;
@@ -58,6 +59,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
   onChangeMachine,
   onAddCustomMachine,
   onDeleteCustomMachine,
+  onUpdateCustomMachine,
   onChangeMachineOverride,
   onChangeToolChangeMode,
   onChangePart,
@@ -69,6 +71,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
   const currentMaterial = materials.find((m) => m.id === part.material_id) ?? materials[0];
 
   const [showNewMachine, setShowNewMachine] = useState(false);
+  const [editingMachineId, setEditingMachineId] = useState<string | null>(null);
   const [newMachName, setNewMachName] = useState('我的自定义 CNC');
   const [newMachCtrl, setNewMachCtrl] = useState<ControllerType>('fluidnc');
   const [newMachKw, setNewMachKw] = useState(0.75);
@@ -99,14 +102,14 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
   const handleSaveNewMachine = () => {
     if (!onAddCustomMachine) return;
     const isDesktop = newMachCtrl === 'fluidnc' || newMachCtrl === 'grbl' || newMachCtrl === 'mach3' || newMachKw < 2.5;
-    const isAtc = ['mitsubishi_atc', 'fanuc', 'haas', 'syntec'].includes(newMachCtrl);
+    const isAtc = ['mitsubishi_atc', 'fanuc', 'haas', 'syntec', 'siemens_840d'].includes(newMachCtrl);
     const spindleType: SpindleType = !isDesktop
       ? 'industrial_bt'
       : newMachRpm >= 12000
         ? 'high_speed_router'
         : 'servo_spindle';
     const created: MachineProfile = {
-      id: `custom_mach_${Date.now()}`,
+      id: editingMachineId ?? `custom_mach_${Date.now()}`,
       name: newMachName.trim() || '我的自定义 CNC',
       short_name: newMachName.trim() || '我的自定义 CNC',
       category: isDesktop ? 'desktop' : 'industrial',
@@ -123,15 +126,32 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
       rigidity_factor: !isDesktop ? 0.9 : spindleType === 'servo_spindle' ? 0.45 : 0.28,
       has_flood_coolant: !isDesktop,
       coolant_mode: isDesktop ? 'mql_mist' : 'flood',
-      supports_canned_cycles: newMachCtrl !== 'fluidnc' && newMachCtrl !== 'grbl',
+      supports_canned_cycles: newMachCtrl !== 'fluidnc' && newMachCtrl !== 'grbl' && newMachCtrl !== 'siemens_840d',
       max_rapid_mm_min: isDesktop ? 6000 : 20000,
       description: '用户自定义保存的机床配置，可随时微调功率、行程、刚性与手感倍率。',
       novice_tip: isAtc
         ? '已配置自动刀库，上机前请确认各刀号 H 刀长补已录入。'
         : '无刀库手动换刀：建议开启「少换刀优先」并按刀分文件，每次换刀重对 Z0 最稳。',
     };
-    onAddCustomMachine(created);
+    if (editingMachineId && onUpdateCustomMachine) {
+      onUpdateCustomMachine(created);
+    } else {
+      onAddCustomMachine(created);
+    }
     setShowNewMachine(false);
+    setEditingMachineId(null);
+  };
+
+  const startEditMachine = (m: MachineProfile) => {
+    setEditingMachineId(m.id);
+    setNewMachName(m.name);
+    setNewMachCtrl(m.controller);
+    setNewMachKw(m.spindle_kw);
+    setNewMachRpm(m.max_rpm);
+    setNewMachX(m.travel_x);
+    setNewMachY(m.travel_y);
+    setNewMachZ(m.travel_z);
+    setShowNewMachine(true);
   };
 
   // 支持按 W（瓦特，如 750W 伺服）或 kW（千瓦，如 0.75kW）自由输入，不抢焦点、不强改数值
@@ -180,7 +200,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
           {onAddCustomMachine && (
             <button
               type="button"
-              onClick={() => setShowNewMachine((v) => !v)}
+              onClick={() => { setEditingMachineId(null); setShowNewMachine((v) => !v); }}
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-[10.5px] font-medium text-blue-800"
             >
               <Plus className="w-3 h-3" />
@@ -228,6 +248,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                   <option value="syntec">新代 Syntec 6M（带刀库 ATC）</option>
                   <option value="linuxcnc">LinuxCNC（改造机）</option>
                   <option value="mach3">Mach3（桌面改造）</option>
+                  <option value="siemens_840d">Siemens 840D（ISO 模式）</option>
                 </select>
               </label>
             </div>
@@ -285,7 +306,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
               onClick={handleSaveNewMachine}
               className="w-full h-7 rounded bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-[11px] font-medium"
             >
-              保存并切换到这台机床
+              {editingMachineId ? '更新并切换到这台机床' : '保存并切换到这台机床'}
             </button>
           </div>
         )}
@@ -333,6 +354,19 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                     >
                       {m.has_atc ? '带自动刀库' : '无刀库 · 手动换刀'}
                     </span>
+                    {isCustom && onUpdateCustomMachine && (
+                      <button
+                        type="button"
+                        title="编辑自定义机床"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          startEditMachine(m);
+                        }}
+                        className="p-1 rounded text-slate-400 hover:text-blue-600 hover:bg-blue-50"
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </button>
+                    )}
                     {isCustom && onDeleteCustomMachine && (
                       <button
                         type="button"

@@ -1552,6 +1552,16 @@ export default function App() {
     showGlobalToast('已删除自定义机床');
   };
 
+  const handleUpdateCustomMachine = (m: MachineProfile) => {
+    setCustomMachines((prev) => prev.map((x) => (x.id === m.id ? m : x)));
+    if (machineId === m.id) {
+      setToolChangeMode(m.default_tool_change_mode);
+      setMachineOverride({});
+      setAiParamResult(null);
+    }
+    showGlobalToast(`已更新「${m.short_name}」`);
+  };
+
   const handleSaveProject = async (): Promise<boolean> => {
     if (!part) return false;
     const payload: SavedWorkspace = {
@@ -2088,6 +2098,7 @@ export default function App() {
                 onChangeMachine={handleChangeMachine}
                 onAddCustomMachine={handleAddCustomMachine}
                 onDeleteCustomMachine={handleDeleteCustomMachine}
+                onUpdateCustomMachine={handleUpdateCustomMachine}
                 onChangeMachineOverride={setMachineOverride}
                 onChangeToolChangeMode={setToolChangeMode}
                 onChangePart={updatePartWithHistory}

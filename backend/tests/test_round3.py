@@ -207,6 +207,7 @@ class TestMoreControllerDialects(unittest.TestCase):
             "haas_vf2": "HAAS",
             "linuxcnc_retrofit": "LinuxCNC",
             "mach3_desktop": "MACH3",
+            "siemens_840d": "SIEMENS",
         }
         for mid, tag in cases.items():
             with self.subTest(mid=mid):
@@ -218,6 +219,58 @@ class TestMoreControllerDialects(unittest.TestCase):
                 self.assertTrue(res["can_export"], f"{mid} 应能导出：{res.get('safety_checks')}")
                 names = " ".join(f["filename"] for f in res.get("gcode_files", []))
                 self.assertIn(tag, names, f"{mid} 的文件名应含 {tag}")
+
+    def test_siemens_uses_iso_subset_no_fanuc_cycles(self) -> None:
+        res = TestClient(app).post("/api/plan", json={
+            "part": self._part(), "machine_id": "siemens_840d",
+            "minimize_tool_changes": False, "include_flip_setup": False,
+        }).json()
+        self.assertTrue(res["can_export"])
+        for gf in res.get("gcode_files", []):
+            for ln in gf["content"].splitlines():
+                code = ln.split(";", 1)[0].upper()
+                for bad in ("G81", "G83", "G73", "G84", "G41", "G43", "M06"):
+                    self.assertNotIn(bad, code, ln)
+        head = res["gcode_files"][0]["content"].splitlines()[:4]
+        self.assertTrue(any(ln.startswith("; ") for ln in head), head)
+
+
+class TestHolderCollision(unittest.TestCase):
+    def _hole_part(self) -> dict:
+        return {
+            "id": "p_h8", "name": "h8", "source": "preset", "length_x": 80, "width_y": 60,
+            "thickness_z": 20, "stock_x": 84, "stock_y": 64, "stock_z": 21.5,
+            "stock_top_allowance": 1, "origin_mode": "top_center", "material_id": "a3_steel",
+            "dimensions_verified": True,
+            "features": [{"id": "h8", "name": "Ø8 通孔", "type": "hole", "x": 40, "y": 30,
+                          "diameter": 8, "depth": 20, "through": True, "hole_strategy": "peck_drill"}],
+        }
+
+    def test_operation_plan_carries_tool_geometry(self) -> None:
+        res = TestClient(app).post("/api/plan", json={
+            "part": self._hole_part(), "machine_id": "mitsubishi_m70_manual",
+            "minimize_tool_changes": False, "include_flip_setup": False,
+        }).json()
+        op = res["operations"][0]
+        self.assertIsNotNone(op.get("stickout"))
+        self.assertGreater(op["stickout"], 0)
+        self.assertIsNotNone(op.get("flute_length"))
+
+    def test_chk_holder_blocks_short_stickout(self) -> None:
+        tools = [{
+            "id": "d8_short", "t_number": 2, "name": "Ø8 钻头(短悬伸)", "type": "drill",
+            "diameter": 8, "flutes": 2, "flute_length": 2.5, "stickout": 3.0,
+            "material": "HSS", "coating": "TiN", "suitable_for_steel": True,
+            "spindle_direction": "M03", "enabled": True,
+        }]
+        res = TestClient(app).post("/api/plan", json={
+            "part": self._hole_part(), "machine_id": "mitsubishi_m70_manual",
+            "tools": tools, "minimize_tool_changes": False, "include_flip_setup": False,
+        }).json()
+        self.assertFalse(res["can_export"])
+        holder = next(c for c in res["safety_checks"] if c["id"] == "chk_holder")
+        self.assertEqual(holder["status"], "error")
+        self.assertIn("悬伸", holder["detail"])
 
 
 if __name__ == "__main__":

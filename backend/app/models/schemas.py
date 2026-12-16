@@ -35,6 +35,7 @@ ControllerType = Literal[
     "syntec",
     "linuxcnc",
     "mach3",
+    "siemens_840d",
 ]
 SpindleType = Literal["industrial_bt", "servo_spindle", "high_speed_router"]
 CoolantMode = Literal["flood", "mql_mist", "dry_air"]
@@ -355,6 +356,9 @@ class OperationPlan(BaseModel):
     tool_number: int = 0
     tool_name: str = "未匹配到合适刀具"
     tool_diameter: float = 0.0
+    flute_length: Optional[float] = None
+    stickout: Optional[float] = None
+    shank_diameter: Optional[float] = None
     rpm: int = 0
     spindle_direction: SpindleDirection = "M03"
     feed_xy: int = 0

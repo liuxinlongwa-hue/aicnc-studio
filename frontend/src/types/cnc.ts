@@ -27,7 +27,8 @@ export type ControllerType =
   | 'haas'
   | 'syntec'
   | 'linuxcnc'
-  | 'mach3';
+  | 'mach3'
+  | 'siemens_840d';
 export type SpindleType = 'industrial_bt' | 'servo_spindle' | 'high_speed_router';
 export type CoolantMode = 'flood' | 'mql_mist' | 'dry_air';
 export type SpindleDirection = 'M03' | 'M04';

@@ -215,8 +215,8 @@ export const Step5Export: React.FC<Step5ExportProps> = ({
               工件装夹偏角补偿 (°)
             </div>
             <div className="text-[10px] text-slate-500">
-              {plan.machine.controller === 'fluidnc' || plan.machine.controller === 'grbl'
-                ? 'FluidNC / GRBL 自动预旋转全部刀路坐标'
+              {plan.machine.controller === 'fluidnc' || plan.machine.controller === 'grbl' || plan.machine.controller === 'siemens_840d'
+                ? 'FluidNC / GRBL / Siemens 自动预旋转全部刀路坐标'
                 : '三菱自动插入 G68 X0. Y0. R 坐标系旋转'}
             </div>
           </div>

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections import OrderedDict
 
 from app.models.schemas import (
@@ -14,21 +15,17 @@ from app.models.schemas import (
 )
 
 
-def _controller_tag(machine: MachineProfile, atc: bool = False) -> str:
-    """控制器方言的短标签，用于文件名/注释，避免把非三菱控制器也写成 M70。"""
-    c = machine.controller
-    if c in ("mitsubishi_m60_m70", "mitsubishi_atc"):
-        return "M80_ATC" if atc else "M70"
-    return {
-        "fluidnc": "FluidNC",
-        "grbl": "GRBL",
-        "fanuc": "FANUC",
-        "haas": "HAAS",
-        "syntec": "SYNTEC",
-        "siemens_840d": "SIEMENS",
-        "linuxcnc": "LinuxCNC",
-        "mach3": "MACH3",
-    }.get(c, "CNC")
+from app.services.dialect import controller_tag, is_simple_controller
+
+
+def _to_siemens_comments(content: str) -> str:
+    """Siemens 840D 用分号注释而非括号注释，把单行 ( ... ) 注释转成 ; ...。"""
+    out: list[str] = []
+    for ln in content.split("\n"):
+        if "(" in ln:
+            ln = re.sub(r"\(([^()]*)\)", r";\1", ln)
+        out.append(ln)
+    return "\n".join(out)
 
 
 def _fmt(v: float, force_dot: bool = True) -> str:
@@ -62,7 +59,7 @@ def _apply_line_numbers(lines: list[str], use_line_numbers: bool) -> list[str]:
 
 def _emit_coolant_on(coolant_mode: str, machine: MachineProfile) -> list[str]:
     if coolant_mode == "flood":
-        if machine.controller in ("fluidnc", "grbl") and not machine.has_flood_coolant:
+        if is_simple_controller(machine) and not machine.has_flood_coolant:
             return ["( COOLANT: FLOOD REQUESTED - TURN ON EXTERNAL COOLANT )"]
         return ["M08 ( FLOOD COOLANT ON )"]
     if coolant_mode == "mql_mist":
@@ -75,7 +72,7 @@ def _emit_op_body(
     segs: list[ToolpathSegment],
     machine: MachineProfile,
 ) -> list[str]:
-    force_dot = machine.controller not in ("fluidnc", "grbl")
+    force_dot = not is_simple_controller(machine)
     lines: list[str] = []
     dir_txt = "CLIMB" if op.cut_direction_used == "climb" else ("CONV" if op.cut_direction_used == "conventional" else "NA")
     cool_txt = op.coolant_mode.upper()
@@ -132,7 +129,7 @@ def _emit_op_body(
         return lines
 
     if op.op_type == "peck_drill" and not machine.supports_canned_cycles:
-        lines.append("( FluidNC 不支持 G83 固定循环，已自动展开为逐段啄钻排屑动作 )")
+        lines.append(f"( {machine.short_name} 不支持固定循环，已自动展开为逐段啄钻排屑动作 )")
 
     prev_pos: tuple[float, float, float] | None = None
     last_feed: int | None = None
@@ -220,7 +217,7 @@ def _emit_op_body(
             continue
 
         comp_prefix = ""
-        if s.comp_mode and machine.controller not in ("fluidnc", "grbl"):
+        if s.comp_mode and not is_simple_controller(machine):
             if s.comp_mode in ("G41", "G42"):
                 comp_prefix = f"{s.comp_mode} D{op.tool_number:02d} "
             elif s.comp_mode == "G40":
@@ -334,7 +331,15 @@ def _build_header(
     work_rotation_deg: float = 0.0,
     use_hsm_smoothing: bool = False,
 ) -> list[str]:
-    if machine.controller in ("fluidnc", "grbl"):
+    if machine.controller == "siemens_840d":
+        return [
+            f"; {title}",
+            f"; PART: {part.name} | MATERIAL: {material.code}",
+            f"; CONTROLLER: SIEMENS 840D (ISO) | SPINDLE: {machine.spindle_kw}kW | COOLANT: {machine.coolant_mode.upper()}",
+            "G17 G90 G54 G40 G49 G80",
+            f"G00 Z{_fmt(safe_z, False)}",
+        ]
+    if is_simple_controller(machine):
         rot_note = f" | ROTATED {work_rotation_deg:+.2f} DEG" if abs(work_rotation_deg) > 1e-4 else ""
         return [
             f"( {title} )",
@@ -365,7 +370,7 @@ def _build_footer(
     work_rotation_deg: float = 0.0,
     use_hsm_smoothing: bool = False,
 ) -> list[str]:
-    if machine.controller in ("fluidnc", "grbl"):
+    if is_simple_controller(machine):
         lines = []
         if machine.coolant_mode != "dry_air":
             lines.append("M09")
@@ -402,8 +407,8 @@ def _build_dry_run_trace_file(
     use_line_numbers: bool,
 ) -> GCodeFileOutput:
     """生成 Z+5mm 贴近工件上方慢速走一圈外轮廓的试走描边核对程序（不开主轴、不切料，10秒肉眼核对异形毛坯对刀防撞）。"""
-    force_dot = machine.controller not in ("fluidnc", "grbl")
-    safe_ctrl = _controller_tag(machine)
+    force_dot = not is_simple_controller(machine)
+    safe_ctrl = controller_tag(machine)
     lines = _build_header("O0001", "DRY-RUN Z+5MM BOUNDARY CHECK (NO SPINDLE)", machine, material, part, safe_z, work_rotation_deg)
     lines.append("( === 异形毛坯上机防撞试走：主轴不转，刀尖停在毛坯顶面上方 Z+5mm 慢速描一圈外形 === )")
     lines.append("( 请手握进给保持/急停，肉眼确认轨迹稳稳落在毛坯范围内且不碰压板 )")
@@ -419,7 +424,7 @@ def _build_dry_run_trace_file(
     from app.services.cam_engine import compute_origin_offset
     ox, oy = compute_origin_offset(part)
     g_pts = [(px - ox, py - oy) for px, py in pts]
-    if machine.controller in ("fluidnc", "grbl") and abs(work_rotation_deg) > 1e-4:
+    if is_simple_controller(machine) and abs(work_rotation_deg) > 1e-4:
         g_pts = [_rotate_xy(x, y, work_rotation_deg) for x, y in g_pts]
 
     lines.append(f"G00 Z{_fmt(safe_z, force_dot)}")
@@ -449,14 +454,14 @@ def _build_soft_jaw_fixture_file(
     use_line_numbers: bool,
 ) -> GCodeFileOutput:
     """针对异形毛坯，一键生成在铝板/铝软爪上铣 5mm 深仿形定位凹槽（阴模）的治具程序。"""
-    force_dot = machine.controller not in ("fluidnc", "grbl")
-    safe_ctrl = _controller_tag(machine)
+    force_dot = not is_simple_controller(machine)
+    safe_ctrl = controller_tag(machine)
     from app.data.presets import MATERIALS
     al_mat = MATERIALS["al_6061"]
     lines = _build_header("O9001", "SOFT-JAW / AL-FIXTURE POCKET (5MM DEEP)", machine, al_mat, part, safe_z, 0.0)
     lines.append("( === 异形毛坯专用：先在废铝板或铝软爪上铣出 5mm 深仿形定位槽，放上毛坯即自动定零 === )")
     lines.append("S6000 M03")
-    if machine.controller in ("fluidnc", "grbl"):
+    if is_simple_controller(machine):
         lines.append("G04 P3.0")
     else:
         lines.append("M08")
@@ -512,7 +517,7 @@ def _build_flip_op2_file(
     if not ref_op:
         return None
 
-    force_dot = machine.controller not in ("fluidnc", "grbl")
+    force_dot = not is_simple_controller(machine)
     safe_z = ref_op.safe_z
     ap = max(0.3, min(1.0, ref_op.step_down))
     ae = max(1.0, ref_op.step_over)
@@ -520,7 +525,7 @@ def _build_flip_op2_file(
     layers = max(1, math.ceil(cut_amount / ap))
 
     prog_no = "O2001"
-    safe_ctrl = _controller_tag(machine)
+    safe_ctrl = controller_tag(machine)
     lines = _build_header(
         prog_no,
         f"OP2 FLIP FACE BACKSIDE ({cut_amount:g}mm) T{ref_op.tool_number:02d}",
@@ -532,7 +537,7 @@ def _build_flip_op2_file(
     lines.append("( === 第二序翻面加工：将第一面已加工平面贴紧平行垫铁/软爪，以翻面后顶面为新 Z0 === )")
     lines.append(f"( 目标：去除底面工艺台 {cut_amount:g}mm，使零件最终厚度达到 {part.thickness_z:g}mm )")
     lines.append(f"S{ref_op.rpm} {ref_op.spindle_direction}")
-    if machine.controller in ("fluidnc", "grbl"):
+    if is_simple_controller(machine):
         lines.append("G04 P3.0")
     lines.extend(_emit_coolant_on(ref_op.coolant_mode, machine))
 
@@ -590,7 +595,7 @@ def generate_gcode_files(
 ) -> list[GCodeFileOutput]:
     eff_segments = (
         _rotate_segments_for_fluidnc(segments, work_rotation_deg)
-        if machine.controller in ("fluidnc", "grbl") and abs(work_rotation_deg) > 1e-4
+        if is_simple_controller(machine) and abs(work_rotation_deg) > 1e-4
         else segments
     )
     seg_by_op: dict[str, list[ToolpathSegment]] = {}
@@ -638,7 +643,7 @@ def generate_gcode_files(
             active_dir = first_op.spindle_direction
             active_cool = first_op.coolant_mode
             lines.append(f"S{active_rpm} {active_dir}")
-            if machine.controller in ("fluidnc", "grbl"):
+            if is_simple_controller(machine):
                 lines.append("G04 P3.0 ( WAIT SPINDLE UP TO SPEED )")
             lines.extend(_emit_coolant_on(active_cool, machine))
 
@@ -659,7 +664,7 @@ def generate_gcode_files(
             lines.extend(_build_footer(machine, max_safe_z, work_rotation_deg, use_hsm_smoothing))
             lines = _apply_line_numbers(lines, use_line_numbers)
             content = "\n".join(lines) + "\n"
-            safe_ctrl = _controller_tag(machine)
+            safe_ctrl = controller_tag(machine)
             outputs.append(
                 GCodeFileOutput(
                     filename=f"{file_idx:02d}_{safe_ctrl}_T{t_num:02d}_{d_str}.nc",
@@ -674,7 +679,7 @@ def generate_gcode_files(
             )
     else:
         prog_no = "O1001"
-        safe_ctrl = _controller_tag(machine, atc=(effective_mode == "atc"))
+        safe_ctrl = controller_tag(machine, atc=(effective_mode == "atc"))
         lines = _build_header(prog_no, f"{part.name} ALL OPS ({effective_mode.upper()})", machine, material, part, max_safe_z, work_rotation_deg, use_hsm_smoothing)
 
         current_tool: int | None = None
@@ -684,13 +689,13 @@ def generate_gcode_files(
         for op in valid_ops:
             if current_tool != op.tool_number:
                 if current_tool is not None:
-                    if machine.controller not in ("fluidnc", "grbl"):
+                    if not is_simple_controller(machine):
                         lines.append("G40")
                         lines.append("M09")
                     elif active_cool and active_cool != "dry_air":
                         lines.append("M09")
                     lines.append("M05")
-                    if machine.controller in ("fluidnc", "grbl"):
+                    if is_simple_controller(machine):
                         lines.append(f"G00 Z{_fmt(max_safe_z, False)}")
                         lines.append("G00 X0 Y0")
                     else:
@@ -705,10 +710,10 @@ def generate_gcode_files(
                 else:
                     lines.append(f"( >>> 手动换刀停顿：请换装 T{op.tool_number:02d} {op.tool_name} 并核对 Z 零点 <<< )")
                     lines.append("M00")
-                    if machine.controller not in ("fluidnc", "grbl"):
+                    if not is_simple_controller(machine):
                         lines.append("G17 G40 G49 G80 G90 G54 ( SAFE MODAL RESTART )")
                 lines.append(f"S{op.rpm} {op.spindle_direction}")
-                if machine.controller in ("fluidnc", "grbl"):
+                if is_simple_controller(machine):
                     lines.append("G04 P3.0")
                 lines.extend(_emit_coolant_on(op.coolant_mode, machine))
                 current_tool = op.tool_number
@@ -753,5 +758,8 @@ def generate_gcode_files(
         flip_file = _build_flip_op2_file(part, machine, material, valid_ops, use_line_numbers)
         if flip_file:
             outputs.append(flip_file)
+
+    if machine.controller == "siemens_840d":
+        outputs = [o.model_copy(update={"content": _to_siemens_comments(o.content)}) for o in outputs]
 
     return outputs
