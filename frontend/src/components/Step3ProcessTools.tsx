@@ -99,6 +99,7 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
       });
     }
   }
+  const skippedOps = plan.operations.filter((op) => op.skipped);
 
   return (
     <div className="space-y-3.5">
@@ -110,6 +111,22 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
           </p>
         </div>
       </div>
+
+      {skippedOps.length > 0 && (
+        <div className="rounded-md border border-red-300 bg-red-50 p-2.5 text-[11px] text-red-800 space-y-1">
+          <div className="font-semibold flex items-center gap-1">
+            ⛔ {skippedOps.length} 道工序已跳过（无法按模型加工，不生成 G 代码）
+          </div>
+          {skippedOps.map((op) => (
+            <div key={op.id} className="leading-relaxed">
+              · <b>{op.feature_name}</b>：{op.skip_reason || op.messages[0] || '内切空间不足 / 尖角无法加工'}
+            </div>
+          ))}
+          <div className="text-[10.5px] text-red-700">
+            3D 里的红色轮廓就是这些特征的位置（图例「已跳过(红)」）。要加工它，请换更小刀、或把尖角/内圆角改成 ≥ 刀半径后再重做。
+          </div>
+        </div>
+      )}
 
       {/* Z轴吃刀保守度档位 + AI 按当前机床/材料深度分析并一键配参 */}
       <div className="rounded-md border border-[#d5dce6] bg-white p-2.5 space-y-2">
@@ -312,9 +329,14 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                         <div className="min-w-0 flex-1">
                           <div className="flex items-baseline gap-1.5">
                             <span className="text-xs font-medium text-slate-900 truncate">{op.feature_name}</span>
+                            {op.skipped && (
+                              <span className="px-1 py-0.5 rounded border border-red-300 bg-red-100 text-red-700 text-[9.5px] font-semibold shrink-0">
+                                已跳过
+                              </span>
+                            )}
                             <span className="text-[10px] text-slate-400 shrink-0">{op.op_label}</span>
                           </div>
-                          {op.tool_number > 0 && (
+                          {op.tool_number > 0 && !op.skipped && (
                             <div className="mt-0.5 text-[10.5px] font-mono text-slate-500">{summary}</div>
                           )}
                         </div>
@@ -348,6 +370,11 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                       </div>
 
                       {/* 点击感叹号才显示的提示（再点隐藏） */}
+                      {op.skipped && (
+                        <div className="mt-1.5 rounded px-2 py-1.5 text-[10.5px] leading-relaxed bg-red-50 text-red-800 border border-red-100">
+                          ⛔ 已跳过：{op.skip_reason || op.messages[0] || '无法按模型加工'}（不会写入 G 代码）
+                        </div>
+                      )}
                       {hasIssue && warnOpen && (
                         <div
                           className={`mt-2 rounded px-2 py-1.5 text-[11px] leading-relaxed space-y-1 ${

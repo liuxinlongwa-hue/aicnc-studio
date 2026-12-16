@@ -1472,6 +1472,15 @@ export default function App() {
 
   const handleDownloadZip = async () => {
     if (!part) return;
+    const skippedOps = (plan?.operations ?? []).filter((o) => o.skipped);
+    if (skippedOps.length > 0) {
+      const ok = window.confirm(
+        `⚠ 有 ${skippedOps.length} 道工序已跳过（无法按模型加工，不会出现在 G 代码里）：\n` +
+          skippedOps.map((o) => `· ${o.feature_name}：${o.skip_reason || o.messages[0] || '无法加工'}`).join('\n') +
+          '\n\n仍要导出其余工序吗？',
+      );
+      if (!ok) return;
+    }
     const activeCustomMachine = customMachines.find((m) => m.id === machineId) ?? null;
     const blob = await exportZipBundle({
       part,
