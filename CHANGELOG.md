@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.5.4 — 2026-12-17
+
+### 圆形 / 异形件自动补外轮廓工序
+- 当 part_shape 为 circular / l_shaped / clamp_profile / freeform、有矩形毛坯、且没有 contour 特征时：自动补一道「外轮廓（自动补全）」contour_finish 工序
+- 修复「圆形法兰仿真只钻了孔，矩形毛坯外圈没切」：自动按 part_shape 把外形铣出来；已有手动 contour 时不重复加
+
 ## v0.5.3 — 2026-12-17
 
 ### 凸台毛坯高度检查（解释“凸台只剩薄薄一层”）

@@ -2579,6 +2579,28 @@ def generate_operations_and_toolpaths(
     }
 
     raw_active = [f for f in part.features if f.enabled]
+    # 毛坯默认是矩形，成品外形却是圆形/异形时，必须自动补一道外轮廓铣削工序，
+    # 否则用户只看到钻孔、外圈没被切：仿真/成品还是矩形毛坯（例如“圆形法兰”）。
+    if (
+        part.has_stock is not False
+        and part.part_shape in ("circular", "l_shaped", "clamp_profile", "freeform")
+        and not any(f.type == "contour" for f in raw_active)
+    ):
+        raw_active.append(
+            FeatureItem(
+                id="f_auto_contour",
+                name="外轮廓（自动补全）",
+                type="contour",
+                x=part.length_x / 2.0,
+                y=part.width_y / 2.0,
+                length=part.length_x,
+                width=part.width_y,
+                depth=part.thickness_z,
+                through=True,
+                corner_radius=0.0,
+                notes="成品外形不是矩形：按 part_shape 自动补外轮廓铣削，把矩形毛坯切成成品外形",
+            )
+        )
     derived_edges: list[FeatureItem] = []
     # 攻丝前自动倒角：给螺纹孔加一圈 C0.2~0.6 倒角（防止丝锥入口崩牙），已手工设 chamfer 的不重复加。
     for f in raw_active:

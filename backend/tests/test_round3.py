@@ -683,5 +683,52 @@ class TestBossStockCheck(unittest.TestCase):
         self.assertFalse(any(c["id"] == "chk_boss_stock" for c in res["safety_checks"]))
 
 
+class TestAutoOuterContour(unittest.TestCase):
+    def _flange(self, with_contour: bool = False) -> dict:
+        feats = [
+            {"id": "f_top", "name": "顶面飞面", "type": "top_face", "x": 50, "y": 50,
+             "length": 100, "width": 100, "depth": 1},
+            {"id": "f_h1", "name": "中心螺旋镗 Ø28", "type": "hole", "x": 50, "y": 50,
+             "diameter": 28, "depth": 18, "through": True, "hole_strategy": "helical_bore"},
+            {"id": "f_h2", "name": "Ø8.5 孔1", "type": "hole", "x": 50, "y": 15,
+             "diameter": 8.5, "depth": 18, "through": True},
+            {"id": "f_h3", "name": "Ø8.5 孔2", "type": "hole", "x": 85, "y": 50,
+             "diameter": 8.5, "depth": 18, "through": True},
+            {"id": "f_h4", "name": "Ø8.5 孔3", "type": "hole", "x": 50, "y": 85,
+             "diameter": 8.5, "depth": 18, "through": True},
+            {"id": "f_h5", "name": "Ø8.5 孔4", "type": "hole", "x": 15, "y": 50,
+             "diameter": 8.5, "depth": 18, "through": True},
+        ]
+        if with_contour:
+            feats.append({"id": "f_contour", "name": "外轮廓精修", "type": "contour",
+                          "x": 50, "y": 50, "length": 100, "width": 100, "depth": 18,
+                          "through": True})
+        return {
+            "id": "p", "name": "圆形法兰", "source": "preset", "part_shape": "circular",
+            "length_x": 100, "width_y": 100, "thickness_z": 18,
+            "stock_shape": "rectangular", "stock_x": 100, "stock_y": 100, "stock_z": 19,
+            "stock_top_allowance": 1, "origin_mode": "top_center",
+            "material_id": "a3_steel", "dimensions_verified": True, "features": feats,
+        }
+
+    def test_circular_flange_without_contour_gets_auto_outer_contour(self) -> None:
+        res = TestClient(app).post("/api/plan", json={
+            "part": self._flange(), "machine_id": "fluidnc_servo_750w", "include_flip_setup": False,
+        }).json()
+        contours = [o for o in res["operations"] if o["op_type"] == "contour_finish"]
+        self.assertEqual(len(contours), 1)
+        self.assertIn("外轮廓", contours[0]["feature_name"])
+        self.assertTrue(res["can_export"])
+
+    def test_existing_contour_is_not_duplicated(self) -> None:
+        res = TestClient(app).post("/api/plan", json={
+            "part": self._flange(with_contour=True), "machine_id": "fluidnc_servo_750w",
+            "include_flip_setup": False,
+        }).json()
+        contours = [o for o in res["operations"] if o["op_type"] == "contour_finish"]
+        self.assertEqual(len(contours), 1)
+        self.assertEqual(contours[0]["feature_name"], "外轮廓精修")
+
+
 if __name__ == "__main__":
     unittest.main()
