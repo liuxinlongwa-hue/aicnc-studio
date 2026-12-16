@@ -550,7 +550,7 @@ export default function App() {
     setCurrentStep(1);
     setSketchMode(true);
     setSketchAnim('enter');
-    window.setTimeout(() => setSketchAnim(null), 460);
+    window.setTimeout(() => setSketchAnim(null), 640);
   }, []);
 
   const handleOpenSketchOnFaceRef = useCallback(
@@ -597,11 +597,31 @@ export default function App() {
       }
       const isSide = ['face_front', 'face_back', 'face_left', 'face_right'].includes(faceRef.id);
       const zOff = faceRef.position && faceRef.position.length >= 3 ? faceRef.position[2] : 0;
+      // 每个面的 2D 画板坐标尺寸不同：顶/底 = X×Y；前/后 = X×Z；左/右 = Y×Z
+      let planeW = part.length_x;
+      let planeH = part.width_y;
+      let planeAxes: 'X–Y' | 'X–Z' | 'Y–Z' = 'X–Y';
+      if (faceRef.id === 'face_front' || faceRef.id === 'face_back') {
+        planeW = part.length_x;
+        planeH = part.thickness_z;
+        planeAxes = 'X–Z';
+      } else if (faceRef.id === 'face_left' || faceRef.id === 'face_right') {
+        planeW = part.width_y;
+        planeH = part.thickness_z;
+        planeAxes = 'Y–Z';
+      } else if (isSide) {
+        planeW = part.length_x;
+        planeH = part.thickness_z;
+        planeAxes = 'X–Z';
+      }
       handleOpenSketchOnPlane({
         id: faceRef.id,
         label: faceRef.label,
         zOffset: zOff,
         isSideFace: isSide,
+        planeWidth: planeW,
+        planeHeight: planeH,
+        planeAxes,
       });
     },
     [part, handleOpenSketchOnPlane],

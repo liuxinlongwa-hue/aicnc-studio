@@ -372,6 +372,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const toolSpinRef = useRef<THREE.Group | null>(null);
   const toolSpinDirRef = useRef<number>(-1); // -1 = M03 正转(俯视顺时针), +1 = M04 反转(俯视逆时针)
   const lastToolKeyRef = useRef<string>('');
+  const lastFaceClickRef = useRef<{ id: string; t: number; x: number; y: number } | null>(null);
   const lastTpLimitRef = useRef<number>(-1);
   const lastSimPathModeRef = useRef<string>('');
   const needsRenderRef = useRef<boolean>(true);
@@ -1314,6 +1315,32 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       const moved = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
       if (moved > 5) return;
 
+      // 双击面 → 进入该面的 2D 草图（自己记时判定，避免第一次点击后选中状态/tooltip 干扰原生 dblclick）
+      if (downBtn === 0 && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const faceRef = getFaceRefFromHit(getHit(e));
+        if (faceRef) {
+          const now = performance.now();
+          const prev = lastFaceClickRef.current;
+          if (
+            prev &&
+            prev.id === faceRef.id &&
+            now - prev.t < 450 &&
+            Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < 8
+          ) {
+            lastFaceClickRef.current = null;
+            if (stateRef.current.onOpenSketchOnFace) {
+              e.preventDefault();
+              e.stopPropagation();
+              stateRef.current.onOpenSketchOnFace(faceRef);
+              return;
+            }
+          }
+          lastFaceClickRef.current = { id: faceRef.id, t: now, x: e.clientX, y: e.clientY };
+        } else {
+          lastFaceClickRef.current = null;
+        }
+      }
+
       // 短右键（未拖动旋转）弹出工业 CAD 上下文菜单
       if (downBtn === 2) {
         const sr = stateRef.current;
@@ -1546,17 +1573,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     };
 
     const onDblClick = (e: MouseEvent) => {
-      if (e.button === 1) {
-        animateToView('iso');
-        return;
-      }
-      if (e.button !== 0) return;
-      const faceRef = getFaceRefFromHit(getHit(e));
-      if (faceRef && stateRef.current.onOpenSketchOnFace) {
-        e.preventDefault();
-        e.stopPropagation();
-        stateRef.current.onOpenSketchOnFace(faceRef);
-      }
+      if (e.button === 1) animateToView('iso');
     };
 
     dom.addEventListener('pointermove', onPointerMove);
@@ -1564,7 +1581,6 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     dom.addEventListener('pointerup', onPointerUp);
     dom.addEventListener('contextmenu', onContextMenu);
     dom.addEventListener('auxclick', onDblClick);
-    dom.addEventListener('dblclick', onDblClick);
 
     const ro = new ResizeObserver(() => {
       if (!container) return;
@@ -1664,7 +1680,6 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       dom.removeEventListener('pointerup', onPointerUp);
       dom.removeEventListener('contextmenu', onContextMenu);
       dom.removeEventListener('auxclick', onDblClick);
-      dom.removeEventListener('dblclick', onDblClick);
       if (stockSimRef.current) {
         stockSimRef.current.dispose();
         stockSimRef.current = null;

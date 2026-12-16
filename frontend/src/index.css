@@ -131,36 +131,44 @@ dialog::backdrop {
   }
 }
 
-/* 3D → 2D 草图：从立体透视“铺平”到正投影草图画板 */
+/* 3D → 2D 草图：从立体透视“铺平”到正投影草图画板（多段缓动，不再硬切） */
 @keyframes sketch-plane-enter {
   0% {
     opacity: 0;
-    transform: perspective(1400px) rotateX(34deg) scale(0.84) translateY(18px);
-    filter: blur(5px);
+    transform: perspective(1500px) translate3d(0, 28px, -120px) rotateX(56deg) scale(0.78);
+    filter: blur(8px);
   }
-  45% { opacity: 1; }
+  32% { opacity: 1; }
+  62% {
+    transform: perspective(1500px) translate3d(0, 5px, 0) rotateX(12deg) scale(0.975);
+    filter: blur(1.5px);
+  }
+  82% {
+    transform: perspective(1500px) translate3d(0, 0, 0) rotateX(3deg) scale(1.004);
+    filter: blur(0);
+  }
   100% {
     opacity: 1;
-    transform: perspective(1400px) rotateX(0deg) scale(1) translateY(0);
+    transform: perspective(1500px) translate3d(0, 0, 0) rotateX(0deg) scale(1);
     filter: blur(0);
   }
 }
 
 @keyframes sketch-plane-exit {
-  0% { opacity: 1; transform: perspective(1400px) rotateX(0deg) scale(1); filter: blur(0); }
-  100% { opacity: 0; transform: perspective(1400px) rotateX(26deg) scale(0.88) translateY(12px); filter: blur(4px); }
+  0% { opacity: 1; transform: perspective(1500px) rotateX(0deg) scale(1); filter: blur(0); }
+  100% { opacity: 0; transform: perspective(1500px) translate3d(0, 14px, 0) rotateX(30deg) scale(0.9); filter: blur(5px); }
 }
 
 .sketch-plane-enter {
-  animation: sketch-plane-enter 0.44s cubic-bezier(0.22, 0.8, 0.24, 1) both;
-  transform-origin: 50% 42%;
+  animation: sketch-plane-enter 0.62s cubic-bezier(0.16, 1, 0.3, 1) both;
+  transform-origin: 50% 38%;
   background: #f2f5fa;
-  box-shadow: 0 18px 50px rgba(15, 23, 42, 0.35);
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.35);
   overflow: hidden;
 }
 
 .sketch-plane-exit {
-  animation: sketch-plane-exit 0.28s ease-in both;
-  transform-origin: 50% 42%;
+  animation: sketch-plane-exit 0.32s ease-in both;
+  transform-origin: 50% 38%;
   background: #f2f5fa;
 }

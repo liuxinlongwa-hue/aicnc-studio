@@ -431,6 +431,9 @@ export interface SketchPlaneContext {
   boundsY?: [number, number];
   linkedFeatureId?: string | null;
   isSideFace?: boolean;
+  planeWidth?: number; // 这个面的 2D 草图宽度（顶/底=X长；前/后=X长；左/右=Y宽）
+  planeHeight?: number; // 这个面的 2D 草图高度（顶/底=Y宽；侧面=厚度 Z）
+  planeAxes?: 'X–Y' | 'X–Z' | 'Y–Z';
 }
 
 export interface AIChatTurn {

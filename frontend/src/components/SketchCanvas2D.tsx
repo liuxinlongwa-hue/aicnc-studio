@@ -124,8 +124,13 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
   onChangePart,
   onExitSketch,
 }) => {
-  const lx = part.length_x;
-  const ly = part.width_y;
+  const isSidePlane = Boolean(sketchPlane?.isSideFace);
+  // 每个面的 2D 画板尺寸不同：顶/底 X×Y、前/后 X×Z、左/右 Y×Z
+  const lx = sketchPlane?.planeWidth ?? part.length_x;
+  const ly = sketchPlane?.planeHeight ?? part.width_y;
+  const _planeAxes = (sketchPlane?.planeAxes ?? 'X–Y').split('–');
+  const hAxis = _planeAxes[0] ?? 'X';
+  const vAxis = _planeAxes[1] ?? 'Y';
   const allSketches = part.sketch_entities ?? [];
   const activeSketchPlaneId = sketchPlane?.id ?? null;
   // 每个面一个草图：有面归属的图元只在本面显示；老的无归属草图保留给所有面兼容
@@ -142,6 +147,11 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
       (s) => s.sketch_plane_id && s.sketch_plane_id !== activeSketchPlaneId,
     );
     return [...hidden, ...tagged];
+  };
+  const blockSideMachining = (): boolean => {
+    if (!isSidePlane) return false;
+    showToast('这是侧面 2D 草图：整面尺寸已按这个面显示；竖直 3 轴主轴不能直接侧向下刀，侧面加工需要翻面/专用装夹，暂未接入自动特征。');
+    return true;
   };
 
   // 已有真实 3D 本体时，拉伸新轮廓不能再静默用『拉伸为零件本体』覆盖原外形
@@ -1052,6 +1062,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
   };
 
   const handleExtrudeCut = (targetsOverride?: SketchEntity[]) => {
+    if (blockSideMachining()) return;
     const targets = targetsOverride ?? selectedExtrudable;
     if (targets.length === 0) return;
     const created: FeatureItem[] = [];
@@ -1075,6 +1086,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
   };
 
   const handleExtrudeBoss = (targetsOverride?: SketchEntity[]) => {
+    if (blockSideMachining()) return;
     const targets = targetsOverride ?? selectedExtrudable;
     if (targets.length === 0) return;
     const created: FeatureItem[] = [];
@@ -1099,6 +1111,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
 
   // 将闭合草图（矩形 / 圆 / 槽 / 多边形 / 圆弧或线弧闭环）直接「拉伸为零件 3D 实体 + CNC 毛坯」
   const handleExtrudeBaseBody = (entityOverride?: SketchEntity) => {
+    if (blockSideMachining()) return;
     const target = entityOverride ?? selectedEntity;
     if (!target || target.kind === 'centerline') return;
     if (hasExistingBody) {
@@ -2193,6 +2206,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
   const strokeUnit = Math.max(0.22, viewBox.width / 460);
   // 2D 草图的零件外形按 part_shape 画，不能永远画成矩形（圆法兰 / L型 / 抱箍 / 自由异形都要对得上 3D）
   const partOutlineSvgPoints = (() => {
+    if (isSidePlane) return '';
     const shape = part.part_shape;
     if (shape === 'freeform') {
       const outlinePts = part.outline_points ?? [];
@@ -2264,6 +2278,9 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                 className="px-1.5 py-0.5 rounded bg-cyan-600/20 border border-cyan-400/40 text-cyan-200 text-[10px] font-medium mr-0.5 max-w-[130px] truncate"
               >
                 面：{sketchPlane.label}
+                {sketchPlane.planeWidth && sketchPlane.planeHeight
+                  ? ` · ${sketchPlane.planeWidth}×${sketchPlane.planeHeight} (${hAxis}–${vAxis})`
+                  : ''}
               </span>
             )}
             {(
@@ -2606,7 +2623,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
           </g>
 
           {/* 2. 毛坯轮廓（虚线参考）→ 零件顶面真实外形（按 part_shape 画 圆 / L形 / 抱箍 / 自由异形） */}
-          {part.has_stock !== false &&
+          {part.has_stock !== false && !isSidePlane &&
             (part.stock_shape === 'cylindrical' ? (
               <circle
                 data-bg="1"
@@ -2632,7 +2649,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
               />
             ))}
 
-          {part.part_shape === 'circular' ? (
+          {part.part_shape === 'circular' && !isSidePlane ? (
             <circle
               data-bg="1"
               cx={lx / 2}
@@ -2644,7 +2661,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
               strokeWidth={strokeUnit * (part.has_body === false ? 1.1 : 1.6)}
               strokeDasharray={part.has_body === false ? `${strokeUnit * 5} ${strokeUnit * 3}` : undefined}
             />
-          ) : part.part_shape !== 'rectangular' && partOutlineSvgPoints ? (
+          ) : part.part_shape !== 'rectangular' && !isSidePlane && partOutlineSvgPoints ? (
             <polygon
               data-bg="1"
               points={partOutlineSvgPoints}
@@ -2716,11 +2733,11 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
             <line x1={0} y1={toSvgY(0)} x2={12} y2={toSvgY(0)} stroke="#dc2626" strokeWidth={strokeUnit * 1.5} />
             <line x1={0} y1={toSvgY(0)} x2={0} y2={toSvgY(12)} stroke="#16a34a" strokeWidth={strokeUnit * 1.5} />
             <text x={lx / 2} y={-strokeUnit * 4} textAnchor="middle" fontSize={strokeUnit * 7} fill="#475569" fontFamily="monospace">
-              {part.part_shape === 'circular' ? `Ø ${Math.min(lx, ly)} mm` : `X = ${lx} mm`}
+              {part.part_shape === 'circular' && !isSidePlane ? `Ø ${Math.min(lx, ly)} mm` : `${hAxis} = ${lx} mm`}
             </text>
             {part.part_shape !== 'circular' && (
               <text x={-strokeUnit * 5} y={ly / 2} textAnchor="end" fontSize={strokeUnit * 7} fill="#475569" fontFamily="monospace">
-                Y = {ly}
+                {vAxis} = {ly}
               </text>
             )}
           </g>
@@ -2728,6 +2745,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
           {/* 3. 已有 3D 特征浅色底图参考（按真实形状画：圆孔/圆形凸台/多边形/圆弧槽/真实圆角矩形） */}
           <g pointerEvents="none" opacity={0.45}>
             {part.features.map((f) => {
+              if (isSidePlane) return null;
               if (!f.enabled) return null;
               const fill = f.type === 'boss' ? '#fef3c7' : '#e0f2fe';
               const stroke = f.type === 'boss' ? '#b45309' : '#64748b';

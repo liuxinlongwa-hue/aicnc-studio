@@ -651,7 +651,7 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
   }
 
   return (
-    <div className="relative w-9 shrink-0 h-full z-20">
+    <div className="relative w-9 shrink-0 h-full z-50">
       <div
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
