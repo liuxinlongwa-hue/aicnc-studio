@@ -9,10 +9,12 @@ import re
 import time
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlsplit
 
 import httpx
 from dotenv import load_dotenv
 
+from app.data.presets import DEFAULT_BLANK_PART
 from app.models.schemas import (
     AIChatTurn,
     AIOpParamRecommendation,
@@ -56,6 +58,9 @@ VALID_MATERIAL_IDS = (
     "al_7075",
     "brass_h59",
     "pom",
+    "acrylic",
+    "wood_hard",
+    "wood_mdf",
 )
 
 PROVIDER_DEFAULT_URLS = {
@@ -96,10 +101,32 @@ def get_ai_status_summary() -> dict:
     }
 
 
+def _same_origin(url_a: str, url_b: str) -> bool:
+    """两个 Base URL 是否同源（协议 + 主机 + 端口）。
+
+    仅用于判断是否可以把服务端 .env 里的 Key 发给该地址；路径可不同
+    （例如 https://api.deepseek.com 与 https://api.deepseek.com/v1 视为同源）。
+    """
+    try:
+        pa, pb = urlsplit((url_a or "").strip()), urlsplit((url_b or "").strip())
+        if not pa.scheme or not pb.scheme or not pa.hostname or not pb.hostname:
+            return False
+        default_a = 443 if pa.scheme.lower() == "https" else 80
+        default_b = 443 if pb.scheme.lower() == "https" else 80
+        return (
+            pa.scheme.lower() == pb.scheme.lower()
+            and pa.hostname.lower() == pb.hostname.lower()
+            and (pa.port or default_a) == (pb.port or default_b)
+        )
+    except ValueError:
+        return False
+
+
 def _resolve_effective_config(cfg: Optional[AIProviderConfig]) -> tuple[str, str, str, str, float]:
     """
     解析实际生效的 (provider, base_url, api_key, model, temperature)。
-    若前端未填写 api_key 且所选 provider 与服务端 .env 一致，则自动使用服务端安全保存的 Key。
+    若前端未填写 api_key 且所选 provider 与服务端 .env 一致、base_url 也与服务端同源，
+    才自动使用服务端安全保存的 Key；自定义 base_url 绝不复用服务端 Key，防止 Key 被外发。
     """
     server_cfg = get_server_default_ai_config()
     if cfg is None:
@@ -115,7 +142,12 @@ def _resolve_effective_config(cfg: Optional[AIProviderConfig]) -> tuple[str, str
     base_url = (cfg.base_url or PROVIDER_DEFAULT_URLS.get(provider, "")).rstrip("/")
     model = cfg.model or ("deepseek-flash" if provider == "deepseek" else "gpt-4o")
     api_key = cfg.api_key.strip()
-    if not api_key and provider == server_cfg.provider and server_cfg.api_key:
+    if (
+        not api_key
+        and provider == server_cfg.provider
+        and server_cfg.api_key
+        and _same_origin(base_url, server_cfg.base_url)
+    ):
         api_key = server_cfg.api_key
     return provider, base_url, api_key, model, cfg.temperature
 
@@ -1641,7 +1673,7 @@ async def build_part_from_prompt(
             "     • `set_part_dimensions`: `{\"op\":\"set_part_dimensions\",\"length_x\":120,\"width_y\":80,\"thickness_z\":20,\"material_id\":\"al_6061\"}`\n"
             "   - 若为全新建件（无 current_part 或用户明确重做整块毛坯），除常规 `part.features` 外，也可在 `part.parametric_specs` 放入上述 `spec` 数组，系统内核会自动编译为精确几何。\n"
             "支持的 part_shape: rectangular | circular | l_shaped | clamp_profile | freeform（若为 freeform 必须给闭合 outline_points [[x,y],...]）。\n"
-            "支持的 material_id: a3_steel(A3/Q235碳钢) | steel_45(45号钢) | ss_304(304不锈钢) | cast_iron(HT250灰铸铁) | al_6061(6061铝) | al_7075(7075航空铝) | brass_h59(H59黄铜) | pom(POM赛钢)。\n"
+            "支持的 material_id: a3_steel(A3/Q235碳钢) | steel_45(45号钢) | ss_304(304不锈钢) | cast_iron(HT250灰铸铁) | al_6061(6061铝) | al_7075(7075航空铝) | brass_h59(H59黄铜) | pom(POM赛钢) | acrylic(亚克力/PMMA) | wood_hard(硬木/实木) | wood_mdf(MDF密度板/胶合板)。\n"
             "支持的 stock_shape: rectangular | cylindrical | l_shaped | irregular_cast。\n"
             "支持的 feature type: top_face | hole | pocket | slot | contour | boss | engrave_text。\n"
             "必须严格返回合法 JSON 对象（json_object 模式）：\n"
@@ -2397,9 +2429,9 @@ async def optimize_cutting_params_with_ai(
         raw_items=offline_items,
         summary_txt=f"已根据 {machine.short_name}（{machine.spindle_kw}kW · 刚性 {machine.rigidity_factor:.2f} · {cool_cn}）与 {material.name} 生成偏保守首件参数方案（Z 下刀再降 15%，开启精修光刀）。",
         principles=[
-            f"飞面全程在毛坯外 6mm 空气区下 Z，再平推咬入 + U 形圆弧转行 + 末层薄精修光面。",
-            f"型腔/大孔全部螺旋斜坡下刀，无实心直扎，单层 Z 吃刀保守控制在安全扭矩内。",
-            f"首件试切建议机床进给倍率打到 40%~50%，听声音稳后再逐步拉到 100%。",
+            "飞面全程在毛坯外 6mm 空气区下 Z，再平推咬入 + U 形圆弧转行 + 末层薄精修光面。",
+            "型腔/大孔全部螺旋斜坡下刀，无实心直扎，单层 Z 吃刀保守控制在安全扭矩内。",
+            "首件试切建议机床进给倍率打到 40%~50%，听声音稳后再逐步拉到 100%。",
         ],
         live=False,
         prov_label="本地物理保守配参引擎",
@@ -3286,4 +3318,3 @@ async def assist_sketch_with_ai(
         auto_exit_to_3d=False,
         part=part,
     )
-

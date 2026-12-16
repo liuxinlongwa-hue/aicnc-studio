@@ -422,6 +422,8 @@ export default function App() {
 
   const [plan, setPlan] = useState<PlanResponse | null>(null);
   const [planLoading, setPlanLoading] = useState(false);
+  const [planError, setPlanError] = useState<string | null>(null);
+  const [planReloadNonce, setPlanReloadNonce] = useState(0);
 
   const [selectedFeatureIds, setSelectedFeatureIds] = useState<string[]>([]);
   const [selectedGeomRefs, setSelectedGeomRefs] = useState<SelectedGeomRef[]>([]);
@@ -562,6 +564,7 @@ export default function App() {
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       setPlanLoading(true);
+      setPlanError(null);
       try {
         const activeCustomMachine = customMachines.find((m) => m.id === machineId) ?? null;
         const res = await generatePlan({
@@ -584,9 +587,14 @@ export default function App() {
         });
         if (!cancelled) {
           setPlan(res);
+          setPlanError(null);
         }
       } catch (e) {
         console.error('重算工艺失败:', e);
+        if (!cancelled) {
+          const msg = e instanceof Error ? e.message : String(e);
+          setPlanError(`刀路重算失败：${msg.slice(0, 160)}。请确认后端 8000 端口运行正常后重试。`);
+        }
       } finally {
         if (!cancelled) setPlanLoading(false);
       }
@@ -613,6 +621,7 @@ export default function App() {
     includeSoftJawFixture,
     tools,
     overrides,
+    planReloadNonce,
   ]);
 
   // 3. 物理时间驱动的 60 FPS requestAnimationFrame 丝滑仿真播放（1x = 真实机床进给速率，零卡顿）
@@ -1818,6 +1827,21 @@ export default function App() {
           {globalToast && !sketchMode && (
             <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 px-3 py-1 rounded-full bg-[#181b20]/95 text-emerald-300 border border-slate-600/80 text-[11px] font-medium shadow-lg pointer-events-none">
               {globalToast}
+            </div>
+          )}
+          {planError && !sketchMode && (
+            <div
+              role="alert"
+              className="absolute top-20 left-1/2 -translate-x-1/2 z-30 max-w-[90%] px-3 py-2 rounded-md bg-red-50 border border-red-300 text-red-800 text-[11px] shadow-lg flex items-center gap-2"
+            >
+              <span className="break-all">{planError}</span>
+              <button
+                type="button"
+                onClick={() => setPlanReloadNonce((n) => n + 1)}
+                className="shrink-0 px-2 py-0.5 rounded border border-red-300 bg-white hover:bg-red-100 font-medium"
+              >
+                重试
+              </button>
             </div>
           )}
           <Viewport3D

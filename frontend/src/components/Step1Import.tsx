@@ -98,6 +98,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
   const [activeTab, setActiveTab] = useState<Step1Tab>('prompt');
   const [busy, setBusy] = useState<'prompt' | 'image' | 'cad' | 'step' | 'engrave_img' | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const [cadScriptNotes, setCadScriptNotes] = useState<string[]>([]);
 
   // 大白话 AI 多轮建模状态（支持直接修改与自然语言撤销）
   const [promptText, setPromptText] = useState('');
@@ -357,19 +358,28 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
   };
 
   const handleDownloadCadScript = async () => {
-    const resp = await fetch('/api/export/cadquery', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(part),
-    });
-    const data = await resp.json();
-    const blob = new Blob([data.script], { type: 'text/x-python;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = data.filename;
-    a.click();
-    URL.revokeObjectURL(url);
+    setErrorMsg('');
+    setCadScriptNotes([]);
+    try {
+      const resp = await fetch('/api/export/cadquery', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(part),
+      });
+      if (!resp.ok) throw new Error(`CadQuery 脚本导出失败 (${resp.status})`);
+      const data = await resp.json();
+      if (!data.script) throw new Error('后端未返回 CadQuery 脚本');
+      setCadScriptNotes(Array.isArray(data.warnings) ? data.warnings : []);
+      const blob = new Blob([data.script], { type: 'text/x-python;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = data.filename || `${part.id}_cadquery.py`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setErrorMsg(String(e));
+    }
   };
 
   const addQuickHole = () => {
@@ -1134,11 +1144,22 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
               type="button"
               onClick={handleDownloadCadScript}
               disabled={busy !== null}
+              title="导出 CadQuery 基础重建脚本；未写入的特征会在下载后列在下方"
               className="flex items-center justify-center gap-1.5 h-7 px-2 rounded border border-[#d5dce6] bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-medium"
             >
               <Code2 className="w-3.5 h-3.5 text-[#2563eb]" />
-              <span>导出 CadQuery .py</span>
+              <span>导出 CadQuery 基础脚本</span>
             </button>
+
+            {cadScriptNotes.length > 0 && (
+              <div className="col-span-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-900 leading-relaxed">
+                <div className="font-semibold">CadQuery 基础脚本已下载；以下内容未写入实体：</div>
+                {cadScriptNotes.map((note, i) => (
+                  <div key={i}>· {note}</div>
+                ))}
+                <div className="text-amber-800/80">需要完整几何请使用「导出 .STEP」。</div>
+              </div>
+            )}
 
             <input
               ref={imgInputRef}

@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import zipfile
 from typing import Optional
 
-from fastapi import FastAPI, File, Form, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
@@ -44,6 +45,7 @@ from app.services.cam_engine import (
     describe_origin,
     generate_operations_and_toolpaths,
 )
+from app.services.cadquery_export import build_cadquery_script
 from app.services.engraving import (
     generate_text_engrave_strokes,
     process_image_to_engrave_strokes,
@@ -62,9 +64,19 @@ app = FastAPI(
     description="面向新手的三轴 CNC（三菱 M60/M70 无刀库 & FluidNC 桌面机）工艺规划、AI 部位审查与安全 G 代码生成后端。",
 )
 
+def _get_cors_allowed_origins() -> list[str]:
+    """仅允许本机 Vite 开发地址；如需追加其它来源，可用 CORS_ALLOW_ORIGINS 逗号分隔配置。"""
+    origins = ["http://127.0.0.1:5173", "http://localhost:5173"]
+    for item in os.getenv("CORS_ALLOW_ORIGINS", "").split(","):
+        item = item.strip()
+        if item and item not in origins:
+            origins.append(item)
+    return origins
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_get_cors_allowed_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -237,12 +249,19 @@ def build_plan(req: PlanRequest):
 def export_gcode_zip(req: PlanRequest):
     """将全部按刀拆分的 .nc 文件与一页纸装夹作业单打包下载为 ZIP。"""
     plan = build_plan(req)
+    if not plan.can_export:
+        # 安全体检未通过时，即使绕过前端直接调 API 也不允许下载 G 代码
+        blockers = [c.detail for c in plan.safety_checks if c.status == "error"]
+        raise HTTPException(
+            status_code=409,
+            detail="安全体检未通过，已阻止导出：" + ("；".join(blockers[:3]) if blockers else "无可导出的加工工序"),
+        )
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for gf in plan.gcode_files:
             zf.writestr(gf.filename, gf.content)
         sheet_lines = [
-            f"=== 智铣工坊 · 新手上机装夹与对刀作业单 ===",
+            "=== 智铣工坊 · 新手上机装夹与对刀作业单 ===",
             f"零件名称：{plan.setup_sheet.part_name}",
             f"选用机床：{plan.setup_sheet.machine_name}",
             f"工件材料：{plan.setup_sheet.material_name}",
@@ -446,44 +465,12 @@ def export_real_step_file(part: PartModel):
 
 @app.post("/api/export/cadquery")
 def export_cadquery_script(part: PartModel):
-    """将 AI 理解并确认后的精确尺寸零件，生成可直接运行的 CadQuery 参数化 3D 建模脚本 (.py)（可导出 STEP）。"""
-    lines = [
-        "# -*- coding: utf-8 -*-",
-        f"# 智铣工坊自动生成的精确参数化 3D 建模脚本：{part.name}",
-        "# 运行环境：pip install cadquery  或  conda install -c conda-forge cadquery",
-        "import cadquery as cq",
-        "",
-        f"LENGTH_X = {part.length_x}",
-        f"WIDTH_Y = {part.width_y}",
-        f"THICKNESS_Z = {part.thickness_z}",
-        "",
-        "# 1. 生成基础精确实体（左下角对齐原点，顶面 Z=0）",
-        "part = (",
-        "    cq.Workplane('XY')",
-        "    .transformed(offset=(LENGTH_X / 2.0, WIDTH_Y / 2.0, -THICKNESS_Z))",
-        "    .box(LENGTH_X, WIDTH_Y, THICKNESS_Z, centered=(True, True, False))",
-        ")",
-        "",
-    ]
-    for f in part.features:
-        if not f.enabled:
-            continue
-        if f.type == "hole" and f.diameter:
-            lines.append(f"# 特征：{f.name} (Ø{f.diameter} 深 {f.depth})")
-            if f.through:
-                lines.append(f"part = part.faces('>Z').workplane().pushPoints([({f.x}, {f.y})]).hole({f.diameter})")
-            else:
-                lines.append(f"part = part.faces('>Z').workplane().pushPoints([({f.x}, {f.y})]).hole({f.diameter}, {f.depth})")
-        elif f.type in ("pocket", "slot") and f.length and f.width:
-            lines.append(f"# 特征：{f.name} ({f.length}x{f.width} 深 {f.depth} R{f.corner_radius})")
-            lines.append(
-                f"part = (part.faces('>Z').workplane().center({f.x}, {f.y})"
-                f".rect({f.length}, {f.width}).cutBlind(-{f.depth}))"
-            )
-    lines.extend([
-        "",
-        f"cq.exporters.export(part, '{part.id}.step')",
-        f"print('已导出精确 STEP 实体：{part.id}.step')",
-    ])
-    return {"filename": f"{part.id}_parametric.py", "script": "\n".join(lines)}
-
+    """导出 CadQuery 基础重建脚本（绝对坐标重建；未覆盖项在 warnings 与脚本头部列出）。"""
+    script, warnings = build_cadquery_script(part)
+    return {
+        "filename": f"{part.id}_cadquery.py",
+        "script": script,
+        "warnings": warnings,
+        "is_full_brep": False,
+        "note": "基础脚本只重建主要实体特征；完整几何请用 /api/export/step。",
+    }

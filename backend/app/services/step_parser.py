@@ -364,7 +364,7 @@ def _parse_step_with_ocp(filename: str, content: bytes) -> Optional[tuple[PartMo
             f"自动提取到 {len(dedup_holes)} 个竖直孔特征与 {len(raw_pockets)} 个内部台阶/型腔面，并已在 3D 画布还原真实网格！",
         ]
         return part, notes
-    except Exception as exc:
+    except Exception:
         import traceback
         traceback.print_exc()
         return None
@@ -674,7 +674,7 @@ def build_step_bytes_from_part(part: PartModel) -> Optional[bytes]:
             return None
         with open(tmp_path, "rb") as rf:
             return rf.read()
-    except Exception as exc:
+    except Exception:
         import traceback
         traceback.print_exc()
         return None
