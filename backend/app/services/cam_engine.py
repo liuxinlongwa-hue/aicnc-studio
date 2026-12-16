@@ -810,13 +810,15 @@ def _validate_tool_against_feature(
 
     if op_type in ("pocket_adaptive", "slot_mill", "slot_trochoidal"):
         r_corner = feature.corner_radius
-        if r_corner <= 0.01:
+        _is_poly_feature = bool(feature.polygon_points and len(feature.polygon_points) >= 3)
+        # 多边形只看真实 polygon_points（corner_radius 可能是旧草图误带的 4，不可信）；普通矩形/槽才看 corner_radius
+        if not _is_poly_feature and r_corner <= 0.01:
             status = "error"
             msgs.append(
                 "内角是尖角（R=0）：圆刀无法切出与建模一致的尖角（实际会变成圆角）→ 已跳过该工序；"
                 "请把内角圆角设到 ≥ 刀半径，或换更小直径刀。"
             )
-        elif tool.diameter / 2.0 > r_corner + 0.01:
+        elif not _is_poly_feature and tool.diameter / 2.0 > r_corner + 0.01:
             status = "error"
             msgs.append(f"刀具半径 {tool.diameter/2:g}mm 大于内圆角 R{r_corner:g}，无法清根 → 已跳过该工序；请放大 R 角或换小刀。")
         # 多边形（三角形/六边形/异形草图）型腔：先检查向内偏置刀半径后是否还有可加工空间。

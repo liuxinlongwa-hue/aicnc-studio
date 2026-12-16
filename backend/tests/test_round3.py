@@ -851,12 +851,12 @@ class TestSkipUnmachinableTriangle(unittest.TestCase):
         self.assertTrue(tri["skipped"])
         self.assertEqual(tri["status"], "error")
         self.assertIn("已跳过该工序", tri["messages"][0])
-        self.assertTrue(res["can_export"], res.get("safety_checks"))
-        self.assertTrue(any(c["id"] == "chk_skipped" and c["status"] == "warn" for c in res["safety_checks"]))
+        self.assertFalse(res["can_export"], "有工序被跳过时不能显示安检通过")  # noqa: E501
+        self.assertTrue(any(c["id"] == "chk_skipped" and c["status"] == "error" for c in res["safety_checks"]))
         self.assertEqual(len(res["warning_paths"]), 3, "三角形三边应生成红色轮廓提示线")
         self.assertTrue(all(s["op_id"] == tri["id"] for s in res["warning_paths"]))
         self.assertEqual(sum(1 for s in res["toolpath_segments"] if s["op_id"] == tri["id"]), 0)
-        self.assertTrue(res["gcode_files"], "其余工序仍应可导出")
+        self.assertTrue(res["gcode_files"], "其余工序仍生成 G 代码，但被 chk_skipped 拦截导出")
         self.assertTrue(all("小三角形型腔" not in g["operations_summary"] for g in res["gcode_files"]))
 
     def test_large_sharp_triangle_is_also_skipped_for_sharp_corners(self) -> None:

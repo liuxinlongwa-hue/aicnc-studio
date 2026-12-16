@@ -115,7 +115,7 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
       {skippedOps.length > 0 && (
         <div className="rounded-md border border-red-300 bg-red-50 p-2.5 text-[11px] text-red-800 space-y-1">
           <div className="font-semibold flex items-center gap-1">
-            ⛔ {skippedOps.length} 道工序已跳过（无法按模型加工，不生成 G 代码）
+            ⛔ {skippedOps.length} 道工序已跳过 · 未通过安检（无法按模型加工，不生成 G 代码）
           </div>
           {skippedOps.map((op) => (
             <div key={op.id} className="leading-relaxed">

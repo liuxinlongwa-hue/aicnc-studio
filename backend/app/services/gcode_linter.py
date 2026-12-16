@@ -35,13 +35,13 @@ def lint_gcode_and_plan(
         checks.append(
             SafetyCheckItem(
                 id="chk_skipped",
-                title="已跳过的无法加工工序（红色轮廓标出）",
-                status="warn",
+                title="有工序被跳过，模型无法完整加工（红色轮廓标出）",
+                status="error",
                 detail=(
-                    f"已跳过 {len(skipped_ops)} 道放不下当前刀具的工序（不生成 G 代码）："
+                    f"已跳过 {len(skipped_ops)} 道无法按模型加工的工序（不生成 G 代码）："
                     f"{skipped_ops[0].feature_name} — {skipped_ops[0].skip_reason or (skipped_ops[0].messages[0] if skipped_ops[0].messages else '内切空间不足')}"
                 ),
-                suggestion="可以导出其余工序，但被跳过区域不会被加工。请换更小直径刀或放大该特征，再重新生成刀路；不要把红色轮廓当作已经加工。",
+                suggestion="跳过区域不会被加工，所以不能视为安检通过、已拦截导出。请换更小直径刀或把内角圆弧设到 ≥ 刀半径，修好该特征后再重新生成刀路。",
             )
         )
     err_ops = [op for op in operations if op.status == "error" and not op.skipped]
