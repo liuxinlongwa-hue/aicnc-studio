@@ -2782,10 +2782,13 @@ def generate_operations_and_toolpaths(
         if op_type == "surface_finish":
             step_over = round(min(step_over, max(0.25, tool.diameter * 0.35)), 2)
         elif op_type == "surface_waterline":
-            step_down = round(max(0.2, min(step_down, tool.diameter * 0.25)), 2)
+            # 只向下收紧，不把小型桌面机原本已保守的切深抬到 0.2mm
+            step_down = round(min(step_down, max(0.2, tool.diameter * 0.25)), 2)
         elif op_type == "surface_rough":
-            step_down = round(max(step_down, min(3.0, tool.diameter * 0.5)), 2)
-            step_over = round(max(step_over, tool.diameter * 0.45), 2)
+            # 只有工业 BT 主轴才放宽开粗层高/行距；桌面电主轴沿用 _calc 的保守安全值
+            if machine.spindle_type == "industrial_bt":
+                step_down = round(max(step_down, min(3.0, tool.diameter * 0.5)), 2)
+                step_over = round(max(step_over, tool.diameter * 0.45), 2)
         drill_mode, peck_q = "", 0.0
         if is_drill:
             drill_depth = (feat.depth or 0.0) + (1.2 if feat.through else 0.0)

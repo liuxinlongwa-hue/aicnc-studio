@@ -361,5 +361,51 @@ class TestTapPreChamfer(unittest.TestCase):
         self.assertTrue(ch["feature_id"].endswith("__ch"))
 
 
+class TestParameterSanity(unittest.TestCase):
+    """参数合理性不变量：所有机床×材料都要在机床能力范围内，桌面机不能比工业机更激进。"""
+
+    def test_speeds_feeds_within_machine_limits(self) -> None:
+        from app.services.cam_engine import _calc_speeds_and_feeds
+        tool = next(t for t in DEFAULT_TOOLS if t.id == "t4_em6")
+        for mid, mac in MACHINES.items():
+            for matid in ("a3_steel", "al_6061", "wood_hard"):
+                with self.subTest(mid=mid, mat=matid):
+                    rpm, feed, feedz, ffin, ap, ae, load, vc, fz, torque, rec, notes = _calc_speeds_and_feeds(
+                        tool, MATERIALS[matid], mac, cut_aggressiveness="conservative"
+                    )
+                    self.assertGreaterEqual(rpm, mac.min_rpm)
+                    self.assertLessEqual(rpm, mac.max_rpm)
+                    self.assertGreater(feed, 0)
+                    self.assertLess(feed, mac.max_rapid_mm_min)
+                    self.assertGreater(ap, 0)
+                    self.assertLessEqual(ap, tool.flute_length)
+                    self.assertLessEqual(ae, tool.diameter + 0.01)
+                    self.assertGreaterEqual(load, 0)
+                    self.assertLessEqual(load, 200)
+
+    def test_desktop_surface_rough_is_not_more_aggressive_than_industrial(self) -> None:
+        mesh = [[0, 0, 0], [20, 0, 0], [20, 20, -5], [0, 0, 0], [20, 20, -5], [0, 20, -5]]
+        part = {
+            "id": "p", "name": "s", "source": "preset", "length_x": 20, "width_y": 20,
+            "thickness_z": 5, "stock_x": 24, "stock_y": 24, "stock_z": 6.5,
+            "stock_top_allowance": 1, "origin_mode": "top_center", "material_id": "a3_steel",
+            "dimensions_verified": True,
+            "custom_mesh_positions": [v for t in mesh for v in t],
+            "features": [{"id": "f", "name": "s", "type": "surface_rough", "x": 10, "y": 10,
+                          "length": 20, "width": 20, "depth": 5}],
+        }
+        def op_for(mid):
+            res = TestClient(app).post("/api/plan", json={
+                "part": part, "machine_id": mid, "include_flip_setup": False,
+            }).json()
+            return res["operations"][0]
+
+        ind = op_for("mitsubishi_m70_manual")
+        desk = op_for("grbl_3018_desktop")
+        self.assertLessEqual(desk["step_down"], ind["step_down"])
+        self.assertLessEqual(desk["step_over"], ind["step_over"])
+        self.assertLess(desk["step_down"], 0.5, "0.5kW 桌面机开粗单层切深不应被放大到 1mm")
+
+
 if __name__ == "__main__":
     unittest.main()
