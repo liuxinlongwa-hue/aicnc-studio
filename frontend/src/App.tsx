@@ -400,7 +400,9 @@ export default function App() {
   useEffect(() => {
     if (!part) return;
     let cancelled = false;
+    let planController: AbortController | null = null;
     const timer = window.setTimeout(async () => {
+      planController = new AbortController();
       setPlanLoading(true);
       setPlanError(null);
       try {
@@ -422,12 +424,13 @@ export default function App() {
           include_soft_jaw_fixture: includeSoftJawFixture,
           tools,
           overrides,
-        });
+        }, { signal: planController.signal });
         if (!cancelled) {
           setPlan(res);
           setPlanError(null);
         }
       } catch (e) {
+        if ((e as { name?: string } | null)?.name === 'AbortError') return;
         console.error('重算工艺失败:', e);
         if (!cancelled) {
           const msg = e instanceof Error ? e.message : String(e);
@@ -440,6 +443,7 @@ export default function App() {
 
     return () => {
       cancelled = true;
+      planController?.abort();
       window.clearTimeout(timer);
     };
   }, [

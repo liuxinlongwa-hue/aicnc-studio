@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
+import threading
 import zipfile
+from collections import OrderedDict
 from typing import Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -88,6 +92,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(GZipMiddleware, minimum_size=1024)  # /api/plan 刀路 JSON 6MB+ → ≈0.35MB 压缩传输
 
 
 @app.get("/api/health")
@@ -106,8 +111,19 @@ def get_presets():
     }
 
 
+_PLAN_CACHE: "OrderedDict[str, PlanResponse]" = OrderedDict()
+_PLAN_CACHE_LOCK = threading.Lock()
+_PLAN_CACHE_MAX = 6
+
+
 @app.post("/api/plan", response_model=PlanResponse)
 def build_plan(req: PlanRequest):
+    _cache_key = hashlib.sha256(req.model_dump_json().encode("utf-8")).hexdigest()
+    with _PLAN_CACHE_LOCK:
+        _cached_plan = _PLAN_CACHE.get(_cache_key)
+        if _cached_plan is not None:
+            _PLAN_CACHE.move_to_end(_cache_key)
+            return _cached_plan
     base_machine = (
         req.custom_machine
         if req.custom_machine is not None
@@ -238,7 +254,7 @@ def build_plan(req: PlanRequest):
     change_sec = tool_changes * (10.0 if machine.has_atc else 120.0)
     total_sec = round(sum(op.estimated_seconds for op in operations) + change_sec, 1)
 
-    return PlanResponse(
+    _plan_response = PlanResponse(
         machine=machine,
         material=material,
         tool_change_mode=req.tool_change_mode,
@@ -252,6 +268,11 @@ def build_plan(req: PlanRequest):
         setup_sheet=setup_sheet,
         warning_paths=warning_paths,
     )
+    with _PLAN_CACHE_LOCK:
+        _PLAN_CACHE[_cache_key] = _plan_response
+        while len(_PLAN_CACHE) > _PLAN_CACHE_MAX:
+            _PLAN_CACHE.popitem(last=False)
+    return _plan_response
 
 
 @app.post("/api/export-zip")

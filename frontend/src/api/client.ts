@@ -80,28 +80,52 @@ export function fetchPresets(): Promise<PresetsResponse> {
   return requestJson<PresetsResponse>(`${API_BASE}/presets`);
 }
 
-export function generatePlan(payload: {
-  part: PartModel;
-  machine_id: string;
-  custom_machine?: MachineProfile | null;
-  machine_override?: MachineOverride | null;
-  tool_change_mode: ToolChangeMode;
-  cut_aggressiveness?: CutAggressiveness;
-  minimize_tool_changes?: boolean;
-  use_arcs?: boolean;
-  use_line_numbers?: boolean;
-  use_hsm_smoothing?: boolean;
-  include_flip_setup?: boolean;
-  work_rotation_deg?: number;
-  include_dry_run_trace?: boolean;
-  include_soft_jaw_fixture?: boolean;
-  tools: ToolItem[];
-  overrides: OperationOverride[];
-}): Promise<PlanResponse> {
+export interface GeneratePlanOptions {
+  signal?: AbortSignal;
+  bypassCache?: boolean;
+}
+
+const planResponseCache = new Map<string, PlanResponse>();
+const PLAN_RESPONSE_CACHE_MAX = 4;
+
+export function generatePlan(
+  payload: {
+    part: PartModel;
+    machine_id: string;
+    custom_machine?: MachineProfile | null;
+    machine_override?: MachineOverride | null;
+    tool_change_mode: ToolChangeMode;
+    cut_aggressiveness?: CutAggressiveness;
+    minimize_tool_changes?: boolean;
+    use_arcs?: boolean;
+    use_line_numbers?: boolean;
+    use_hsm_smoothing?: boolean;
+    include_flip_setup?: boolean;
+    work_rotation_deg?: number;
+    include_dry_run_trace?: boolean;
+    include_soft_jaw_fixture?: boolean;
+    tools: ToolItem[];
+    overrides: OperationOverride[];
+  },
+  options?: GeneratePlanOptions,
+): Promise<PlanResponse> {
+  const body = JSON.stringify(payload);
+  if (!options?.bypassCache) {
+    const cached = planResponseCache.get(body);
+    if (cached) return Promise.resolve(cached);
+  }
   return requestJson<PlanResponse>(`${API_BASE}/plan`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    body,
+    signal: options?.signal,
+  }).then((res) => {
+    if (planResponseCache.size >= PLAN_RESPONSE_CACHE_MAX) {
+      const oldest = planResponseCache.keys().next().value;
+      if (oldest !== undefined) planResponseCache.delete(oldest);
+    }
+    planResponseCache.set(body, res);
+    return res;
   });
 }
 

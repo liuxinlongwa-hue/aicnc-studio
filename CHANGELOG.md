@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.14 — 2026-12-17
+
+### 请求层/传输层性能优化
+- 前端 plan 请求加 AbortController：参数连续变时取消旧请求，不再让旧重算白跑
+- 前端 generatePlan 响应缓存（按 payload 字符串，LRU 4）→ 同参数不重复请求
+- 后端 /api/plan LRU 缓存（按 PlanRequest sha256，最多 6 条）：同请求第二次 0.83s → 0.02s
+- GZipMiddleware：用户工程 /api/plan 响应 6.28MB JSON → 压缩传输约 0.34MB（zlib 估算）
+
 ## v0.9.13 — 2026-12-17
 
 ### 残料自检去重提速
