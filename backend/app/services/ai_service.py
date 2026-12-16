@@ -1,0 +1,3289 @@
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import math
+import os
+import re
+import time
+from pathlib import Path
+from typing import Optional
+
+import httpx
+from dotenv import load_dotenv
+
+from app.models.schemas import (
+    AIChatTurn,
+    AIOpParamRecommendation,
+    AIOptimizeParamsResponse,
+    AIProviderConfig,
+    AISketchAssistResponse,
+    AITestResponse,
+    ClarificationOption,
+    ClarificationPrompt,
+    FeatureItem,
+    FeaturePatch,
+    FeatureReviewFinding,
+    FeatureReviewResponse,
+    ImageAnalyzeResponse,
+    MachineProfile,
+    MaterialPreset,
+    OperationOverride,
+    OperationPlan,
+    PartModel,
+    SelectedGeomRef,
+    SketchEntity,
+    TextToCADResponse,
+    ToolItem,
+)
+from app.services.cad_compiler import (
+    apply_atomic_operations,
+    compile_parametric_spec,
+    verify_and_repair_part_consistency,
+)
+
+# 启动时自动加载 backend/.env
+_ENV_PATH = Path(__file__).resolve().parents[2] / ".env"
+load_dotenv(_ENV_PATH, override=False)
+
+VALID_MATERIAL_IDS = (
+    "a3_steel",
+    "steel_45",
+    "ss_304",
+    "cast_iron",
+    "al_6061",
+    "al_7075",
+    "brass_h59",
+    "pom",
+)
+
+PROVIDER_DEFAULT_URLS = {
+    "deepseek": "https://api.deepseek.com",
+    "openai": "https://api.openai.com/v1",
+    "qwen": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "zhipu": "https://open.bigmodel.cn/api/paas/v4",
+    "ollama": "http://127.0.0.1:11434/v1",
+}
+
+
+def get_server_default_ai_config() -> AIProviderConfig:
+    """从 backend/.env 读取服务端默认统一多模态模型配置。"""
+    load_dotenv(_ENV_PATH, override=True)
+    provider = os.getenv("AI_PROVIDER", "deepseek").strip() or "deepseek"
+    base_url = os.getenv("AI_BASE_URL", PROVIDER_DEFAULT_URLS.get(provider, "https://api.deepseek.com")).strip()
+    api_key = os.getenv("AI_API_KEY", "").strip()
+    model = os.getenv("AI_MODEL", "deepseek-flash").strip() or "deepseek-flash"
+    return AIProviderConfig(
+        provider=provider,  # type: ignore[arg-type]
+        base_url=base_url,
+        api_key=api_key,
+        model=model,
+        temperature=0.15,
+    )
+
+
+def get_ai_status_summary() -> dict:
+    cfg = get_server_default_ai_config()
+    key = cfg.api_key
+    masked = f"{key[:7]}...{key[-4:]}" if len(key) >= 12 else ("已配置" if key else "")
+    return {
+        "server_configured": bool(key or cfg.provider == "ollama"),
+        "provider": cfg.provider,
+        "base_url": cfg.base_url,
+        "model": cfg.model,
+        "masked_key": masked,
+    }
+
+
+def _resolve_effective_config(cfg: Optional[AIProviderConfig]) -> tuple[str, str, str, str, float]:
+    """
+    解析实际生效的 (provider, base_url, api_key, model, temperature)。
+    若前端未填写 api_key 且所选 provider 与服务端 .env 一致，则自动使用服务端安全保存的 Key。
+    """
+    server_cfg = get_server_default_ai_config()
+    if cfg is None:
+        return (
+            server_cfg.provider,
+            server_cfg.base_url.rstrip("/"),
+            server_cfg.api_key,
+            server_cfg.model,
+            server_cfg.temperature,
+        )
+
+    provider = cfg.provider
+    base_url = (cfg.base_url or PROVIDER_DEFAULT_URLS.get(provider, "")).rstrip("/")
+    model = cfg.model or ("deepseek-flash" if provider == "deepseek" else "gpt-4o")
+    api_key = cfg.api_key.strip()
+    if not api_key and provider == server_cfg.provider and server_cfg.api_key:
+        api_key = server_cfg.api_key
+    return provider, base_url, api_key, model, cfg.temperature
+
+
+def _extract_json_block(text: str) -> dict:
+    match = re.search(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", text)
+    raw = match.group(1) if match else text.strip()
+    start = raw.find("{")
+    end = raw.rfind("}")
+    if start != -1 and end != -1:
+        raw = raw[start : end + 1]
+    return json.loads(raw)
+
+
+def _build_history_messages(chat_history: Optional[list[AIChatTurn]], limit: int = 10) -> list[dict]:
+    """将跨模块统一多轮记忆转为 OpenAI/DeepSeek messages（自动截取最近 limit 轮并限长防冗余）。"""
+    if not chat_history:
+        return []
+    msgs: list[dict] = []
+    for turn in chat_history[-limit:]:
+        txt = (turn.content or "").strip()
+        if not txt:
+            continue
+        msgs.append({"role": turn.role, "content": txt[:320]})
+    return msgs
+
+
+async def _post_chat_completions_with_retry(
+    base_url: str,
+    api_key: str,
+    payload: dict,
+    timeout_s: float = 45.0,
+    max_retries: int = 2,
+) -> httpx.Response:
+    """官方最稳定调用封装：强制超时保护 + 429/5xx 指数退避重试。"""
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    url = f"{base_url}/chat/completions"
+    last_exc: Optional[Exception] = None
+
+    for attempt in range(max_retries + 1):
+        try:
+            async with httpx.AsyncClient(timeout=timeout_s) as client:
+                resp = await client.post(url, headers=headers, json=payload)
+                if resp.status_code in (429, 500, 502, 503, 504) and attempt < max_retries:
+                    await asyncio.sleep(0.8 * (2**attempt))
+                    continue
+                return resp
+        except Exception as exc:
+            last_exc = exc
+            if attempt < max_retries:
+                await asyncio.sleep(0.8 * (2**attempt))
+            else:
+                raise
+    assert last_exc is not None
+    raise last_exc
+
+
+async def test_ai_connection(cfg: AIProviderConfig) -> AITestResponse:
+    provider, base_url, api_key, model, _ = _resolve_effective_config(cfg)
+    if not base_url:
+        return AITestResponse(ok=False, latency_ms=0, message="请先填写 API 地址（Base URL）。", model_used=model)
+    if provider != "ollama" and not api_key:
+        return AITestResponse(ok=False, latency_ms=0, message="请先填写 API Key。", model_used=model)
+
+    payload = {
+        "model": model,
+        "response_format": {"type": "json_object"},
+        "messages": [{"role": "user", "content": '请严格以 JSON 格式回复 {"status":"ok"}'}],
+        "max_tokens": 512,
+        "temperature": 0,
+    }
+    if provider == "deepseek":
+        payload["reasoning_effort"] = "low"
+    t0 = time.perf_counter()
+    try:
+        resp = await _post_chat_completions_with_retry(base_url, api_key, payload, timeout_s=20.0, max_retries=1)
+        ms = int((time.perf_counter() - t0) * 1000)
+        if resp.status_code == 200:
+            data = resp.json()
+            actual_model = data.get("model", model)
+            return AITestResponse(
+                ok=True,
+                latency_ms=ms,
+                message=f"连接成功！已启用官方 JSON 输出模式，实测模型：{actual_model}",
+                model_used=actual_model,
+            )
+        return AITestResponse(
+            ok=False,
+            latency_ms=ms,
+            message=f"接口返回 HTTP {resp.status_code}: {resp.text[:200]}",
+            model_used=model,
+        )
+    except Exception as exc:
+        ms = int((time.perf_counter() - t0) * 1000)
+        return AITestResponse(ok=False, latency_ms=ms, message=f"连接失败：{exc}", model_used=model)
+
+
+async def analyze_drawing_image(
+    filename: str,
+    image_bytes: bytes,
+    content_type: str,
+    ai_config: Optional[AIProviderConfig],
+) -> ImageAnalyzeResponse:
+    """使用统一多模态模型（如 DeepSeek deepseek-flash）直接识别图纸/草图图片并输出严格 JSON 重建 3D。"""
+    provider, base_url, api_key, model, _ = _resolve_effective_config(ai_config)
+
+    if api_key or provider == "ollama":
+        b64 = base64.b64encode(image_bytes).decode("ascii")
+        mime = content_type if content_type and content_type.startswith("image/") else "image/png"
+
+        system_prompt = (
+            "你是资深三轴 CNC 机械工艺与 CAD 建模工程师。请仔细识别用户上传的零件工程图或手绘草图，"
+            "提取成品精确外尺寸、外形类型（rectangular 矩形 / circular 圆形 / l_shaped L型 / clamp_profile 抱箍 / freeform 任意弯钩异形如机械手夹爪）、"
+            "厚度、毛坯尺寸、材料（默认 a3_steel）及所有钻铣加工特征（顶面、孔、型腔、槽、外轮廓与 R 角）。"
+            "如果是歪歪扭扭的异形件（如机械手夹爪、曲柄），请把 part_shape 设为 freeform 并提供按顺时针或逆时针闭合的 outline_points（[[x,y],...]，10~30个关键轮廓点，左下角为(0,0)）。"
+            "必须严格输出合法 JSON（遵循 json_object 模式），单位均为 mm：\n"
+            "{\n"
+            '  "name": "零件名称",\n'
+            '  "part_shape": "rectangular|circular|l_shaped|clamp_profile|freeform",\n'
+            '  "outline_points": [],\n'
+            '  "length_x": 120, "width_y": 80, "thickness_z": 20,\n'
+            '  "stock_x": 124, "stock_y": 84, "stock_z": 21.5, "stock_top_allowance": 1.0,\n'
+            '  "material_id": "a3_steel",\n'
+            '  "features": [\n'
+            '    {"id":"f_top","name":"顶面飞面找平","type":"top_face","x":60,"y":40,"length":120,"width":80,"depth":1.0},\n'
+            '    {"id":"f_pocket_1","name":"主型腔","type":"pocket","x":60,"y":40,"length":50,"width":30,"depth":8,"corner_radius":4},\n'
+            '    {"id":"f_hole_1","name":"通孔 H1","type":"hole","x":16,"y":16,"diameter":8,"depth":20,"through":true,"hole_strategy":"auto"},\n'
+            '    {"id":"f_contour","name":"外轮廓精修","type":"contour","x":60,"y":40,"length":120,"width":80,"depth":16,"corner_radius":3}\n'
+            "  ],\n"
+            '  "confidence_notes": ["已准确读取标注..."],\n'
+            '  "items_to_verify": ["请人工核对总厚度与孔位坐标"]\n'
+            "}"
+        )
+
+        payload = {
+            "model": model,
+            "temperature": 0.1,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": f"请识别这张图纸/草图（文件名：{filename}），以 JSON 返回精确 3D 尺寸和所有可加工钻铣特征。",
+                        },
+                        {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
+                    ],
+                },
+            ],
+            "max_tokens": 4096,
+        }
+        if provider == "deepseek":
+            payload["reasoning_effort"] = "low"
+
+        try:
+            resp = await _post_chat_completions_with_retry(base_url, api_key, payload, timeout_s=65.0, max_retries=2)
+            if resp.status_code == 200:
+                data = resp.json()
+                actual_model = data.get("model", model)
+                content_text = data["choices"][0]["message"]["content"]
+                parsed = _extract_json_block(content_text)
+
+                lx = max(10.0, float(parsed.get("length_x", 120)))
+                ly = max(10.0, float(parsed.get("width_y", 80)))
+                lz = max(3.0, float(parsed.get("thickness_z", 20)))
+
+                feats: list[FeatureItem] = []
+                for idx, raw_f in enumerate(parsed.get("features", []), start=1):
+                    if not isinstance(raw_f, dict):
+                        continue
+                    ftype = raw_f.get("type", "hole")
+                    if ftype not in ("top_face", "hole", "pocket", "slot", "contour"):
+                        continue
+                    feats.append(
+                        FeatureItem(
+                            id=str(raw_f.get("id") or f"f_ai_{idx}"),
+                            name=str(raw_f.get("name") or f"识别特征 {idx}"),
+                            type=ftype,
+                            x=float(raw_f.get("x", lx / 2.0)),
+                            y=float(raw_f.get("y", ly / 2.0)),
+                            diameter=float(raw_f["diameter"]) if raw_f.get("diameter") is not None else None,
+                            width=float(raw_f["width"]) if raw_f.get("width") is not None else None,
+                            length=float(raw_f["length"]) if raw_f.get("length") is not None else None,
+                            depth=max(0.5, float(raw_f.get("depth", lz if ftype == "hole" else 8.0))),
+                            through=bool(raw_f.get("through", ftype == "hole")),
+                            corner_radius=max(0.0, float(raw_f.get("corner_radius", 3.5 if ftype in ("pocket", "slot") else 0.0))),
+                            hole_strategy=raw_f.get("hole_strategy", "auto")
+                            if raw_f.get("hole_strategy") in ("auto", "peck_drill", "helical_bore")
+                            else "auto",
+                            notes=str(raw_f.get("notes", "")),
+                        )
+                    )
+
+                if not feats:
+                    feats = [
+                        FeatureItem(id="f_top", name="顶面飞面找平", type="top_face", x=lx / 2, y=ly / 2, length=lx, width=ly, depth=1.0),
+                        FeatureItem(id="f_contour", name="外轮廓精修", type="contour", x=lx / 2, y=ly / 2, length=lx, width=ly, depth=max(4.0, lz - 4.0), corner_radius=3.0),
+                    ]
+
+                raw_shape = parsed.get("part_shape", "rectangular")
+                if raw_shape not in ("rectangular", "circular", "l_shaped", "clamp_profile", "freeform"):
+                    raw_shape = "rectangular"
+                raw_outline = [
+                    [float(pt[0]), float(pt[1])]
+                    for pt in (parsed.get("outline_points") or [])
+                    if isinstance(pt, (list, tuple)) and len(pt) >= 2
+                ]
+                part = PartModel(
+                    id=f"img_{abs(hash(filename)) % 10000}",
+                    name=str(parsed.get("name") or f"图纸重建件 ({filename})"),
+                    source="image_ai",
+                    part_shape=raw_shape,  # type: ignore[arg-type]
+                    outline_points=raw_outline,
+                    length_x=lx,
+                    width_y=ly,
+                    thickness_z=lz,
+                    stock_x=max(lx, float(parsed.get("stock_x", lx + 4.0))),
+                    stock_y=max(ly, float(parsed.get("stock_y", ly + 4.0))),
+                    stock_z=max(lz, float(parsed.get("stock_z", lz + 1.5))),
+                    stock_top_allowance=max(0.0, float(parsed.get("stock_top_allowance", 1.0))),
+                    origin_mode="top_front_left",
+                    material_id=parsed.get("material_id", "a3_steel")
+                    if parsed.get("material_id") in VALID_MATERIAL_IDS
+                    else "a3_steel",
+                    dimensions_verified=False,
+                    features=feats,
+                )
+                return ImageAnalyzeResponse(
+                    used_live_ai=True,
+                    provider_label=f"{provider.upper()} · {actual_model}",
+                    part=part,
+                    confidence_notes=parsed.get("confidence_notes") or [f"已由 {actual_model} 多模态模型完成图纸解析并重建 3D 参数。"],
+                    items_to_verify=parsed.get("items_to_verify") or ["请核对成品长宽高、毛坯厚度与各孔位坐标无误后勾选确认。"],
+                )
+            fallback = _offline_image_demo_part(filename)
+            fallback.confidence_notes.insert(
+                0, f"模型 {model} 返回 HTTP {resp.status_code}（{resp.text[:140]}），已切换演示结构供您编辑。"
+            )
+            return fallback
+        except Exception as exc:
+            fallback = _offline_image_demo_part(filename)
+            fallback.confidence_notes.insert(0, f"真实识图接口调用异常（{exc}），已切换为演示结构供您修改。")
+            return fallback
+
+    return _offline_image_demo_part(filename)
+
+
+def _offline_image_demo_part(filename: str) -> ImageAnalyzeResponse:
+    part = PartModel(
+        id=f"img_demo_{abs(hash(filename)) % 10000}",
+        name=f"图纸识别件（{filename.rsplit('.', 1)[0]}）",
+        source="image_ai",
+        length_x=130.0,
+        width_y=85.0,
+        thickness_z=18.0,
+        stock_x=135.0,
+        stock_y=90.0,
+        stock_z=20.0,
+        stock_top_allowance=1.0,
+        origin_mode="top_front_left",
+        material_id="a3_steel",
+        dimensions_verified=False,
+        features=[
+            FeatureItem(id="f_top", name="顶面飞面找平", type="top_face", x=65.0, y=42.5, length=130.0, width=85.0, depth=1.0),
+            FeatureItem(
+                id="f_pocket_img",
+                name="主安装型腔（待核对 R 角）",
+                type="pocket",
+                x=65.0,
+                y=42.5,
+                length=62.0,
+                width=40.0,
+                depth=9.0,
+                corner_radius=2.5,
+                notes="图纸识别内 R 角 2.5mm，建议选中后让 AI 审查当前刀库是否能清根",
+            ),
+            FeatureItem(id="f_hole_c", name="中心大孔 Ø16（建议螺旋镗孔）", type="hole", x=65.0, y=42.5, diameter=16.0, depth=18.0, through=True, hole_strategy="auto"),
+            FeatureItem(id="f_hole_a", name="固定孔 A (Ø8)", type="hole", x=18.0, y=18.0, diameter=8.0, depth=18.0, through=True),
+            FeatureItem(id="f_hole_b", name="固定孔 B (Ø8)", type="hole", x=112.0, y=18.0, diameter=8.0, depth=18.0, through=True),
+            FeatureItem(id="f_hole_d", name="固定孔 C (Ø8)", type="hole", x=18.0, y=67.0, diameter=8.0, depth=18.0, through=True),
+            FeatureItem(id="f_hole_e", name="固定孔 D (Ø8)", type="hole", x=112.0, y=67.0, diameter=8.0, depth=18.0, through=True),
+            FeatureItem(id="f_contour", name="外轮廓四周精修", type="contour", x=65.0, y=42.5, length=130.0, width=85.0, depth=14.0, corner_radius=4.0),
+        ],
+    )
+    return ImageAnalyzeResponse(
+        used_live_ai=False,
+        provider_label="离线演示识图（未配置 API Key）",
+        part=part,
+        confidence_notes=[
+            "当前未检测到有效 API Key，已生成高精度演示重建模型供您体验全流程。",
+            "已自动初始化毛坯 135×90×20mm，成品 130×85×18mm，顶面留 1.0mm 飞面余量。",
+        ],
+        items_to_verify=[
+            "请核对工件总厚度（18mm）与毛坯厚度（20mm）是否与您的实物一致。",
+            "请重点核对主型腔内圆角 R2.5 是否允许放大至 R3.5（可减少一次手动换刀）。",
+        ],
+    )
+
+
+async def review_and_modify_features(
+    part: PartModel,
+    selected_feature_ids: list[str],
+    user_prompt: str,
+    mode: str,
+    machine: MachineProfile,
+    material: MaterialPreset,
+    tools: list[ToolItem],
+    ai_config: Optional[AIProviderConfig],
+    selected_geom_refs: Optional[list[SelectedGeomRef]] = None,
+    chat_history: Optional[list[AIChatTurn]] = None,
+    recent_actions: Optional[list[str]] = None,
+) -> FeatureReviewResponse:
+    """
+    针对用户在 3D 画布中选中的单个或多个部位（孔/型腔/槽/外轮廓 + 任意面/边/角），
+    优先调用 DeepSeek 等统一多模态模型（支持跨轮对话记忆与近期操作上下文），失败时平滑回退到内置工程规则引擎。
+    """
+    geom_refs = list(selected_geom_refs or [])
+    selected = [f for f in part.features if f.id in selected_feature_ids]
+    if not selected and not geom_refs:
+        selected = part.features[:1]
+
+    provider, base_url, api_key, model, temperature = _resolve_effective_config(ai_config)
+    if api_key or provider == "ollama":
+        live = await _call_live_llm_for_features(
+            part, selected, geom_refs, user_prompt, mode, machine, material, tools,
+            provider, base_url, api_key, model, temperature,
+            chat_history=chat_history,
+            recent_actions=recent_actions,
+        )
+        if live is not None:
+            return live
+
+    return _rule_based_review_and_modify(part, selected, geom_refs, user_prompt, mode, machine, material, tools)
+
+
+async def _call_live_llm_for_features(
+    part: PartModel,
+    selected: list[FeatureItem],
+    geom_refs: list[SelectedGeomRef],
+    user_prompt: str,
+    mode: str,
+    machine: MachineProfile,
+    material: MaterialPreset,
+    tools: list[ToolItem],
+    provider: str,
+    base_url: str,
+    api_key: str,
+    model: str,
+    temperature: float,
+    chat_history: Optional[list[AIChatTurn]] = None,
+    recent_actions: Optional[list[str]] = None,
+) -> Optional[FeatureReviewResponse]:
+    context = {
+        "machine": {
+            "name": machine.name,
+            "category": machine.category,
+            "has_atc": machine.has_atc,
+            "max_rpm": machine.max_rpm,
+            "spindle_kw": machine.spindle_kw,
+        },
+        "material": {"name": material.name, "code": material.code},
+        "tools": [
+            {
+                "t": t.t_number,
+                "name": t.name,
+                "type": t.type,
+                "diameter": t.diameter,
+                "flute_length": t.flute_length,
+                "stickout": t.stickout,
+                "suitable_for_steel": t.suitable_for_steel,
+            }
+            for t in tools
+        ],
+        "part_geometry": {
+            "part_shape": part.part_shape,
+            "length_x": part.length_x,
+            "width_y": part.width_y,
+            "thickness_z": part.thickness_z,
+            "edge_fillet": part.edge_fillet,
+            "edge_chamfer": part.edge_chamfer,
+            "top_fillet": part.top_fillet,
+            "corner_fillets": part.corner_fillets,
+            "edge_chamfers": part.edge_chamfers,
+            "top_edge_fillets": part.top_edge_fillets,
+            "stock_top_allowance": part.stock_top_allowance,
+        },
+        "selected_features": [f.model_dump() for f in selected],
+        "selected_geom_refs": [g.model_dump() for g in geom_refs],
+        "recent_actions": (recent_actions or [])[-8:],
+    }
+
+    system_prompt = (
+        "你是面向 CNC 新手的资深三轴 CAD 建模与 CAM 工艺审查专家（精通三菱 M60/M70 无刀库、FluidNC 桌面机、A3 钢钻铣、螺旋镗孔、局部倒圆角 R、局部倒斜角 C 与选面掏空）。\n"
+        "用户可能在 3D 视口中选中了：已有特征（selected_features），和/或一个或多个几何面/边/角（selected_geom_refs，kind 为 face / edge / corner）。\n"
+        "请结合对话历史与 recent_actions，精准理解“上一步 / 刚才那个 / 再往右移 10mm / 再加深 3mm / 改回之前尺寸”等多轮连续指令。\n"
+        "【回复风格强约束】：\n"
+        "- `summary` 必须极简直白，严格控制在 28 个汉字以内（例如：“孔径 Ø20→Ø26，位置右移至 X70”），绝不写客套废话。\n"
+        "- 当模式为“按要求修改”且无明显加工风险时，`findings` 尽量返回空数组 `[]`；仅在确实存在缺刀/断刀/侧面需翻面等风险时输出 1 条简短 `warn` 或 `error`。\n"
+        "patches 支持三种 target_scope：\n"
+        "1) target_scope='feature'（修改已有特征）：feature_id 必须是已有特征 ID；合法 field 仅限：diameter, depth, corner_radius, chamfer, top_fillet, length, width, x, y, "
+        "hole_strategy(auto/peck_drill/helical_bore), cut_direction(auto/climb/conventional), slot_strategy(auto/trochoidal/linear_ramp), "
+        "wall_finish_allowance, floor_finish_allowance, engrave_text, engrave_font_size, through(bool), enabled(bool)。\n"
+        "   - 若选了孔口边（edge_hole_xxx）且要求「倒圆角/圆润/R角」，请设 field='top_fillet'；若要求「45° 倒斜角/去毛刺/C角」，请设 field='chamfer'。\n"
+        "   - 若选了孔底边（edge_hole_bottom_xxx）、型腔顶边（edge_pocket_xxx）或凸台顶边（edge_boss_xxx）且带 linked_feature_id，修改倒斜角请用 field='chamfer'，改圆润圆角请用 field='top_fillet'。\n"
+        "   - 若选了孔内壁（face_hole_wall_xxx）或盲孔底面（face_hole_bottom_xxx）且带 linked_feature_id，修改孔径/孔深/通孔/坐标/加工方式请用 target_scope='feature'、feature_id=linked_feature_id 改 diameter/depth/through/x/y/hole_strategy（注意：若改深度小于 thickness_z 则同步 through=false；若打通则 through=true, depth=thickness_z）。\n"
+        "   - 若选了型腔内角（corner_pocket_xxx）或型腔内壁/底面（face_pocket_wall_xxx / face_pocket_xxx）且带 linked_feature_id，修改内 R 角/长宽深/精修余量请用 target_scope='feature'、feature_id=linked_feature_id 改 corner_radius/length/width/depth/wall_finish_allowance。\n"
+        "   - 若选了凸台顶面/侧面（face_boss_xxx / face_boss_wall_xxx），修改凸台尺寸与高度请用 target_scope='feature' 改 diameter/length/width/depth。\n"
+        "2) target_scope='part'（修改零件本体尺寸/局部倒圆角/局部倒斜角）：feature_id 固定为 '__part__'；合法 field 仅限：\n"
+        "   - corner_fillets: 字典 {\"fl\":r1,\"fr\":r2,\"br\":r3,\"bl\":r4}，用于对选中的竖直外棱边/外角(corner_fl/corner_fr/corner_br/corner_bl)倒竖向 R 圆角！未选中的角保留原值；若用户选中了某个侧面(face_left/right/front/back)并要求给该侧竖边倒 R 圆角，则把该侧相邻的两个竖角(如 face_left→fl,bl)设为对应 R 值！\n"
+        "   - top_edge_fillets: 字典 {\"top_front\":r1,\"top_back\":r2,\"top_left\":r3,\"top_right\":r4}，用于对顶面水平边(edge_top_*)倒**圆润的弧形顶边圆角 R**（用球头刀 3D 分层铣出弧面）！\n"
+        "   - top_fillet: 全体顶面外边统一圆润 R 圆角（球头刀 3D 弧面，适合想要圆润顺滑顶边时使用；圆形零件也用此字段）。\n"
+        "   - edge_chamfers: 字典 {\"top_front\":c1,\"top_back\":c2,\"top_left\":c3,\"top_right\":c4}，用于仅对选中的顶面边(edge_top_*)倒 **45° 直面斜角 C**（T08 90°倒角刀去毛刺）。\n"
+        "   - edge_fillet(全体竖直四角 R), edge_chamfer(全体顶边 45° C), length_x, width_y, thickness_z, stock_top_allowance。\n"
+        "3) target_scope='add_feature'（在选中的面上新增孔/型腔/直槽/凸台/刻字）：feature_id 固定为 '__new__'，field 固定为 'feature'，new_value 为完整特征对象：\n"
+        "   {\"id\":\"f_ai_new_1\",\"name\":\"...\",\"type\":\"hole|pocket|slot|boss|engrave_text\",\"x\":50,\"y\":40,\"diameter\":12,\"length\":null,\"width\":null,\"depth\":10,\"through\":false,\"corner_radius\":4,\"hole_strategy\":\"auto\",\"enabled\":true,\"notes\":\"...\"}\n"
+        "   - 注意：如果选中的是型腔底面（position[2] < 0，例如 Z=-8），在其上向下掏空 6mm 时，depth 必须填绝对深度 8+6=14（若打通则 through=true, depth=thickness_z）！\n"
+        "   - 注意：如果选中的是侧面（face_front/back/left/right）要求改宽/改长/加厚，请用 target_scope='part' 修改 length_x/width_y/thickness_z；若要求在侧面打孔，需在 findings 里友好提醒三轴 CNC 加工侧面孔需要翻面装夹（OP2）。\n"
+        "4) target_scope='delete_feature'（删掉/撤掉所选孔/槽/凸台/刻字，禁止删除 top_face）：feature_id 填写要删除的特征 ID，field 固定为 'delete'。\n"
+        "5) 撤销/重做控制：若用户要求撤销上一步/撤回两步/回到之前操作，请在 JSON 顶层填写 `\"undo_steps\": 1`（或具体步数 `2`），`patches` 留空；若要求重做刚撤销的操作，填写 `\"redo_steps\": 1`。\n"
+        "必须严格返回合法 JSON 对象（json_object 模式），格式如下：\n"
+        "{\n"
+        '  "summary": "一句话总结：说明识别到了哪些面/边/角，以及建议或修改了什么",\n'
+        '  "undo_steps": 0,\n'
+        '  "redo_steps": 0,\n'
+        '  "findings": [{"feature_id":"...","feature_name":"...","severity":"ok|warn|error","title":"...","explanation":"通俗原因","recommendation":"具体建议"}],\n'
+        '  "patches": [{"target_scope":"feature|part|add_feature|delete_feature","feature_id":"...","feature_name":"...","field":"...","field_label":"中文参数名","old_value":0,"new_value":8,"reason":"..."}]\n'
+        "}"
+    )
+
+    user_msg = (
+        f"当前模式：{'审查所选几何与部位' if mode == 'review' else '按要求修改所选面/边/角或部位'}\n"
+        f"用户指令：{user_prompt or '请识别我选中的所有面/边/角与特征，检查尺寸、倒角/圆角、刀具与加工工艺并给出优化补丁。'}\n"
+        f"工况上下文 JSON：\n{json.dumps(context, ensure_ascii=False)}"
+    )
+
+    payload = {
+        "model": model,
+        "temperature": temperature,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            *_build_history_messages(chat_history, limit=10),
+            {"role": "user", "content": user_msg},
+        ],
+        "max_tokens": 4096,
+    }
+    if provider == "deepseek":
+        payload["reasoning_effort"] = "low"
+
+    allowed_feature_fields = {
+        "diameter",
+        "depth",
+        "corner_radius",
+        "chamfer",
+        "top_fillet",
+        "length",
+        "width",
+        "x",
+        "y",
+        "hole_strategy",
+        "cut_direction",
+        "slot_strategy",
+        "wall_finish_allowance",
+        "floor_finish_allowance",
+        "engrave_text",
+        "engrave_font_size",
+        "through",
+        "enabled",
+    }
+    allowed_part_fields = {
+        "length_x",
+        "width_y",
+        "thickness_z",
+        "edge_fillet",
+        "edge_chamfer",
+        "top_fillet",
+        "corner_fillets",
+        "edge_chamfers",
+        "top_edge_fillets",
+        "stock_top_allowance",
+    }
+    valid_ids = {f.id for f in part.features}
+    fallback_fid = selected[0].id if selected else (geom_refs[0].id if geom_refs else "__part__")
+    fallback_fname = selected[0].name if selected else (geom_refs[0].label if geom_refs else part.name)
+
+    try:
+        resp = await _post_chat_completions_with_retry(base_url, api_key, payload, timeout_s=60.0, max_retries=2)
+        if resp.status_code != 200:
+            return None
+        data = resp.json()
+        actual_model = data.get("model", model)
+        content_text = data["choices"][0]["message"]["content"]
+        parsed = _extract_json_block(content_text)
+
+        findings: list[FeatureReviewFinding] = []
+        for item in parsed.get("findings", []):
+            if not isinstance(item, dict):
+                continue
+            sev = item.get("severity", "ok")
+            if sev not in ("ok", "warn", "error"):
+                sev = "ok"
+            findings.append(
+                FeatureReviewFinding(
+                    feature_id=str(item.get("feature_id", fallback_fid)),
+                    feature_name=str(item.get("feature_name", fallback_fname)),
+                    severity=sev,
+                    title=str(item.get("title", "工艺检查")),
+                    explanation=str(item.get("explanation", "")),
+                    recommendation=str(item.get("recommendation", "")),
+                )
+            )
+
+        patches: list[FeaturePatch] = []
+        for idx, item in enumerate(parsed.get("patches", []), start=1):
+            if not isinstance(item, dict):
+                continue
+            scope = str(item.get("target_scope", "feature"))
+            fid = str(item.get("feature_id", ""))
+            field = str(item.get("field", ""))
+            if scope == "part" and field in allowed_part_fields:
+                patches.append(
+                    FeaturePatch(
+                        target_scope="part",
+                        feature_id="__part__",
+                        feature_name=str(item.get("feature_name") or "零件几何"),
+                        field=field,
+                        field_label=str(item.get("field_label", field)),
+                        old_value=item.get("old_value"),
+                        new_value=item.get("new_value"),
+                        reason=str(item.get("reason", "")),
+                    )
+                )
+            elif scope == "add_feature" and isinstance(item.get("new_value"), dict):
+                raw_nf = dict(item["new_value"])
+                raw_nf.setdefault("id", f"f_ai_geom_{int(time.time()) % 10000}_{idx}")
+                raw_nf.setdefault("name", "AI 新增特征")
+                if raw_nf.get("type") in ("hole", "pocket", "slot", "boss", "engrave_text"):
+                    try:
+                        validated_feat = FeatureItem(**raw_nf)
+                        patches.append(
+                            FeaturePatch(
+                                target_scope="add_feature",
+                                feature_id=validated_feat.id,
+                                feature_name=validated_feat.name,
+                                field="feature",
+                                field_label=str(item.get("field_label") or "新增特征"),
+                                old_value="无",
+                                new_value=validated_feat.model_dump(),
+                                reason=str(item.get("reason", "按所选面指令新增特征")),
+                            )
+                        )
+                    except Exception:
+                        pass
+            elif scope == "delete_feature" and fid in valid_ids:
+                target_f = next((f for f in part.features if f.id == fid), None)
+                if target_f and target_f.type != "top_face":
+                    patches.append(
+                        FeaturePatch(
+                            target_scope="delete_feature",
+                            feature_id=fid,
+                            feature_name=str(item.get("feature_name") or target_f.name),
+                            field="delete",
+                            field_label="删除特征",
+                            old_value=target_f.name,
+                            new_value="已移除",
+                            reason=str(item.get("reason") or f"按指令删除 {target_f.name}"),
+                        )
+                    )
+            elif fid in valid_ids and field in allowed_feature_fields:
+                patches.append(
+                    FeaturePatch(
+                        target_scope="feature",
+                        feature_id=fid,
+                        feature_name=str(item.get("feature_name", "")),
+                        field=field,
+                        field_label=str(item.get("field_label", field)),
+                        old_value=item.get("old_value"),
+                        new_value=item.get("new_value"),
+                        reason=str(item.get("reason", "")),
+                    )
+                )
+
+        undo_steps = max(0, min(10, int(parsed.get("undo_steps") or 0)))
+        redo_steps = max(0, min(10, int(parsed.get("redo_steps") or 0)))
+
+        return FeatureReviewResponse(
+            used_live_ai=True,
+            provider_label=f"{provider.upper()} · {actual_model}",
+            summary=str(parsed.get("summary", "已完成所选面/边/角与部位的 AI 识别和审查。")),
+            findings=findings,
+            patches=patches,
+            undo_steps=undo_steps,
+            redo_steps=redo_steps,
+        )
+    except Exception:
+        return None
+
+
+def _rule_based_review_and_modify(
+    part: PartModel,
+    selected: list[FeatureItem],
+    geom_refs: list[SelectedGeomRef],
+    user_prompt: str,
+    mode: str,
+    machine: MachineProfile,
+    material: MaterialPreset,
+    tools: list[ToolItem],
+) -> FeatureReviewResponse:
+    findings: list[FeatureReviewFinding] = []
+    patches: list[FeaturePatch] = []
+    prompt = user_prompt.strip()
+
+    dia_m = re.search(r"(?:直径|孔径|孔|Ø|ø|D|d)\s*(?:改成|改为|设为|调成|=|到)?\s*(\d+(?:\.\d+)?)", prompt)
+    depth_m = re.search(r"(?:深度|深|切深|扎深)\s*(?:改成|改为|设为|调成|=|到)?\s*(\d+(?:\.\d+)?)", prompt)
+    r_m = re.search(r"(?:R角|r角|内圆角|外圆角|倒圆角|圆角|R|r)\s*(?:改成|改为|设为|调成|倒|=|到)?\s*[Rr]?\s*(\d+(?:\.\d+)?)", prompt)
+    c_m = re.search(r"(?:倒斜角|斜角|倒角|去毛刺|C|c)\s*(?:改成|改为|设为|调成|倒|=|到)?\s*[Cc]?\s*(\d+(?:\.\d+)?)", prompt)
+    thick_m = re.search(r"(?:厚度|加厚|减薄|厚)\s*(?:改成|改为|设为|调成|=|到)?\s*(\d+(?:\.\d+)?)", prompt)
+    len_m = re.search(r"(?:长度|加长|拉长|X方向|长)\s*(?:改成|改为|设为|调成|=|到)?\s*(\d+(?:\.\d+)?)", prompt)
+    wid_m = re.search(r"(?:宽度|加宽|拉宽|Y方向|宽)\s*(?:改成|改为|设为|调成|=|到)?\s*(\d+(?:\.\d+)?)", prompt)
+    allow_m = re.search(r"(?:余量)\s*(?:改成|改为|设为|调成|=|到)?\s*(\d+(?:\.\d+)?)", prompt)
+    want_clear = any(k in prompt for k in ("取消", "清零", "直角", "去掉圆角", "去掉倒角"))
+    want_delete = any(k in prompt for k in ("删掉", "删除", "移除", "去掉这个", "撤掉这个", "不要这个")) and not any(
+        k in prompt for k in ("去掉圆角", "去掉倒角")
+    )
+    want_helical = any(k in prompt for k in ("螺旋", "镗孔", "铣孔", "helical"))
+    want_drill = any(k in prompt for k in ("啄钻", "麻花钻", "钻孔", "drill")) and not want_helical
+
+    if any(k in prompt for k in ("撤销", "撤回", "回到上一步")) and not any(k in prompt for k in ("但保留", "只撤", "删掉")):
+        return FeatureReviewResponse(
+            used_live_ai=False,
+            provider_label="内置 CNC 工艺引擎",
+            summary="已撤销上一步操作",
+            findings=[],
+            patches=[],
+            undo_steps=1,
+            redo_steps=0,
+        )
+    if any(k in prompt for k in ("重做", "恢复撤销")) or prompt.lower() == "redo":
+        return FeatureReviewResponse(
+            used_live_ai=False,
+            provider_label="内置 CNC 工艺引擎",
+            summary="已重做上一步操作",
+            findings=[],
+            patches=[],
+            undo_steps=0,
+            redo_steps=1,
+        )
+
+    # 相对增量偏移解析（如“往右移 10mm / 左移 5 / 上移 6 / 再加深 3mm / 再大 2mm”）
+    shift_right_m = re.search(r"(?:往右|向右|右移)[移动]?\s*(\d+(?:\.\d+)?)", prompt)
+    shift_left_m = re.search(r"(?:往左|向左|左移)[移动]?\s*(\d+(?:\.\d+)?)", prompt)
+    shift_up_m = re.search(r"(?:往上|向上|上移|往后)[移动]?\s*(\d+(?:\.\d+)?)", prompt)
+    shift_down_m = re.search(r"(?:往下|向下|下移|往前)[移动]?\s*(\d+(?:\.\d+)?)", prompt)
+    delta_depth_m = re.search(r"(?:再加深|加深了?|深增加)\s*(\d+(?:\.\d+)?)", prompt)
+    delta_dia_m = re.search(r"(?:再大|加大|放大|扩孔|扩)\s*(\d+(?:\.\d+)?)", prompt)
+    shift_dx = (float(shift_right_m.group(1)) if shift_right_m else 0.0) - (float(shift_left_m.group(1)) if shift_left_m else 0.0)
+    shift_dy = (float(shift_up_m.group(1)) if shift_up_m else 0.0) - (float(shift_down_m.group(1)) if shift_down_m else 0.0)
+
+    is_modify_intent = (mode == "modify") or bool(
+        dia_m or depth_m or r_m or c_m or thick_m or len_m or wid_m or allow_m or want_clear or want_delete or want_helical or want_drill
+        or shift_dx != 0.0 or shift_dy != 0.0 or delta_depth_m or delta_dia_m
+    )
+
+    # 先处理用户在 3D 中选中的「角 / 边 / 面」(SelectedGeomRef)
+    sel_corners = [g for g in geom_refs if g.kind == "corner"]
+    sel_edges = [g for g in geom_refs if g.kind == "edge"]
+    sel_faces = [g for g in geom_refs if g.kind == "face"]
+    pos_x_m = re.search(r"[Xx]\s*(?:移到|改到|改成|改为|设为|=|到)?\s*(\d+(?:\.\d+)?)", prompt)
+    pos_y_m = re.search(r"[Yy]\s*(?:移到|改到|改成|改为|设为|=|到)?\s*(\d+(?:\.\d+)?)", prompt)
+    coord_m = re.search(r"(?:移到|坐标|位置|搬到|放到)\s*[（(]?\s*(\d+(?:\.\d+)?)\s*[,，\s]\s*(\d+(?:\.\d+)?)\s*[）)]?", prompt)
+    want_through = any(k in prompt for k in ("通孔", "打穿", "穿透", "贯通"))
+
+    if sel_corners:
+        outer_corner_keys = [g.id.replace("corner_", "") for g in sel_corners if g.id in ("corner_fl", "corner_fr", "corner_br", "corner_bl")]
+        pocket_corners = [g for g in sel_corners if g.id.startswith("corner_pocket_") and g.linked_feature_id]
+        corner_names = "、".join(g.label for g in sel_corners)
+        if is_modify_intent and (r_m or want_clear):
+            new_r = 0.0 if want_clear and not r_m else min(float(r_m.group(1)), min(part.length_x, part.width_y) * 0.4)
+            if outer_corner_keys:
+                base_map = {
+                    "fl": part.corner_fillets.get("fl", part.edge_fillet),
+                    "fr": part.corner_fillets.get("fr", part.edge_fillet),
+                    "br": part.corner_fillets.get("br", part.edge_fillet),
+                    "bl": part.corner_fillets.get("bl", part.edge_fillet),
+                }
+                next_map = dict(base_map)
+                for ck in outer_corner_keys:
+                    if ck in next_map:
+                        next_map[ck] = round(new_r, 2)
+                patches.append(
+                    FeaturePatch(
+                        target_scope="part",
+                        feature_id="__part__",
+                        feature_name=f"所选 {len(outer_corner_keys)} 个外棱角 ({corner_names})",
+                        field="corner_fillets",
+                        field_label="局部外圆角 R (mm)",
+                        old_value=base_map,
+                        new_value=next_map,
+                        reason=f"仅将选中的「{corner_names}」倒圆角修改为 R{new_r:g}mm，其余未选角保持不变。",
+                    )
+                )
+            seen_pk_ids: set[str] = set()
+            for pc in pocket_corners:
+                fid_pk = pc.linked_feature_id or ""
+                if fid_pk in seen_pk_ids:
+                    continue
+                seen_pk_ids.add(fid_pk)
+                pk_feat = next((f for f in part.features if f.id == fid_pk), None)
+                if pk_feat:
+                    patches.append(
+                        FeaturePatch(
+                            target_scope="feature",
+                            feature_id=pk_feat.id,
+                            feature_name=pk_feat.name,
+                            field="corner_radius",
+                            field_label="型腔内圆角 R (mm)",
+                            old_value=pk_feat.corner_radius,
+                            new_value=round(new_r, 2),
+                            reason=f"按选中的内角将 {pk_feat.name} 的内 R 角改为 R{new_r:g}mm。",
+                        )
+                    )
+        findings.append(
+            FeatureReviewFinding(
+                feature_id=sel_corners[0].id,
+                feature_name=corner_names,
+                severity="ok",
+                title=f"已识别选中 {len(sel_corners)} 个棱角",
+                explanation="外轮廓与型腔内部竖直圆角均由立铣刀圆弧插补一次成型；内 R 角越大越不容易振刀断小刀。",
+                recommendation="可指定倒 R3~R12 圆角消除尖角应力，或清零恢复 90° 直角。",
+            )
+        )
+
+    if sel_edges:
+        outer_edge_keys = [g.id.replace("edge_", "") for g in sel_edges if g.id.startswith("edge_top_")]
+        has_circular_top_edge = any(g.id in ("edge_outer_top_circle", "edge_circular_top") for g in sel_edges)
+        linked_edges = [g for g in sel_edges if g.linked_feature_id]
+        edge_names = "、".join(g.label for g in sel_edges)
+        want_round_top = any(k in prompt for k in ("圆角", "圆润", "弧", "圆边", "R", "r")) and not (c_m or "斜角" in prompt)
+        want_chamfer_top = bool(c_m or "斜角" in prompt or "毛刺" in prompt or ("倒角" in prompt and not want_round_top))
+
+        if is_modify_intent and (want_round_top or want_chamfer_top or want_clear):
+            if want_clear and not r_m and not c_m:
+                if outer_edge_keys:
+                    base_tef = {k: part.top_edge_fillets.get(k, part.top_fillet) for k in ("top_front", "top_back", "top_left", "top_right")}
+                    next_tef = {**base_tef, **{ek: 0.0 for ek in outer_edge_keys}}
+                    base_ec = {k: part.edge_chamfers.get(k, part.edge_chamfer) for k in ("top_front", "top_back", "top_left", "top_right")}
+                    next_ec = {**base_ec, **{ek: 0.0 for ek in outer_edge_keys}}
+                    patches.append(FeaturePatch(target_scope="part", feature_id="__part__", feature_name=edge_names, field="top_edge_fillets", field_label="顶边圆润 R", old_value=base_tef, new_value=next_tef, reason="取消所选顶边圆角。"))
+                    patches.append(FeaturePatch(target_scope="part", feature_id="__part__", feature_name=edge_names, field="edge_chamfers", field_label="顶边斜角 C", old_value=base_ec, new_value=next_ec, reason="取消所选顶边斜角。"))
+                elif has_circular_top_edge:
+                    patches.append(FeaturePatch(target_scope="part", feature_id="__part__", feature_name="圆形顶边", field="top_fillet", field_label="顶边圆润 R", old_value=part.top_fillet, new_value=0.0, reason="取消圆边倒圆。"))
+                    patches.append(FeaturePatch(target_scope="part", feature_id="__part__", feature_name="圆形顶边", field="edge_chamfer", field_label="顶边斜角 C", old_value=part.edge_chamfer, new_value=0.0, reason="取消圆边斜角。"))
+                for he in linked_edges:
+                    hf = next((f for f in part.features if f.id == (he.linked_feature_id or "")), None)
+                    if hf:
+                        patches.append(FeaturePatch(target_scope="feature", feature_id=hf.id, feature_name=hf.name, field="chamfer", field_label="倒斜角 C", old_value=hf.chamfer, new_value=0.0, reason="取消斜角。"))
+                        patches.append(FeaturePatch(target_scope="feature", feature_id=hf.id, feature_name=hf.name, field="top_fillet", field_label="倒圆角 R", old_value=hf.top_fillet, new_value=0.0, reason="取消圆角。"))
+            elif want_round_top:
+                new_rf = min(6.0, max(0.4, float(r_m.group(1)) if r_m else 2.5))
+                if outer_edge_keys:
+                    base_tef = {k: part.top_edge_fillets.get(k, part.top_fillet) for k in ("top_front", "top_back", "top_left", "top_right")}
+                    next_tef = {**base_tef, **{ek: round(new_rf, 2) for ek in outer_edge_keys}}
+                    patches.append(FeaturePatch(target_scope="part", feature_id="__part__", feature_name=f"所选 {len(outer_edge_keys)} 条顶面边", field="top_edge_fillets", field_label="顶边圆润 R (mm)", old_value=base_tef, new_value=next_tef, reason=f"给「{edge_names}」倒 R{new_rf:g} 圆润圆弧角（T09 球头刀 3D 分层扫掠）。"))
+                elif has_circular_top_edge:
+                    patches.append(FeaturePatch(target_scope="part", feature_id="__part__", feature_name="圆形外顶边", field="top_fillet", field_label="顶边圆润 R (mm)", old_value=part.top_fillet, new_value=round(new_rf, 2), reason=f"给圆形顶边倒 R{new_rf:g} 圆润圆角。"))
+                seen_le_ids: set[str] = set()
+                for he in linked_edges:
+                    fid_le = he.linked_feature_id or ""
+                    if fid_le in seen_le_ids:
+                        continue
+                    seen_le_ids.add(fid_le)
+                    hf = next((f for f in part.features if f.id == fid_le), None)
+                    if hf:
+                        patches.append(FeaturePatch(target_scope="feature", feature_id=hf.id, feature_name=hf.name, field="top_fillet", field_label="孔口/边圆润 R (mm)", old_value=hf.top_fillet, new_value=round(min(new_rf, (hf.diameter or 20) * 0.35), 2), reason=f"为 {hf.name} 口部倒 R{new_rf:g} 圆润圆角。"))
+            else:
+                new_c = min(3.5, max(0.2, float(c_m.group(1)) if c_m else 1.0))
+                if outer_edge_keys:
+                    base_ec = {k: part.edge_chamfers.get(k, part.edge_chamfer) for k in ("top_front", "top_back", "top_left", "top_right")}
+                    next_ec = {**base_ec, **{ek: round(new_c, 2) for ek in outer_edge_keys}}
+                    patches.append(FeaturePatch(target_scope="part", feature_id="__part__", feature_name=f"所选 {len(outer_edge_keys)} 条顶面边", field="edge_chamfers", field_label="局部顶面倒斜角 C (mm)", old_value=base_ec, new_value=next_ec, reason=f"仅对选中的「{edge_names}」倒 45° 斜角 C{new_c:g}mm，自动联动 T08 90° 倒角刀。"))
+                elif has_circular_top_edge:
+                    patches.append(FeaturePatch(target_scope="part", feature_id="__part__", feature_name="圆形外顶边", field="edge_chamfer", field_label="顶边倒斜角 C (mm)", old_value=part.edge_chamfer, new_value=round(new_c, 2), reason=f"圆形顶边倒 45° 斜角 C{new_c:g}mm。"))
+                seen_le_ids = set()
+                for he in linked_edges:
+                    fid_le = he.linked_feature_id or ""
+                    if fid_le in seen_le_ids:
+                        continue
+                    seen_le_ids.add(fid_le)
+                    hf = next((f for f in part.features if f.id == fid_le), None)
+                    if hf:
+                        patches.append(FeaturePatch(target_scope="feature", feature_id=hf.id, feature_name=hf.name, field="chamfer", field_label="轮廓/孔口倒斜角 C (mm)", old_value=hf.chamfer, new_value=round(new_c, 2), reason=f"为 {hf.name} 边缘增加 C{new_c:g}mm 45° 去毛刺倒角。"))
+        findings.append(
+            FeatureReviewFinding(
+                feature_id=sel_edges[0].id,
+                feature_name=edge_names,
+                severity="ok",
+                title=f"已识别选中 {len(sel_edges)} 条棱边",
+                explanation="三轴 CNC 支持两种顶边加工：① 圆润弧面 R 角（T09 球头刀 3D 分层扫掠或内R成型刀）；② 45° 去毛刺斜角 C（T08 90° 倒角刀侧刃一刀走边）。",
+                recommendation="想要圆润手感建议改倒 R2~R3 圆角；仅需去毛刺划手建议用 C0.5~C1.0 斜角。",
+            )
+        )
+
+    if sel_faces:
+        face_names = "、".join(g.label for g in sel_faces)
+        has_side = any(g.id in ("face_front", "face_back", "face_left", "face_right") for g in sel_faces)
+        linked_face_feats: list[FeatureItem] = []
+        seen_lff: set[str] = set()
+        for gf in sel_faces:
+            if gf.linked_feature_id and gf.linked_feature_id not in seen_lff:
+                lf = next((f for f in part.features if f.id == gf.linked_feature_id), None)
+                if lf:
+                    seen_lff.add(lf.id)
+                    linked_face_feats.append(lf)
+
+        if is_modify_intent:
+            # 1) 若选中的是孔内壁/盲孔底/型腔壁/型腔底/凸台面且指令是在修改该特征参数，直接改该特征（并自动联动 2D 草图）
+            for lf in linked_face_feats:
+                if coord_m:
+                    nx, ny = float(coord_m.group(1)), float(coord_m.group(2))
+                    if nx != lf.x:
+                        patches.append(FeaturePatch(feature_id=lf.id, feature_name=lf.name, field="x", field_label="X 坐标 (mm)", old_value=lf.x, new_value=nx, reason=f"整体移动 {lf.name} 至 X={nx:g}mm。"))
+                    if ny != lf.y:
+                        patches.append(FeaturePatch(feature_id=lf.id, feature_name=lf.name, field="y", field_label="Y 坐标 (mm)", old_value=lf.y, new_value=ny, reason=f"整体移动 {lf.name} 至 Y={ny:g}mm。"))
+                else:
+                    if pos_x_m:
+                        nx = float(pos_x_m.group(1))
+                        if nx != lf.x:
+                            patches.append(FeaturePatch(feature_id=lf.id, feature_name=lf.name, field="x", field_label="X 坐标 (mm)", old_value=lf.x, new_value=nx, reason=f"整体移动 {lf.name} 至 X={nx:g}mm。"))
+                    if pos_y_m:
+                        ny = float(pos_y_m.group(1))
+                        if ny != lf.y:
+                            patches.append(FeaturePatch(feature_id=lf.id, feature_name=lf.name, field="y", field_label="Y 坐标 (mm)", old_value=lf.y, new_value=ny, reason=f"整体移动 {lf.name} 至 Y={ny:g}mm。"))
+
+                if dia_m and lf.type in ("hole", "boss") and not ("加" in prompt or "打" in prompt or "掏" in prompt):
+                    nd = float(dia_m.group(1))
+                    if nd != lf.diameter:
+                        patches.append(FeaturePatch(feature_id=lf.id, feature_name=lf.name, field="diameter", field_label="直径 Ø (mm)", old_value=lf.diameter, new_value=nd, reason=f"修改 {lf.name} 直径为 Ø{nd:g}mm。"))
+                if want_through and lf.type == "hole":
+                    patches.append(FeaturePatch(feature_id=lf.id, feature_name=lf.name, field="depth", field_label="加工深度 (mm)", old_value=lf.depth, new_value=part.thickness_z, reason=f"将 {lf.name} 打穿为通孔（深 {part.thickness_z:g}mm）。"))
+                    patches.append(FeaturePatch(feature_id=lf.id, feature_name=lf.name, field="through", field_label="通孔", old_value=lf.through, new_value=True, reason="设为通孔。"))
+                elif depth_m and not ("加" in prompt or "打" in prompt or "掏" in prompt):
+                    ndep = min(part.thickness_z, max(0.5, float(depth_m.group(1))))
+                    patches.append(FeaturePatch(feature_id=lf.id, feature_name=lf.name, field="depth", field_label="加工深度 (mm)", old_value=lf.depth, new_value=ndep, reason=f"修改 {lf.name} 深度为 {ndep:g}mm。"))
+                    if lf.type == "hole" and ndep < part.thickness_z - 0.3 and lf.through:
+                        patches.append(FeaturePatch(feature_id=lf.id, feature_name=lf.name, field="through", field_label="通孔", old_value=lf.through, new_value=False, reason="深度小于板厚，转为盲孔。"))
+                if want_helical and lf.type == "hole" and lf.hole_strategy != "helical_bore":
+                    patches.append(FeaturePatch(feature_id=lf.id, feature_name=lf.name, field="hole_strategy", field_label="孔加工方式", old_value=lf.hole_strategy, new_value="helical_bore", reason="改用螺旋镗孔，圆度更高且少换刀。"))
+                if r_m and lf.type in ("hole", "pocket", "slot", "boss") and not ("内" in prompt):
+                    nrf = min(4.0, max(0.3, float(r_m.group(1))))
+                    patches.append(FeaturePatch(feature_id=lf.id, feature_name=lf.name, field="top_fillet", field_label="顶口圆润倒圆 R (mm)", old_value=lf.top_fillet, new_value=nrf, reason=f"给 {lf.name} 顶口倒 R{nrf:g} 圆润圆角。"))
+                elif (c_m or "斜角" in prompt or "毛刺" in prompt) and lf.type in ("hole", "pocket", "slot", "boss"):
+                    ncf = min(3.5, max(0.2, float(c_m.group(1)) if c_m else 1.0))
+                    patches.append(FeaturePatch(feature_id=lf.id, feature_name=lf.name, field="chamfer", field_label="顶口倒斜角 C (mm)", old_value=lf.chamfer, new_value=ncf, reason=f"给 {lf.name} 顶口倒 C{ncf:g} 45° 斜角。"))
+                if allow_m and lf.type in ("pocket", "slot"):
+                    nal = float(allow_m.group(1))
+                    patches.append(FeaturePatch(feature_id=lf.id, feature_name=lf.name, field="wall_finish_allowance", field_label="侧壁精修余量 (mm)", old_value=lf.wall_finish_allowance, new_value=nal, reason=f"调整 {lf.name} 侧壁精修余量为 {nal:g}mm。"))
+                if len_m and lf.type in ("pocket", "slot", "boss"):
+                    nl = max(4.0, float(len_m.group(1)))
+                    patches.append(FeaturePatch(feature_id=lf.id, feature_name=lf.name, field="length", field_label="长度 (mm)", old_value=lf.length, new_value=nl, reason=f"调整 {lf.name} 长度为 {nl:g}mm。"))
+                if wid_m and lf.type in ("pocket", "slot", "boss"):
+                    nw = max(4.0, float(wid_m.group(1)))
+                    patches.append(FeaturePatch(feature_id=lf.id, feature_name=lf.name, field="width", field_label="宽度 (mm)", old_value=lf.width, new_value=nw, reason=f"调整 {lf.name} 宽度为 {nw:g}mm。"))
+
+            # 2) 若选中的是零件外表面（未绑定局部特征），直接修改零件外形尺寸或飞面余量
+            if not linked_face_feats:
+                if thick_m:
+                    nv = max(3.0, float(thick_m.group(1)))
+                    patches.append(
+                        FeaturePatch(
+                            target_scope="part",
+                            feature_id="__part__",
+                            feature_name=face_names,
+                            field="thickness_z",
+                            field_label="零件厚度 Z (mm)",
+                            old_value=part.thickness_z,
+                            new_value=nv,
+                            reason=f"按指令将零件厚度调整为 {nv:g}mm。",
+                        )
+                    )
+                if len_m:
+                    nv = max(10.0, float(len_m.group(1)))
+                    patches.append(
+                        FeaturePatch(
+                            target_scope="part",
+                            feature_id="__part__",
+                            feature_name=face_names,
+                            field="length_x",
+                            field_label="零件长度 X (mm)",
+                            old_value=part.length_x,
+                            new_value=nv,
+                            reason=f"按指令将零件长度调整为 {nv:g}mm。",
+                        )
+                    )
+                if wid_m:
+                    nv = max(10.0, float(wid_m.group(1)))
+                    patches.append(
+                        FeaturePatch(
+                            target_scope="part",
+                            feature_id="__part__",
+                            feature_name=face_names,
+                            field="width_y",
+                            field_label="零件宽度 Y (mm)",
+                            old_value=part.width_y,
+                            new_value=nv,
+                            reason=f"按指令将零件宽度调整为 {nv:g}mm。",
+                        )
+                    )
+            if allow_m and any(g.id == "face_top" for g in sel_faces):
+                nv = max(0.0, min(5.0, float(allow_m.group(1))))
+                patches.append(
+                    FeaturePatch(
+                        target_scope="part",
+                        feature_id="__part__",
+                        feature_name="顶面 (Z=0)",
+                        field="stock_top_allowance",
+                        field_label="顶面飞面余量 (mm)",
+                        old_value=part.stock_top_allowance,
+                        new_value=nv,
+                        reason=f"将顶面飞面找平余量调整为 {nv:g}mm。",
+                    )
+                )
+            # 在选中的顶面/型腔底面/凸台顶面快速加孔
+            if ("加" in prompt or "掏" in prompt or "打" in prompt) and ("孔" in prompt) and dia_m:
+                f0 = sel_faces[0]
+                cx = f0.position[0] if len(f0.position) >= 2 else part.length_x / 2.0
+                cy = f0.position[1] if len(f0.position) >= 2 else part.width_y / 2.0
+                z_drop = abs(f0.position[2]) if len(f0.position) >= 3 and f0.position[2] < 0 else 0.0
+                d_val = float(dia_m.group(1))
+                is_th = "通孔" in prompt or "穿透" in prompt or "打穿" in prompt
+                raw_dep = float(depth_m.group(1)) if depth_m else (part.thickness_z if is_th else 10.0)
+                abs_dep = part.thickness_z if is_th else min(part.thickness_z, z_drop + raw_dep)
+                nf = FeatureItem(
+                    id=f"f_face_h_{int(time.time()) % 10000}",
+                    name=f"{f0.label.split(' ')[0]} Ø{d_val:g}×{abs_dep:g}",
+                    type="hole",
+                    x=round(cx, 2),
+                    y=round(cy, 2),
+                    diameter=d_val,
+                    depth=round(abs_dep, 2),
+                    through=is_th or abs_dep >= part.thickness_z - 0.2,
+                    hole_strategy="helical_bore" if d_val > 12 else "auto",
+                    notes=f"由 AI 根据所选面「{f0.label}」生成",
+                )
+                patches.append(
+                    FeaturePatch(
+                        target_scope="add_feature",
+                        feature_id=nf.id,
+                        feature_name=nf.name,
+                        field="feature",
+                        field_label="在所选面新增孔特征",
+                        old_value="无",
+                        new_value=nf.model_dump(),
+                        reason=f"在「{f0.label}」中心新增 Ø{d_val:g} 深 {abs_dep:g}mm 孔。",
+                    )
+                )
+        findings.append(
+            FeatureReviewFinding(
+                feature_id=sel_faces[0].id,
+                feature_name=face_names,
+                severity="warn" if has_side else "ok",
+                title=f"已识别选中 {len(sel_faces)} 个面" + ("（含侧面）" if has_side else ""),
+                explanation=(
+                    "三轴 CNC 主轴沿 Z 轴向下加工：顶面与型腔底面可直接一次性钻铣掏空；若需在侧面钻孔/开槽，需在第二序翻面立夹。"
+                    if has_side
+                    else "所选水平面可直接三轴钻铣或在此面新建 2D 草图进行拉伸掏空/建凸台。"
+                ),
+                recommendation="可直接在下方输入修改尺寸/加孔指令，或点击「在此面新建 2D 草图」手动绘制掏空。",
+            )
+        )
+
+    end_mills = [t for t in tools if t.type == "end_mill" and t.suitable_for_steel]
+    drills = [t for t in tools if t.type == "drill" and t.suitable_for_steel]
+    smallest_em = min(end_mills, key=lambda t: t.diameter) if end_mills else None
+
+    for feat in selected:
+        if is_modify_intent:
+            if want_delete and feat.type != "top_face":
+                patches.append(
+                    FeaturePatch(
+                        target_scope="delete_feature",
+                        feature_id=feat.id,
+                        feature_name=feat.name,
+                        field="delete",
+                        field_label="删除特征",
+                        old_value=feat.name,
+                        new_value="已移除",
+                        reason=f"按指令删除 {feat.name}。",
+                    )
+                )
+                continue
+            if shift_dx != 0.0:
+                nx = round(max(4.0, min(part.length_x - 4.0, feat.x + shift_dx)), 2)
+                if nx != feat.x:
+                    patches.append(FeaturePatch(feature_id=feat.id, feature_name=feat.name, field="x", field_label="X 坐标 (mm)", old_value=feat.x, new_value=nx, reason=f"X 坐标{'右' if shift_dx > 0 else '左'}移至 {nx:g}mm。"))
+            if shift_dy != 0.0:
+                ny = round(max(4.0, min(part.width_y - 4.0, feat.y + shift_dy)), 2)
+                if ny != feat.y:
+                    patches.append(FeaturePatch(feature_id=feat.id, feature_name=feat.name, field="y", field_label="Y 坐标 (mm)", old_value=feat.y, new_value=ny, reason=f"Y 坐标{'上' if shift_dy > 0 else '下'}移至 {ny:g}mm。"))
+            if delta_dia_m and feat.type in ("hole", "boss") and not dia_m:
+                new_d = round((feat.diameter or 10.0) + float(delta_dia_m.group(1)), 2)
+                patches.append(FeaturePatch(feature_id=feat.id, feature_name=feat.name, field="diameter", field_label="孔径 Ø (mm)", old_value=feat.diameter, new_value=new_d, reason=f"孔径增加至 Ø{new_d:g}mm。"))
+            if delta_depth_m and not depth_m:
+                new_dep = round(min(part.thickness_z, feat.depth + float(delta_depth_m.group(1))), 2)
+                if new_dep != feat.depth:
+                    patches.append(FeaturePatch(feature_id=feat.id, feature_name=feat.name, field="depth", field_label="加工深度 (mm)", old_value=feat.depth, new_value=new_dep, reason=f"深度增加至 {new_dep:g}mm。"))
+            if dia_m and feat.type == "hole":
+                new_d = float(dia_m.group(1))
+                if new_d != feat.diameter:
+                    patches.append(
+                        FeaturePatch(
+                            feature_id=feat.id,
+                            feature_name=feat.name,
+                            field="diameter",
+                            field_label="孔径 Ø (mm)",
+                            old_value=feat.diameter,
+                            new_value=new_d,
+                            reason=f"按指令将 {feat.name} 孔径修改为 Ø{new_d:g}mm。",
+                        )
+                    )
+            if depth_m:
+                new_dep = float(depth_m.group(1))
+                if new_dep != feat.depth:
+                    patches.append(
+                        FeaturePatch(
+                            feature_id=feat.id,
+                            feature_name=feat.name,
+                            field="depth",
+                            field_label="加工深度 (mm)",
+                            old_value=feat.depth,
+                            new_value=new_dep,
+                            reason=f"按指令将 {feat.name} 深度调整为 {new_dep:g}mm。",
+                        )
+                    )
+            if r_m and feat.type in ("pocket", "slot", "contour"):
+                new_r = float(r_m.group(1))
+                if new_r != feat.corner_radius:
+                    patches.append(
+                        FeaturePatch(
+                            feature_id=feat.id,
+                            feature_name=feat.name,
+                            field="corner_radius",
+                            field_label="内/外 R 角 (mm)",
+                            old_value=feat.corner_radius,
+                            new_value=new_r,
+                            reason=f"将 {feat.name} 的 R 角调整为 R{new_r:g}。",
+                        )
+                    )
+            if feat.type in ("hole", "boss"):
+                if r_m or (any(k in prompt for k in ("圆角", "圆润", "弧")) and not (c_m or "斜角" in prompt)):
+                    nrf = min(4.0, max(0.3, float(r_m.group(1)) if r_m else 1.5))
+                    patches.append(
+                        FeaturePatch(
+                            feature_id=feat.id,
+                            feature_name=feat.name,
+                            field="top_fillet",
+                            field_label="顶口圆润 R (mm)",
+                            old_value=feat.top_fillet,
+                            new_value=nrf,
+                            reason=f"给 {feat.name} 顶口倒 R{nrf:g} 圆润圆角。",
+                        )
+                    )
+                elif c_m or "斜角" in prompt or "倒角" in prompt or "毛刺" in prompt:
+                    ncf = min(3.5, max(0.2, float(c_m.group(1)) if c_m else 1.0))
+                    patches.append(
+                        FeaturePatch(
+                            feature_id=feat.id,
+                            feature_name=feat.name,
+                            field="chamfer",
+                            field_label="顶口倒斜角 C (mm)",
+                            old_value=feat.chamfer,
+                            new_value=ncf,
+                            reason=f"给 {feat.name} 顶口倒 C{ncf:g} 45° 斜角。",
+                        )
+                    )
+            if allow_m and feat.type in ("pocket", "slot", "contour"):
+                new_al = float(allow_m.group(1))
+                patches.append(
+                    FeaturePatch(
+                        feature_id=feat.id,
+                        feature_name=feat.name,
+                        field="wall_finish_allowance",
+                        field_label="侧壁精修余量 (mm)",
+                        old_value=feat.wall_finish_allowance,
+                        new_value=new_al,
+                        reason=f"将精加工余量调整为 {new_al:g}mm。",
+                    )
+                )
+            if want_helical and feat.type == "hole" and feat.hole_strategy != "helical_bore":
+                patches.append(
+                    FeaturePatch(
+                        feature_id=feat.id,
+                        feature_name=feat.name,
+                        field="hole_strategy",
+                        field_label="孔加工方式",
+                        old_value=feat.hole_strategy,
+                        new_value="helical_bore",
+                        reason="改用立铣刀螺旋镗孔，无需单独换钻头且圆度更高。",
+                    )
+                )
+            if want_drill and feat.type == "hole" and feat.hole_strategy != "peck_drill":
+                patches.append(
+                    FeaturePatch(
+                        feature_id=feat.id,
+                        feature_name=feat.name,
+                        field="hole_strategy",
+                        field_label="孔加工方式",
+                        old_value=feat.hole_strategy,
+                        new_value="peck_drill",
+                        reason="切换为麻花钻啄钻排屑模式。",
+                    )
+                )
+
+        if feat.type == "hole":
+            d = feat.diameter or 8.0
+            has_drill = any(abs(t.diameter - d) <= 0.15 for t in drills)
+            findings.append(
+                FeatureReviewFinding(
+                    feature_id=feat.id,
+                    feature_name=feat.name,
+                    severity="warn" if not has_drill else "ok",
+                    title=f"无 Ø{d:g} 钻头，推荐螺旋镗孔" if not has_drill else f"Ø{d:g} 孔参数合理",
+                    explanation="当前刀库无对应钻头时用立铣刀螺旋镗孔可减少手动换刀并提升圆度。" if not has_drill else "刀库刀具与深度匹配正常。",
+                    recommendation="可使用螺旋镗孔或按当前啄钻方案加工。",
+                )
+            )
+        elif feat.type in ("pocket", "slot"):
+            r_c = feat.corner_radius
+            too_small = smallest_em is not None and r_c > 0 and r_c < smallest_em.diameter / 2.0 + 0.3
+            findings.append(
+                FeatureReviewFinding(
+                    feature_id=feat.id,
+                    feature_name=feat.name,
+                    severity="warn" if too_small else "ok",
+                    title=f"内 R 角 R{r_c:g} 偏小" if too_small else f"型腔深度 {feat.depth:g}mm 与 R{r_c:g} 匹配良好",
+                    explanation="建议 R 角 ≥ 3.5mm 以便 Ø6 钢用铣刀顺畅清角并减少换刀。" if too_small else "可采用中心螺旋下刀 + 自适应恒负载开粗。",
+                    recommendation="若装配允许可放大内 R 角至 R3.5 或 R4.0。" if too_small else "参数安全，可直接加工。",
+                )
+            )
+        else:
+            findings.append(
+                FeatureReviewFinding(
+                    feature_id=feat.id,
+                    feature_name=feat.name,
+                    severity="ok",
+                    title=f"{feat.name} 检查正常",
+                    explanation="特征尺寸与当前机床刚性匹配。",
+                    recommendation="可直接生成刀路。",
+                )
+            )
+
+    all_labels = [g.label for g in geom_refs] + [f.name for f in selected]
+    names = "、".join(all_labels[:2]) + (f" 等 {len(all_labels)} 处" if len(all_labels) > 2 else "")
+    if is_modify_intent and patches:
+        findings = [fd for fd in findings if fd.severity != "ok"]
+        short_changes = " · ".join(f"{p.field_label.split(' ')[0]}→{p.new_value}" for p in patches[:2] if not isinstance(p.new_value, dict))
+        summary_txt = f"已修改 {names}" + (f"（{short_changes}）" if short_changes else "")
+    else:
+        summary_txt = f"已识别「{names}」并完成工艺审查。"
+    return FeatureReviewResponse(
+        used_live_ai=False,
+        provider_label="内置 CNC 工艺引擎",
+        summary=summary_txt,
+        findings=findings,
+        patches=patches,
+    )
+
+
+def _infer_regular_polygon_sides(text: str) -> Optional[int]:
+    """从特征名称、备注或用户描述中识别正多边形边数（防止 LLM 只写“六角盲腔”却漏掉 polygon_points）。"""
+    if not text:
+        return None
+    low = text.lower()
+    if any(k in low for k in ("六角", "六边", "hex", "hexagon")):
+        return 6
+    if any(k in low for k in ("八角", "八边", "oct", "octagon")):
+        return 8
+    if any(k in low for k in ("五角", "五边", "pent", "pentagon")):
+        return 5
+    if any(k in low for k in ("三角", "三边", "triangle")):
+        return 3
+    m = re.search(r"正?\s*(\d+)\s*(?:边形|角形)", text)
+    if m:
+        n = int(m.group(1))
+        if 3 <= n <= 16:
+            return n
+    return None
+
+
+def _build_regular_polygon_points(
+    cx: float,
+    cy: float,
+    radius: float,
+    sides: int,
+    rotation_deg: float = 0.0,
+) -> list[list[float]]:
+    """按外接圆半径与边数确定性生成逆时针正多边形顶点 [[x, y], ...]，零三角计算误差。"""
+    n = max(3, min(16, int(sides)))
+    r = max(1.0, float(radius))
+    rot = math.radians(rotation_deg)
+    return [
+        [
+            round(cx + r * math.cos(rot + 2.0 * math.pi * k / n), 2),
+            round(cy + r * math.sin(rot + 2.0 * math.pi * k / n), 2),
+        ]
+        for k in range(n)
+    ]
+
+
+def _sanitize_ai_part(part: PartModel) -> tuple[PartModel, list[str]]:
+    """
+    AI 建模后置几何与物理一致性核验（确定性几何内核守门员）：
+    1. 盲孔 vs 通孔强校验（depth < thickness_z - 0.6 强制 through=False）；
+    2. 大孔（> Ø12mm）自动默认 helical_bore；
+    3. 多边形/六角形自动合成与顶点同步：凡特征为正多边形但缺少 polygon_points，确定性生成精确 N 边形顶点，并在坐标收敛时同步平移顶点；
+    4. 坐标边界、圆角半径与最小壁厚保护 + 自动错开重合的多孔。
+    """
+    notes: list[str] = []
+    holes = [f for f in part.features if f.type == "hole"]
+
+    # 检查大孔是否导致工件过小放不下（例如两个 Ø30 孔至少需要 2*30 + 24 = 84mm 长、30 + 16 = 46mm 宽）
+    if holes:
+        max_d = max((h.diameter or 8.0) for h in holes)
+        min_needed_y = max_d + 16.0
+        min_needed_x = max_d + 16.0
+        if len(holes) == 2:
+            d_sum = sum((h.diameter or 8.0) for h in holes)
+            min_needed_x = max(min_needed_x, d_sum + 26.0)
+        if part.length_x < min_needed_x:
+            part.length_x = round(min_needed_x + 10.0, 1)
+            part.stock_x = max(part.stock_x, part.length_x + 4.0)
+            notes.append(f"为保证孔间与边缘安全壁厚，已自动将零件长度调整至 {part.length_x:g}mm。")
+        if part.width_y < min_needed_y:
+            part.width_y = round(min_needed_y + 10.0, 1)
+            part.stock_y = max(part.stock_y, part.width_y + 4.0)
+            notes.append(f"为保证孔径边缘安全壁厚，已自动将零件宽度调整至 {part.width_y:g}mm。")
+
+    lx, ly, lz = part.length_x, part.width_y, part.thickness_z
+
+    # 修复盲孔/通孔标记、大孔螺旋策略及单孔越界
+    for f in part.features:
+        if f.type == "hole":
+            d = max(1.0, float(f.diameter or 8.0))
+            f.diameter = d
+            if f.depth >= lz - 0.5:
+                f.depth = lz
+                f.through = True
+            else:
+                f.through = False
+            if d > 12.5 and f.hole_strategy == "auto":
+                f.hole_strategy = "helical_bore"
+            margin = d / 2.0 + 4.0
+            f.x = round(min(max(f.x, margin), max(margin, lx - margin)), 2)
+            f.y = round(min(max(f.y, margin), max(margin, ly - margin)), 2)
+        elif f.type in ("pocket", "slot", "boss"):
+            inferred_sides = _infer_regular_polygon_sides(f"{f.name} {f.notes}") if f.type in ("pocket", "boss") else None
+            base_dim = max(float(f.diameter or 0.0), float(f.length or 0.0), float(f.width or 0.0))
+            if inferred_sides and len(f.polygon_points) < 3:
+                dia = min(min(lx, ly) - 8.0, max(4.0, base_dim or 20.0))
+                f.length = round(dia, 2)
+                f.width = round(dia, 2)
+                f.corner_radius = 0.0
+                f.polygon_points = _build_regular_polygon_points(f.x, f.y, dia / 2.0, inferred_sides)
+                if f.type == "boss":
+                    f.boss_shape = "polygon"
+                notes.append(f"已自动按精确正{inferred_sides}边形几何补全「{f.name}」顶点。")
+            if f.type == "boss":
+                if len(f.polygon_points) >= 3:
+                    f.boss_shape = "polygon"
+                f.depth = max(0.5, min(60.0, f.depth))
+                f.through = False
+            else:
+                pw = min(lx - 8.0, max(4.0, float(f.length or 30.0)))
+                ph = min(ly - 8.0, max(4.0, float(f.width or 20.0)))
+                f.length = round(pw, 2)
+                f.width = round(ph, 2)
+                f.depth = min(lz, max(0.5, f.depth))
+                f.through = f.depth >= lz - 0.4
+                old_x, old_y = f.x, f.y
+                f.x = round(min(max(f.x, pw / 2.0 + 3.0), max(pw / 2.0 + 3.0, lx - pw / 2.0 - 3.0)), 2)
+                f.y = round(min(max(f.y, ph / 2.0 + 3.0), max(ph / 2.0 + 3.0, ly - ph / 2.0 - 3.0)), 2)
+                if len(f.polygon_points) >= 3:
+                    dx, dy = f.x - old_x, f.y - old_y
+                    if abs(dx) > 1e-4 or abs(dy) > 1e-4:
+                        f.polygon_points = [[round(pt[0] + dx, 2), round(pt[1] + dy, 2)] for pt in f.polygon_points]
+                else:
+                    max_r = min(pw, ph) * 0.48
+                    if f.corner_radius > max_r:
+                        f.corner_radius = round(max_r, 2)
+        elif f.type in ("top_face", "contour"):
+            f.x = round(lx / 2.0, 2)
+            f.y = round(ly / 2.0, 2)
+            f.length = lx
+            f.width = ly
+
+    # 检测并自动排开相互重叠/碰壁的孔（常见 AI 失误：把两个孔都放在中心点）
+    if len(holes) >= 2:
+        has_overlap = False
+        for i in range(len(holes)):
+            for j in range(i + 1, len(holes)):
+                h1, h2 = holes[i], holes[j]
+                dist = ((h1.x - h2.x) ** 2 + (h1.y - h2.y) ** 2) ** 0.5
+                min_dist = ((h1.diameter or 8.0) + (h2.diameter or 8.0)) / 2.0 + 3.0
+                if dist < min_dist:
+                    has_overlap = True
+                    break
+            if has_overlap:
+                break
+        if has_overlap:
+            n = len(holes)
+            for idx, h in enumerate(holes):
+                h.x = round(lx * (idx + 1) / (n + 1), 2)
+                h.y = round(ly / 2.0, 2)
+            notes.append(f"检测到 AI 初始排布的 {n} 个孔存在重叠，已自动沿中心线均匀错开排布。")
+
+    # 同步毛坯形状与尺寸，避免矩形工件残留圆形棒料毛坯（“圆套长方体”）
+    if part.part_shape == "rectangular" and part.stock_shape == "cylindrical":
+        part.stock_shape = "rectangular"
+        part.stock_diameter = None
+    elif part.part_shape == "circular" and part.stock_shape == "cylindrical":
+        d_stock = max(lx, ly) + 6.0
+        part.stock_diameter = max(part.stock_diameter or 0.0, d_stock)
+        part.stock_x = part.stock_diameter
+        part.stock_y = part.stock_diameter
+
+    part.stock_x = max(part.stock_x, lx)
+    part.stock_y = max(part.stock_y, ly)
+    part.stock_z = max(part.stock_z, lz + part.stock_top_allowance)
+    return part, notes
+
+
+def _sync_sketches_with_features(part: PartModel) -> PartModel:
+    """参数化草图与 3D 特征双向同步：跟随特征位置/尺寸变化并自动清理已失效的残留草图印子。"""
+    if not part.sketch_entities:
+        return part
+    feat_map = {f.id: f for f in part.features}
+    next_sk: list[SketchEntity] = []
+    changed = False
+    for sk in part.sketch_entities:
+        if not sk.linked_feature_id:
+            next_sk.append(sk)
+            continue
+        feat = feat_map.get(sk.linked_feature_id)
+        if feat is None:
+            changed = True
+            continue
+        if sk.kind == "circle":
+            nd = feat.diameter if feat.diameter is not None else (sk.diameter or 10.0)
+            ncx, ncy = round(feat.x, 2), round(feat.y, 2)
+            if sk.cx != ncx or sk.cy != ncy or sk.diameter != nd:
+                changed = True
+                next_sk.append(sk.model_copy(update={"cx": ncx, "cy": ncy, "diameter": nd, "label": f"圆 Ø{nd:g}"}))
+            else:
+                next_sk.append(sk)
+        elif sk.kind in ("rect", "slot"):
+            nw = feat.length if feat.length is not None else (sk.width or 20.0)
+            nh = feat.width if feat.width is not None else (sk.height or 16.0)
+            ncx, ncy = round(feat.x, 2), round(feat.y, 2)
+            nr = feat.corner_radius
+            if sk.cx != ncx or sk.cy != ncy or sk.width != nw or sk.height != nh or sk.corner_radius != nr:
+                changed = True
+                next_sk.append(sk.model_copy(update={"cx": ncx, "cy": ncy, "width": nw, "height": nh, "corner_radius": nr}))
+            else:
+                next_sk.append(sk)
+        elif sk.kind == "polygon" and len(sk.points) >= 3:
+            xs = [p[0] for p in sk.points]
+            ys = [p[1] for p in sk.points]
+            dx = feat.x - (min(xs) + max(xs)) / 2.0
+            dy = feat.y - (min(ys) + max(ys)) / 2.0
+            if math.hypot(dx, dy) > 0.05:
+                changed = True
+                next_sk.append(sk.model_copy(update={"points": [[round(p[0] + dx, 2), round(p[1] + dy, 2)] for p in sk.points]}))
+            else:
+                next_sk.append(sk)
+        else:
+            next_sk.append(sk)
+    return part.model_copy(update={"sketch_entities": next_sk}) if changed else part
+
+
+def _detect_prompt_ambiguity(
+    prompt: str,
+    current_part: Optional[PartModel],
+) -> Optional[ClarificationPrompt]:
+    """
+    在真正修改 3D 模型前，先识别高频 CNC 工程歧义（如多孔“边缘距离”究竟指两孔之间还是距工件边缘、
+    “倒角”究竟指 45° C 斜角还是圆润 R 圆角），主动返回可点击选项请用户确认，避免 AI 盲目猜测。
+    """
+    p = (prompt or "").strip()
+    if not p:
+        return None
+    # 若本身是明确澄清后的指令或撤销/删除指令，直接放行
+    if any(k in p for k in ("撤销", "撤回", "重做", "清空", "删掉", "删除", "明确按")):
+        return None
+
+    # 歧义 1：多孔 + 模糊“边缘距离 / 边距 / 距离边缘 X mm”
+    has_multi_holes = bool(re.search(r"([2-9两二三四五六七八]\s*个?孔|多孔|阵列孔|对孔|双孔|两孔|四孔)", p))
+    m_edge_dist = re.search(r"(?:空?边缘距离|距离边缘|边缘距|边距)\s*[为是约]?\s*(\d+(?:\.\d+)?)\s*(?:mm|毫米)?", p)
+    has_explicit_ref = any(
+        k in p
+        for k in (
+            "两孔之间",
+            "两个孔之间",
+            "两个孔的边缘",
+            "两孔的边缘",
+            "孔与孔",
+            "孔间",
+            "孔净距",
+            "孔边缘净距",
+            "距离工件边",
+            "距工件边",
+            "距板边",
+            "距外边",
+            "距离外边",
+            "工件边缘",
+            "圆心距",
+            "中心距",
+            "不是距离工件",
+        )
+    )
+    if has_multi_holes and m_edge_dist and not has_explicit_ref:
+        dist_val = m_edge_dist.group(1)
+        return ClarificationPrompt(
+            question=f"你提到的「边缘距离 {dist_val} mm」具体指哪一种？点选即可直接生成：",
+            options=[
+                ClarificationOption(
+                    label=f"两个孔之间的边缘净距 {dist_val} mm",
+                    description=f"孔与孔之间留 {dist_val} mm 实体壁厚（中心距 = 孔径 + {dist_val} mm），整体居中排布",
+                    resolved_prompt=f"{p}（明确按：两孔之间的边缘净距为 {dist_val}mm，中心距=孔径+{dist_val}mm，整体居中排布）",
+                ),
+                ClarificationOption(
+                    label=f"孔边缘距离工件外边缘 {dist_val} mm",
+                    description=f"每个孔外边贴近零件四周外边，留 {dist_val} mm 边距",
+                    resolved_prompt=f"{p}（明确按：孔边缘距离工件外边缘 {dist_val}mm）",
+                ),
+                ClarificationOption(
+                    label=f"两孔圆心中心距为 {dist_val} mm",
+                    description=f"孔圆心到孔圆心直接相距 {dist_val} mm（仅适合小孔）",
+                    resolved_prompt=f"{p}（明确按：两孔圆心中心距为 {dist_val}mm）",
+                ),
+            ],
+        )
+
+    # 歧义 2：仅说“倒角 X mm”，未指明 C 45° 斜角还是 R 圆润圆角
+    m_bevel = re.search(r"倒角\s*(\d+(?:\.\d+)?)\s*(?:mm|毫米)?", p)
+    has_bevel_kind = bool(
+        re.search(r"([CcRr]\s*\d|斜角|45|圆角|圆润|弧角|沉孔|倒圆|圆弧)", p)
+    )
+    if m_bevel and not has_bevel_kind:
+        bv = m_bevel.group(1)
+        return ClarificationPrompt(
+            question=f"你说的「倒角 {bv} mm」需要哪种加工形状？",
+            options=[
+                ClarificationOption(
+                    label=f"45° 直斜角（C{bv}）",
+                    description="标准机械 45° 斜面去毛刺，用倒角刀加工",
+                    resolved_prompt=f"{p}（明确按：45°直斜角 C{bv}）",
+                ),
+                ClarificationOption(
+                    label=f"圆润圆弧角（R{bv}）",
+                    description="光滑顺手的圆弧过渡，自动配球头刀精修",
+                    resolved_prompt=f"{p}（明确按：圆润圆角 R{bv}）",
+                ),
+            ],
+        )
+
+    return None
+
+
+async def build_part_from_prompt(
+    prompt: str,
+    current_part: Optional[PartModel],
+    ai_config: Optional[AIProviderConfig],
+    chat_history: Optional[list[AIChatTurn]] = None,
+    recent_actions: Optional[list[str]] = None,
+) -> TextToCADResponse:
+    """
+    核心功能：用大白话直接 AI 精确建模（支持从零形容毛坯/飞面/钻孔/R角/螺旋镗孔/外轮廓/刻字，也支持多轮记忆、相对修改、歧义主动询问选项与撤销/重做）。
+    优先调用 DeepSeek deepseek-flash（官方 json_object 模式），不可用时自动走离线中文自然语言几何解析兜底。
+    """
+    # 0. 先做工程歧义快检：遇到典型歧义（如多孔“边缘距离”基准不清）直接给出可点击选项，绝不盲目瞎改模型
+    quick_clarify = _detect_prompt_ambiguity(prompt, current_part)
+    if quick_clarify is not None:
+        return TextToCADResponse(
+            used_live_ai=False,
+            provider_label="工程语义澄清",
+            part=current_part or DEFAULT_BLANK_PART.model_copy(deep=True),
+            summary=quick_clarify.question,
+            parsed_steps=[opt.label for opt in quick_clarify.options],
+            needs_clarification=True,
+            clarification=quick_clarify,
+        )
+
+    provider, base_url, api_key, model, temperature = _resolve_effective_config(ai_config)
+
+    if api_key or provider == "ollama":
+        system_prompt = (
+            "你是资深三轴 CNC 机械 CAD 建模与工艺工程师。用户会用大白话描述毛坯大小、材料、飞面深度、哪里钻孔/盲孔/通孔/螺旋镗孔、哪里铣槽/型腔、R角多大、外轮廓形状、哪里刻字，或要求撤销/删除此前操作。\n"
+            "请将其精准转换为结构化 3D 零件 JSON（坐标系：零件左下角为 (0,0)，右上角为 (length_x, width_y)，所有尺寸单位均为 mm）。\n"
+            "【关键规则，必须严格遵守】：\n"
+            "1. 盲孔 vs 通孔：若用户指定了具体孔深（如“10毫米深”“深8mm”）且该深度小于零件厚度 thickness_z，则必须是盲孔（through=false，depth=10），绝不要设为通孔！若用户没说零件厚度，默认厚度取 max(20, 最大孔深 + 8) 以保证底部有足够壁厚。\n"
+            "2. 多孔排布与替换防叠加：若用户说“两个 Ø30 的孔”或“两个孔上下排列”但没给具体坐标，请沿中心线对称均匀排布（严禁坐标重合或贴近边缘壁厚不足）；并且除非用户明确说“再加/新增/追加”，否则应替换当前零件原有的孔特征为这 2 个孔，绝不要把新孔叠加在旧孔上导致变成 4 个孔！\n"
+            "3. 大孔与螺纹孔工艺：直径大于 12mm 的孔默认设 hole_strategy=\"helical_bore\"；若用户要求螺纹孔/攻丝孔（如“4个M6螺纹孔”“M8攻丝孔”），请在该 hole 特征加上 `\"thread_spec\": \"M6\"`（支持 M3/M4/M5/M6/M8/M10/M12）并将 `diameter` 设为国标底孔径（M3=2.5, M4=3.3, M5=4.2, M6=5.0, M8=6.8, M10=8.5, M12=10.2），系统会自动生成底孔+G84刚性攻丝/螺纹铣削！\n"
+            "4. 增量与多轮记忆：请结合对话历史与 recent_actions 理解“刚才那个/上一步/再往右移 10mm/再加深 3mm/改回 Ø12”等追问；未重新指定整体外形尺寸时，务必保留 current_part 尺寸与未冲突特征并修改原特征 ID。\n"
+            "5. 撤销/选择性撤回协议：\n"
+            "   - 若用户要求纯粹回退历史（如“撤销上一步 / 撤回两步 / 算了不要刚才的操作”），请在 JSON 顶层返回 `\"undo_steps\": 1`（或具体步数），`summary` 简短说明将要撤销的操作；若要求重做则返回 `\"redo_steps\": 1`。\n"
+            "   - 若用户要求“选择性撤回某特征但保留后续其它修改”（如“把刚才那个孔删掉，保留后面加的槽”），请直接从 `part.features` 移除目标特征（或还原该特征旧尺寸），`undo_steps` 保持 `0`。\n"
+            "6. 极简回复：`summary` 严格控制在 25 个汉字以内（直述结果，不废话），`parsed_steps` 最多 3 条简短参数要点。\n"
+            "7. 歧义主动询问协议（不要盲目猜测！）：若用户指令存在明显几何歧义（例如“边距/边缘距离”分不清是孔间净距还是距工件外边、未说明通孔还是盲孔深度、排布方向不清、或两孔沉孔明显冲突），请不要瞎改模型，而是返回 `\"needs_clarification\": true` 与 `\"clarification\": {\"question\": \"一句简短提问\", \"options\": [{\"label\": \"选项标题\", \"description\": \"一句白话解释\", \"resolved_prompt\": \"结合原话写成的无歧义完整指令\"}]}`（给 2~3 个最可能选项）。若意图已明确，则 `needs_clarification` 为 `false` 直接生成模型。\n"
+            "8. 正多边形、圆弧槽、S形弯曲槽与阵列【强参数化编译协议，严禁手算坐标】！\n"
+            "   - 当需要在现有零件（current_part != null）上新增/修改/删除特征、加阵列、加圆弧槽/弯曲槽、加六角形/星形、改倒角或尺寸时，【优先】在 JSON 顶层返回 `\"operations\": [...]` 原子操作列表（无需重吐整份 `part`，这样绝对不会意外丢掉用户已有圆角、毛坯模式或其他特征！）。\n"
+            "   - 支持的原子操作 `op`：\n"
+            "     • `add_parametric`（追加）或 `replace_by_type`（替换同类旧特征防叠加）：\n"
+            "       `{\"op\":\"add_parametric\",\"spec\":{\"shape\":\"polygon|star|arc_slot|curved_path|hole|rect|slot\",\"action\":\"cut|boss\",\"name\":\"六角盲腔\",\"sides\":6,\"diameter\":20,\"depth\":5,\"pattern\":{\"kind\":\"circular\",\"count\":6,\"bcd\":56}}}`\n"
+            "       - 形状 `shape` 完整支持：`hole`(支持 `thread_spec:\"M6\"`)、`rect`、`slot`(支持任意 `rotation_deg`)、`polygon`(`sides:3~16`, `diameter`)、`star`(`sides:5`, `inner_ratio:0.45`)、`arc_slot`(弯曲圆弧槽：`cx,cy,arc_radius,start_deg,end_deg,slot_width,depth`)、`curved_path`(S形/波浪/多点平滑弯曲槽：`control_points:[[x,y],...],slot_width,depth`)。\n"
+            "       - 阵列 `pattern` 完整支持：`single`、`circular`(`count,bcd,cx,cy,start_deg,rotate_items`)、`rectangular`(`nx,ny,dx,dy` 或 `margin_x,margin_y`)、`linear`(`count,spacing,angle_deg`)、`mirror`(`axis:\"x\"|\"y\"|\"both\"`)。\n"
+            "     • `update_feature`: `{\"op\":\"update_feature\",\"feature_id\":\"...\",\"dx\":10,\"dy\":0,\"diameter\":16,\"depth\":12,\"through\":false,\"chamfer\":1,\"top_fillet\":2,\"thread_spec\":\"M6\"}`\n"
+            "     • `delete_feature`: `{\"op\":\"delete_feature\",\"feature_id\":\"...\"}`（也可用 `feature_name` 或 `feature_type`）\n"
+            "     • `set_part_edges`: `{\"op\":\"set_part_edges\",\"edge_fillet\":8,\"corner_fillets\":{\"fr\":10},\"top_fillet\":3,\"top_edge_fillets\":{\"top_front\":2},\"edge_chamfer\":1}`\n"
+            "     • `set_part_dimensions`: `{\"op\":\"set_part_dimensions\",\"length_x\":120,\"width_y\":80,\"thickness_z\":20,\"material_id\":\"al_6061\"}`\n"
+            "   - 若为全新建件（无 current_part 或用户明确重做整块毛坯），除常规 `part.features` 外，也可在 `part.parametric_specs` 放入上述 `spec` 数组，系统内核会自动编译为精确几何。\n"
+            "支持的 part_shape: rectangular | circular | l_shaped | clamp_profile | freeform（若为 freeform 必须给闭合 outline_points [[x,y],...]）。\n"
+            "支持的 material_id: a3_steel(A3/Q235碳钢) | steel_45(45号钢) | ss_304(304不锈钢) | cast_iron(HT250灰铸铁) | al_6061(6061铝) | al_7075(7075航空铝) | brass_h59(H59黄铜) | pom(POM赛钢)。\n"
+            "支持的 stock_shape: rectangular | cylindrical | l_shaped | irregular_cast。\n"
+            "支持的 feature type: top_face | hole | pocket | slot | contour | boss | engrave_text。\n"
+            "必须严格返回合法 JSON 对象（json_object 模式）：\n"
+            "{\n"
+            '  "summary": "已建 120×80×22 A3钢板，含 2 个 Ø30 盲孔",\n'
+            '  "undo_steps": 0,\n'
+            '  "redo_steps": 0,\n'
+            '  "parsed_steps": ["毛坯 120×80×22 A3钢", "顶面飞面 1.5mm", "2个 Ø30×深10 盲孔"],\n'
+            '  "part": {\n'
+            '    "name": "零件名称",\n'
+            '    "part_shape": "rectangular",\n'
+            '    "outline_points": [],\n'
+            '    "length_x": 120, "width_y": 80, "thickness_z": 20,\n'
+            '    "stock_shape": "rectangular", "stock_x": 124, "stock_y": 84, "stock_z": 21.5, "stock_top_allowance": 1.5,\n'
+            '    "origin_mode": "top_center", "material_id": "a3_steel",\n'
+            '    "features": [\n'
+            '      {"id":"f_top","name":"顶面飞面","type":"top_face","x":60,"y":40,"length":120,"width":80,"depth":1.5},\n'
+            '      {"id":"f_h1","name":"左盲孔 Ø30×深10","type":"hole","x":35,"y":40,"diameter":30,"depth":10,"through":false,"hole_strategy":"helical_bore"},\n'
+            '      {"id":"f_h2","name":"右盲孔 Ø30×深10","type":"hole","x":85,"y":40,"diameter":30,"depth":10,"through":false,"hole_strategy":"helical_bore"}\n'
+            "    ]\n"
+            "  }\n"
+            "}"
+        )
+
+        user_payload = {
+            "user_description": prompt,
+            "recent_actions": (recent_actions or [])[-10:],
+            "current_part": current_part.model_dump(exclude={"custom_mesh_positions"}) if current_part else None,
+        }
+        req_payload = {
+            "model": model,
+            "temperature": temperature,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                *_build_history_messages(chat_history, limit=10),
+                {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+            ],
+            "max_tokens": 4096,
+        }
+        if provider == "deepseek":
+            req_payload["reasoning_effort"] = "low"
+
+        fallback_reason = ""
+        try:
+            resp = await _post_chat_completions_with_retry(base_url, api_key, req_payload, timeout_s=60.0, max_retries=2)
+            if resp.status_code == 200:
+                data = resp.json()
+                actual_model = data.get("model", model)
+                content_str = data["choices"][0]["message"].get("content") or ""
+                parsed = _extract_json_block(content_str)
+                undo_steps = max(0, min(10, int(parsed.get("undo_steps") or 0)))
+                redo_steps = max(0, min(10, int(parsed.get("redo_steps") or 0)))
+                if (undo_steps > 0 or redo_steps > 0) and current_part is not None:
+                    return TextToCADResponse(
+                        used_live_ai=True,
+                        provider_label=f"{provider.upper()} · {actual_model}",
+                        part=current_part,
+                        summary=str(parsed.get("summary") or (f"已撤销最近 {undo_steps} 步操作" if undo_steps else f"已重做 {redo_steps} 步操作")),
+                        parsed_steps=list(parsed.get("parsed_steps") or [])[:3],
+                        undo_steps=undo_steps,
+                        redo_steps=redo_steps,
+                    )
+                if parsed.get("needs_clarification") and isinstance(parsed.get("clarification"), dict):
+                    raw_c = parsed["clarification"]
+                    raw_opts = raw_c.get("options") or []
+                    opts = [
+                        ClarificationOption(
+                            label=str(o.get("label") or "确认此方案"),
+                            description=str(o.get("description") or ""),
+                            resolved_prompt=str(o.get("resolved_prompt") or f"{prompt}（{o.get('label', '')}）"),
+                        )
+                        for o in raw_opts
+                        if isinstance(o, dict) and o.get("label")
+                    ][:4]
+                    if opts:
+                        q_text = str(raw_c.get("question") or parsed.get("summary") or "请确认以下细节后再生成：")
+                        return TextToCADResponse(
+                            used_live_ai=True,
+                            provider_label=f"{provider.upper()} · {actual_model}",
+                            part=current_part or DEFAULT_BLANK_PART.model_copy(deep=True),
+                            summary=q_text,
+                            parsed_steps=[o.label for o in opts],
+                            needs_clarification=True,
+                            clarification=ClarificationPrompt(question=q_text, options=opts),
+                        )
+                # 优先执行原子增量操作协议 operations（修改/加阵列/加六角/加弯曲弧槽时绝不覆盖已有圆角与毛坯模式！）
+                raw_ops = parsed.get("operations")
+                if isinstance(raw_ops, list) and len(raw_ops) > 0:
+                    base_target = current_part or DEFAULT_BLANK_PART.model_copy(deep=True)
+                    part, op_logs = apply_atomic_operations(base_target, raw_ops)
+                    summary_txt = str(parsed.get("summary") or f"已更新 {part.name}（{len(part.features)} 个特征）")
+                    part, san_notes = _sanitize_ai_part(part)
+                    part, repair_notes = verify_and_repair_part_consistency(part, summary_txt, prompt)
+                    part = _sync_sketches_with_features(part)
+                    parsed_steps = list(parsed.get("parsed_steps") or op_logs or [f"共 {len(part.features)} 个特征"])[:3]
+                    parsed_steps.extend([f"[校验] {n}" for n in (san_notes + repair_notes)])
+                    return TextToCADResponse(
+                        used_live_ai=True,
+                        provider_label=f"{provider.upper()} · {actual_model}",
+                        part=part,
+                        summary=summary_txt,
+                        parsed_steps=parsed_steps,
+                        undo_steps=0,
+                        redo_steps=0,
+                    )
+
+                raw_p = parsed.get("part") or parsed
+                lx = max(12.0, float(raw_p.get("length_x", current_part.length_x if current_part else 120.0)))
+                ly = max(12.0, float(raw_p.get("width_y", current_part.width_y if current_part else 80.0)))
+                lz = max(3.0, float(raw_p.get("thickness_z", current_part.thickness_z if current_part else 20.0)))
+                top_al = max(0.0, float(raw_p.get("stock_top_allowance", 1.0)))
+
+                p_shape = raw_p.get("part_shape", "rectangular")
+                if p_shape not in ("rectangular", "circular", "l_shaped", "clamp_profile", "freeform"):
+                    p_shape = "rectangular"
+                s_shape = raw_p.get("stock_shape", "cylindrical" if p_shape == "circular" else "rectangular")
+                if s_shape not in ("rectangular", "cylindrical", "l_shaped", "irregular_cast"):
+                    s_shape = "rectangular"
+                mat_id = raw_p.get("material_id", "a3_steel")
+                if mat_id not in VALID_MATERIAL_IDS:
+                    mat_id = "a3_steel"
+                origin_m = raw_p.get("origin_mode", "top_center")
+                if origin_m not in ("top_front_left", "top_center", "top_back_left", "top_front_right", "top_back_right", "datum_hole_center"):
+                    origin_m = "top_center"
+
+                outline = [
+                    [float(pt[0]), float(pt[1])]
+                    for pt in (raw_p.get("outline_points") or [])
+                    if isinstance(pt, (list, tuple)) and len(pt) >= 2
+                ]
+
+                feats: list[FeatureItem] = []
+                for idx, rf in enumerate(raw_p.get("features", []), start=1):
+                    if not isinstance(rf, dict):
+                        continue
+                    ft = rf.get("type", "hole")
+                    if ft not in ("top_face", "hole", "pocket", "slot", "contour", "boss", "chamfer_edge", "fillet_edge", "engrave_text", "engrave_image"):
+                        continue
+                    f_depth = max(0.08, float(rf.get("depth", 0.25 if ft == "engrave_text" else (lz if ft == "hole" else 8.0))))
+                    # 物理一致性：若 depth 明显小于厚度，默认盲孔；未给 through 时按 depth >= lz - 0.5 推断
+                    if "through" in rf and rf.get("through") is not None:
+                        is_through = bool(rf.get("through")) and (f_depth >= lz - 0.5)
+                    else:
+                        is_through = ft == "hole" and f_depth >= lz - 0.5
+
+                    b_shape = rf.get("boss_shape", "rect")
+                    if b_shape not in ("rect", "circle", "polygon"):
+                        b_shape = "rect"
+                    fx_val = float(rf.get("x", lx / 2.0))
+                    fy_val = float(rf.get("y", ly / 2.0))
+                    f_dia = float(rf["diameter"]) if rf.get("diameter") is not None else None
+                    f_wid = float(rf["width"]) if rf.get("width") is not None else None
+                    f_len = float(rf["length"]) if rf.get("length") is not None else None
+                    raw_poly_pts = [
+                        [round(float(pt[0]), 2), round(float(pt[1]), 2)]
+                        for pt in (rf.get("polygon_points") or [])
+                        if isinstance(pt, (list, tuple)) and len(pt) >= 2
+                    ]
+                    raw_sides = int(rf["polygon_sides"]) if rf.get("polygon_sides") is not None else None
+                    if ft in ("pocket", "boss") and len(raw_poly_pts) < 3:
+                        inferred_s = raw_sides or _infer_regular_polygon_sides(f"{rf.get('name', '')} {rf.get('notes', '')}")
+                        if inferred_s and 3 <= inferred_s <= 16:
+                            poly_dia = max(4.0, float(f_dia or f_len or f_wid or 20.0))
+                            rot_deg = float(rf.get("polygon_rotation_deg", 0.0) or 0.0)
+                            raw_poly_pts = _build_regular_polygon_points(fx_val, fy_val, poly_dia / 2.0, inferred_s, rot_deg)
+                            f_len = round(poly_dia, 2)
+                            f_wid = round(poly_dia, 2)
+                            if ft == "boss":
+                                b_shape = "polygon"
+                    if len(raw_poly_pts) >= 3 and ft == "boss":
+                        b_shape = "polygon"
+                    feats.append(
+                        FeatureItem(
+                            id=str(rf.get("id") or f"f_nl_{idx}"),
+                            name=str(rf.get("name") or f"特征 {idx}"),
+                            type=ft,
+                            x=fx_val,
+                            y=fy_val,
+                            diameter=f_dia,
+                            width=f_wid,
+                            length=f_len,
+                            depth=f_depth,
+                            through=is_through,
+                            corner_radius=0.0 if len(raw_poly_pts) >= 3 else max(0.0, float(rf.get("corner_radius", 3.5 if ft in ("pocket", "slot") else 0.0))),
+                            chamfer=max(0.0, float(rf.get("chamfer", 0.0))),
+                            top_fillet=max(0.0, float(rf.get("top_fillet", 0.0))),
+                            boss_shape=b_shape,  # type: ignore[arg-type]
+                            polygon_points=raw_poly_pts,
+                            engrave_strokes=[
+                                [
+                                    [round(float(pt[0]), 2), round(float(pt[1]), 2), round(float(pt[2]) if len(pt) >= 3 else 0.0, 2)]
+                                    for pt in st
+                                    if isinstance(pt, (list, tuple)) and len(pt) >= 2
+                                ]
+                                for st in (rf.get("engrave_strokes") or [])
+                                if isinstance(st, list) and len(st) >= 2
+                            ],
+                            hole_strategy=rf.get("hole_strategy", "auto")
+                            if rf.get("hole_strategy") in ("auto", "peck_drill", "helical_bore")
+                            else "auto",
+                            thread_spec=str(rf["thread_spec"]).upper().strip() if rf.get("thread_spec") else None,
+                            engrave_text=str(rf.get("engrave_text", "")),
+                            engrave_font_size=max(3.0, float(rf.get("engrave_font_size", 8.0))),
+                            notes=str(rf.get("notes", "")),
+                        )
+                    )
+
+                if not feats:
+                    feats.append(FeatureItem(id="f_top", name="顶面飞面", type="top_face", x=lx / 2.0, y=ly / 2.0, length=lx, width=ly, depth=max(0.5, top_al)))
+
+                keep_incremental = bool(
+                    current_part
+                    and abs(lx - current_part.length_x) < 1.0
+                    and abs(ly - current_part.width_y) < 1.0
+                )
+                has_stock_val = (
+                    current_part.has_stock
+                    if (keep_incremental and current_part is not None and "has_stock" not in raw_p)
+                    else bool(raw_p.get("has_stock", True))
+                )
+                part = PartModel(
+                    id=current_part.id if keep_incremental and current_part else f"ai_cad_{abs(hash(prompt + str(time.time()))) % 100000}",
+                    name=str(raw_p.get("name") or (current_part.name if keep_incremental and current_part else "AI 大白话建模零件")),
+                    source="preset",
+                    has_body=True,
+                    has_stock=has_stock_val,
+                    part_shape=p_shape,  # type: ignore[arg-type]
+                    outline_points=outline,
+                    length_x=lx,
+                    width_y=ly,
+                    thickness_z=lz,
+                    stock_shape=s_shape,  # type: ignore[arg-type]
+                    stock_x=lx if not has_stock_val else max(lx, float(raw_p.get("stock_x", lx + 4.0))),
+                    stock_y=ly if not has_stock_val else max(ly, float(raw_p.get("stock_y", ly + 4.0))),
+                    stock_z=lz if not has_stock_val else max(lz, float(raw_p.get("stock_z", lz + top_al))),
+                    stock_diameter=float(raw_p["stock_diameter"]) if raw_p.get("stock_diameter") else (max(lx, ly) + 8.0 if s_shape == "cylindrical" else None),
+                    stock_top_allowance=0.0 if not has_stock_val else top_al,
+                    origin_mode=origin_m,  # type: ignore[arg-type]
+                    material_id=mat_id,
+                    dimensions_verified=True,
+                    edge_fillet=float(raw_p.get("edge_fillet", current_part.edge_fillet if keep_incremental and current_part else 0.0)),
+                    edge_chamfer=float(raw_p.get("edge_chamfer", current_part.edge_chamfer if keep_incremental and current_part else 0.0)),
+                    top_fillet=float(raw_p.get("top_fillet", current_part.top_fillet if keep_incremental and current_part else 0.0)),
+                    corner_fillets=dict(raw_p.get("corner_fillets") or (current_part.corner_fillets if keep_incremental and current_part else {})),
+                    edge_chamfers=dict(raw_p.get("edge_chamfers") or (current_part.edge_chamfers if keep_incremental and current_part else {})),
+                    top_edge_fillets=dict(raw_p.get("top_edge_fillets") or (current_part.top_edge_fillets if keep_incremental and current_part else {})),
+                    sketch_entities=list(current_part.sketch_entities) if keep_incremental and current_part else [],
+                    features=feats,
+                )
+                # 支持新建件内联 parametric_specs（如六角阵列/弯曲弧槽/星形等直接由确定性内核编译）
+                raw_pspecs = raw_p.get("parametric_specs")
+                if isinstance(raw_pspecs, list):
+                    for s_idx, sp in enumerate(raw_pspecs, start=1):
+                        if isinstance(sp, dict):
+                            part.features.extend(compile_parametric_spec(sp, part, id_prefix=f"f_ps{s_idx}"))
+                summary_txt = str(parsed.get("summary") or f"已更新 {part.name}（{len(part.features)} 个特征）")
+                part, san_notes = _sanitize_ai_part(part)
+                part, repair_notes = verify_and_repair_part_consistency(part, summary_txt, prompt)
+                part = _sync_sketches_with_features(part)
+                parsed_steps = list(parsed.get("parsed_steps") or [f"共 {len(part.features)} 个特征"])[:3]
+                parsed_steps.extend([f"[校验] {n}" for n in (san_notes + repair_notes)])
+                return TextToCADResponse(
+                    used_live_ai=True,
+                    provider_label=f"{provider.upper()} · {actual_model}",
+                    part=part,
+                    summary=summary_txt,
+                    parsed_steps=parsed_steps,
+                    undo_steps=0,
+                    redo_steps=0,
+                )
+            fallback_reason = f"在线模型返回 HTTP {resp.status_code}，已自动切换离线解析兜底"
+        except Exception as exc:
+            fallback_reason = f"在线模型调用异常（{str(exc)[:80]}），已自动切换离线解析兜底"
+
+        res = _offline_text_to_cad(prompt, current_part)
+        if fallback_reason:
+            res.parsed_steps.insert(0, fallback_reason)
+        return res
+
+    return _offline_text_to_cad(prompt, current_part)
+
+
+def _offline_text_to_cad(prompt: str, current_part: Optional[PartModel]) -> TextToCADResponse:
+    """断网/无 Key 时的增强中文大白话正则建模兜底（支持多轮相对偏移与纯撤销/重做）。"""
+    if current_part is not None:
+        if any(k in prompt for k in ("撤销", "撤回", "回到上一步")) and not any(k in prompt for k in ("但保留", "只撤", "删掉")):
+            return TextToCADResponse(
+                used_live_ai=False,
+                provider_label="离线自然语言解析引擎",
+                part=current_part,
+                summary="已撤销上一步操作",
+                parsed_steps=[],
+                undo_steps=1,
+                redo_steps=0,
+            )
+        if any(k in prompt for k in ("重做", "恢复撤销")) or prompt.strip().lower() == "redo":
+            return TextToCADResponse(
+                used_live_ai=False,
+                provider_label="离线自然语言解析引擎",
+                part=current_part,
+                summary="已重做上一步操作",
+                parsed_steps=[],
+                undo_steps=0,
+                redo_steps=1,
+            )
+
+        # 针对已有零件的相对追问（例如 “刚才那个孔再往右移 10mm / 再加深 4mm”）
+        shift_r = re.search(r"(?:往右|向右|右移)[移动]?\s*(\d+(?:\.\d+)?)", prompt)
+        shift_l = re.search(r"(?:往左|向左|左移)[移动]?\s*(\d+(?:\.\d+)?)", prompt)
+        shift_u = re.search(r"(?:往上|向上|上移|往后)[移动]?\s*(\d+(?:\.\d+)?)", prompt)
+        shift_d = re.search(r"(?:往下|向下|下移|往前)[移动]?\s*(\d+(?:\.\d+)?)", prompt)
+        delta_dep = re.search(r"(?:再加深|加深了?|深增加)\s*(\d+(?:\.\d+)?)", prompt)
+        delta_dia = re.search(r"(?:再大|加大|放大|扩孔|扩)\s*(\d+(?:\.\d+)?)", prompt)
+        if any((shift_r, shift_l, shift_u, shift_d, delta_dep, delta_dia)):
+            next_p = current_part.model_copy(deep=True)
+            targets = [f for f in next_p.features if f.type != "top_face"]
+            if targets:
+                tgt = targets[-1]
+                dx = (float(shift_r.group(1)) if shift_r else 0.0) - (float(shift_l.group(1)) if shift_l else 0.0)
+                dy = (float(shift_u.group(1)) if shift_u else 0.0) - (float(shift_d.group(1)) if shift_d else 0.0)
+                tgt.x = round(max(4.0, min(next_p.length_x - 4.0, tgt.x + dx)), 2)
+                tgt.y = round(max(4.0, min(next_p.width_y - 4.0, tgt.y + dy)), 2)
+                if delta_dep:
+                    tgt.depth = round(min(next_p.thickness_z, tgt.depth + float(delta_dep.group(1))), 2)
+                    tgt.through = tgt.depth >= next_p.thickness_z - 0.3
+                if delta_dia and tgt.type in ("hole", "boss"):
+                    tgt.diameter = round((tgt.diameter or 10.0) + float(delta_dia.group(1)), 2)
+                next_p, _ = _sanitize_ai_part(next_p)
+                next_p = _sync_sketches_with_features(next_p)
+                return TextToCADResponse(
+                    used_live_ai=False,
+                    provider_label="离线自然语言解析引擎",
+                    part=next_p,
+                    summary=f"已调整 {tgt.name} 参数",
+                    parsed_steps=[f"{tgt.name} → ({tgt.x:g},{tgt.y:g}) 深{tgt.depth:g}"],
+                )
+
+    dim_m = re.search(r"(\d+(?:\.\d+)?)\s*[xX×\*]\s*(\d+(?:\.\d+)?)(?:\s*[xX×\*厚]\s*(\d+(?:\.\d+)?))?", prompt)
+    thick_m = re.search(r"(?:厚|厚度)\s*(\d+(?:\.\d+)?)", prompt)
+    face_m = re.search(r"(?:飞面|铣面|洗下去|铣下去|平顶)\s*(\d+(?:\.\d+)?)", prompt)
+    r_m = re.search(r"[Rr]\s*(\d+(?:\.\d+)?)", prompt)
+    # 兼容 “30毫米直径 / 直径30 / Ø30 / 30mm孔” 等所有口语顺序
+    dia_m = (
+        re.search(r"(?:直径|孔径|螺旋镗|镗孔|镗|钻|Ø|ø)\s*[ØøDd]?\s*(\d+(?:\.\d+)?)", prompt)
+        or re.search(r"(\d+(?:\.\d+)?)\s*(?:mm|毫米)?\s*(?:的)?(?:直径|孔径|大孔|盲孔|通孔|圆孔)", prompt)
+    )
+    depth_m = (
+        re.search(r"(?:深|深度|挖深|扎深)\s*(\d+(?:\.\d+)?)", prompt)
+        or re.search(r"(\d+(?:\.\d+)?)\s*(?:mm|毫米)?\s*(?:的)?(?:深|深度)", prompt)
+    )
+    txt_m = re.search(r"(?:刻字|刻上|雕刻文字|刻)\s*[「『'\"“]?([A-Za-z0-9\u4e00-\u9fff\-_.#]+)[」』'\"”]?", prompt)
+
+    # 识别孔数量（两个/2个/三个/3个/四个/4个）
+    cn_num = {"一": 1, "两": 2, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6}
+    cnt_m = re.search(r"([一两二三四五六]|\d+)\s*个?\s*(?:直径|深|盲|通|圆|安装|定位|螺旋|大|小)?\s*孔", prompt)
+    hole_count = 1
+    if "四角" in prompt:
+        hole_count = 4
+    elif cnt_m:
+        raw_c = cnt_m.group(1)
+        hole_count = cn_num.get(raw_c, int(raw_c) if raw_c.isdigit() else 1)
+        hole_count = max(1, min(8, hole_count))
+
+    lx = float(dim_m.group(1)) if dim_m else (current_part.length_x if current_part else 120.0)
+    ly = float(dim_m.group(2)) if dim_m else (current_part.width_y if current_part else 80.0)
+    lz = float(dim_m.group(3)) if (dim_m and dim_m.group(3)) else (float(thick_m.group(1)) if thick_m else (current_part.thickness_z if current_part else 20.0))
+    top_al = float(face_m.group(1)) if face_m else (current_part.stock_top_allowance if current_part else 1.0)
+    corner_r = float(r_m.group(1)) if r_m else 4.0
+
+    is_round = any(k in prompt for k in ("圆盘", "法兰", "圆棒", "圆形"))
+    p_upper = prompt.upper()
+    if "304" in prompt or "不锈钢" in prompt:
+        mat_id = "ss_304"
+    elif "铸铁" in prompt or "HT250" in p_upper:
+        mat_id = "cast_iron"
+    elif "7075" in prompt or "航空铝" in prompt:
+        mat_id = "al_7075"
+    elif "铝" in prompt or "6061" in prompt:
+        mat_id = "al_6061"
+    elif "铜" in prompt or "H59" in p_upper:
+        mat_id = "brass_h59"
+    elif "45" in prompt:
+        mat_id = "steel_45"
+    elif "塑料" in prompt or "POM" in p_upper or "赛钢" in prompt:
+        mat_id = "pom"
+    else:
+        mat_id = current_part.material_id if current_part else "a3_steel"
+
+    feats: list[FeatureItem] = (
+        [f.model_copy(deep=True) for f in current_part.features]
+        if current_part and not dim_m
+        else [FeatureItem(id="f_top", name=f"顶面飞面 {top_al:g}mm", type="top_face", x=lx / 2.0, y=ly / 2.0, length=lx, width=ly, depth=top_al)]
+    )
+    steps = [f"零件与毛坯尺寸：{lx:g} × {ly:g} × {lz:g} mm，顶面飞面 {top_al:g}mm"]
+
+    if any(k in prompt for k in ("槽", "型腔", "挖槽")):
+        p_dep = float(depth_m.group(1)) if depth_m else round(min(lz * 0.45, 8.0), 1)
+        feats.append(
+            FeatureItem(
+                id=f"f_nl_pocket_{len(feats)+1}",
+                name=f"型腔槽（内 R{corner_r:g} 深{p_dep:g}）",
+                type="pocket",
+                x=lx / 2.0,
+                y=ly / 2.0,
+                length=round(lx * 0.45, 1),
+                width=round(ly * 0.42, 1),
+                depth=p_dep,
+                corner_radius=corner_r,
+            )
+        )
+        steps.append(f"添加型腔特征（深 {p_dep:g}mm，内圆角 R{corner_r:g}）")
+
+    if dia_m or "孔" in prompt:
+        hd = float(dia_m.group(1)) if dia_m else 10.0
+        h_dep = float(depth_m.group(1)) if depth_m else lz
+        is_through = ("通孔" in prompt or "打穿" in prompt) or (h_dep >= lz - 0.5)
+        if not is_through and h_dep >= lz:
+            lz = round(h_dep + 8.0, 1)
+        strat = "helical_bore" if (hd > 12.5 or "螺旋" in prompt or "镗" in prompt) else "auto"
+        for i in range(hole_count):
+            if hole_count == 4 and "四角" in prompt:
+                m_off = min(15.0, lx * 0.16, ly * 0.2)
+                hx, hy = [(m_off, m_off), (lx - m_off, m_off), (m_off, ly - m_off), (lx - m_off, ly - m_off)][i]
+            else:
+                hx = round(lx * (i + 1) / (hole_count + 1), 1)
+                hy = round(ly / 2.0, 1)
+            feats.append(
+                FeatureItem(
+                    id=f"f_nl_h{len(feats)+1}",
+                    name=f"{'通孔' if is_through else '盲孔'} H{i+1} (Ø{hd:g}×深{h_dep:g})",
+                    type="hole",
+                    x=hx,
+                    y=hy,
+                    diameter=hd,
+                    depth=h_dep,
+                    through=is_through,
+                    hole_strategy=strat,
+                )
+            )
+        steps.append(f"添加 {hole_count} 个 Ø{hd:g} × 深{h_dep:g}mm {'通孔' if is_through else '盲孔'}")
+
+    if txt_m:
+        engrave_str = txt_m.group(1)
+        feats.append(
+            FeatureItem(
+                id=f"f_nl_text_{len(feats)+1}",
+                name=f"刻字「{engrave_str}」",
+                type="engrave_text",
+                x=round(lx * 0.5, 1),
+                y=round(ly * 0.16, 1),
+                depth=0.25,
+                engrave_text=engrave_str,
+                engrave_font_size=8.0,
+            )
+        )
+        steps.append(f"顶面雕刻文字「{engrave_str}」（深 0.25mm）")
+
+    keep_inc = bool(current_part and not dim_m)
+    part = PartModel(
+        id=current_part.id if keep_inc and current_part else f"nl_{abs(hash(prompt + str(time.time()))) % 100000}",
+        name=current_part.name if keep_inc and current_part else "大白话自定义零件",
+        source="preset",
+        part_shape="circular" if is_round else (current_part.part_shape if keep_inc and current_part else "rectangular"),
+        length_x=lx,
+        width_y=ly,
+        thickness_z=lz,
+        stock_shape="cylindrical" if is_round else (current_part.stock_shape if keep_inc and current_part else "rectangular"),
+        stock_x=lx + 4.0,
+        stock_y=ly + 4.0,
+        stock_z=lz + top_al + 0.5,
+        stock_diameter=(max(lx, ly) + 8.0) if is_round else None,
+        stock_top_allowance=top_al,
+        origin_mode="top_center",
+        material_id=mat_id,
+        dimensions_verified=True,
+        edge_fillet=current_part.edge_fillet if keep_inc and current_part else 0.0,
+        edge_chamfer=current_part.edge_chamfer if keep_inc and current_part else 0.0,
+        corner_fillets=dict(current_part.corner_fillets) if keep_inc and current_part else {},
+        edge_chamfers=dict(current_part.edge_chamfers) if keep_inc and current_part else {},
+        sketch_entities=list(current_part.sketch_entities) if keep_inc and current_part else [],
+        features=feats,
+    )
+    part, san_notes = _sanitize_ai_part(part)
+    part = _sync_sketches_with_features(part)
+    steps.extend([f"[几何校验] {n}" for n in san_notes])
+    return TextToCADResponse(
+        used_live_ai=False,
+        provider_label="离线自然语言解析引擎",
+        part=part,
+        summary=f"已按描述生成 {part.length_x:g}×{part.width_y:g}×{part.thickness_z:g}mm 零件（共 {len(part.features)} 道特征）。",
+        parsed_steps=steps,
+    )
+
+
+async def optimize_cutting_params_with_ai(
+    part: PartModel,
+    machine: MachineProfile,
+    material: MaterialPreset,
+    operations: list[OperationPlan],
+    cut_aggressiveness: str,
+    user_note: str,
+    ai_config: Optional[AIProviderConfig],
+) -> AIOptimizeParamsResponse:
+    """
+    AI 工艺参数深度分析与自动设定：
+    将机床类型、刚性系数、主轴功率与驱动特性、冷却方式、材料牌号及每道工序当前基准参数发给大模型，
+    结合新手保守原则输出每道工序最优保守 Z 下刀深 (ap)、步距 (ae)、转速 S、进给 F、顺逆铣与去接刀纹设置，
+    并在后端严格做物理安全包络钳制（绝不允许 AI 幻觉输出超转速或超吃刀深度的危险参数）。
+    """
+    valid_ops = [op for op in operations if op.tool_number > 0]
+    provider, base_url, api_key, model, _ = _resolve_effective_config(ai_config)
+    style_cn = {"conservative": "保守安全(首件防断刀)", "standard": "标准车间", "performance": "高效生产"}.get(
+        cut_aggressiveness, "保守安全"
+    )
+    cool_cn = {"flood": "水冷切削液(M08)", "mql_mist": "微量雾冷(M07)", "dry_air": "干切/吹气"}.get(
+        machine.coolant_mode, "水冷"
+    )
+
+    if not valid_ops:
+        return AIOptimizeParamsResponse(
+            used_live_ai=False,
+            provider_label="物理引擎校验",
+            summary="当前没有有效匹配到刀具的工序，请先补充刀库或修复特征尺寸。",
+            safety_principles=[],
+            recommendations=[],
+            overrides=[],
+        )
+
+    def _clamp_and_build(
+        raw_items: list[dict],
+        summary_txt: str,
+        principles: list[str],
+        live: bool,
+        prov_label: str,
+    ) -> AIOptimizeParamsResponse:
+        op_by_fid = {o.feature_id: o for o in valid_ops}
+        recs: list[AIOpParamRecommendation] = []
+        ovs: list[OperationOverride] = []
+        ap_max_mult = 1.15 if cut_aggressiveness == "conservative" else 1.35
+
+        seen_fids: set[str] = set()
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            fid = str(item.get("feature_id") or "")
+            base_op = op_by_fid.get(fid)
+            if not base_op or fid in seen_fids:
+                continue
+            seen_fids.add(fid)
+
+            # 物理安全包络钳制：绝对禁止超出机床主轴极限或过激切深
+            raw_rpm = int(float(item.get("rpm", base_op.rpm)))
+            safe_rpm = int(max(machine.min_rpm, min(machine.max_rpm, round(raw_rpm / 50.0) * 50)))
+
+            raw_ap = float(item.get("step_down", base_op.step_down))
+            min_ap = 0.08 if base_op.op_type in ("engrave_text", "engrave_image") else 0.12
+            max_ap = max(base_op.step_down * ap_max_mult, min_ap + 0.05)
+            safe_ap = round(max(min_ap, min(max_ap, raw_ap)), 2)
+
+            raw_ae = float(item.get("step_over", base_op.step_over))
+            safe_ae = round(max(0.20, min(base_op.tool_diameter * 0.72, raw_ae)), 2)
+
+            raw_fxy = int(float(item.get("feed_xy", base_op.feed_xy)))
+            safe_fxy = int(max(40, min(base_op.feed_xy * 1.35, round(raw_fxy / 5.0) * 5)))
+
+            raw_fz = int(float(item.get("feed_z", base_op.feed_z)))
+            safe_fz = int(max(20, min(max(base_op.feed_z * 1.25, safe_fxy * 0.45), round(raw_fz / 5.0) * 5)))
+
+            raw_dir = str(item.get("cut_direction") or "auto")
+            safe_dir = raw_dir if raw_dir in ("auto", "climb", "conventional") else "auto"
+            anti_wm = bool(item.get("anti_witness_mark", base_op.anti_witness_mark))
+            spring_p = bool(item.get("spring_pass", base_op.spring_pass))
+            reason = str(item.get("reason") or f"按 {material.code} + {machine.short_name} 物理刚性保守设定 Z 下刀 {safe_ap}mm。")
+
+            recs.append(
+                AIOpParamRecommendation(
+                    feature_id=fid,
+                    feature_name=base_op.feature_name,
+                    op_label=base_op.op_label,
+                    tool_name=f"T{base_op.tool_number:02d} {base_op.tool_name}",
+                    rpm=safe_rpm,
+                    feed_xy=safe_fxy,
+                    feed_z=safe_fz,
+                    step_down=safe_ap,
+                    step_over=safe_ae,
+                    cut_direction=safe_dir,  # type: ignore[arg-type]
+                    anti_witness_mark=anti_wm,
+                    spring_pass=spring_p,
+                    reason=reason,
+                )
+            )
+            ovs.append(
+                OperationOverride(
+                    feature_id=fid,
+                    rpm=safe_rpm,
+                    feed_xy=safe_fxy,
+                    feed_z=safe_fz,
+                    step_down=safe_ap,
+                    step_over=safe_ae,
+                    cut_direction=safe_dir,  # type: ignore[arg-type]
+                    anti_witness_mark=anti_wm,
+                    spring_pass=spring_p,
+                )
+            )
+
+        # 补齐 AI 遗漏的工序（使用物理安全基准）
+        for base_op in valid_ops:
+            if base_op.feature_id in seen_fids:
+                continue
+            recs.append(
+                AIOpParamRecommendation(
+                    feature_id=base_op.feature_id,
+                    feature_name=base_op.feature_name,
+                    op_label=base_op.op_label,
+                    tool_name=f"T{base_op.tool_number:02d} {base_op.tool_name}",
+                    rpm=base_op.rpm,
+                    feed_xy=base_op.feed_xy,
+                    feed_z=base_op.feed_z,
+                    step_down=base_op.step_down,
+                    step_over=base_op.step_over,
+                    cut_direction="auto",
+                    anti_witness_mark=base_op.anti_witness_mark,
+                    spring_pass=base_op.spring_pass,
+                    reason=base_op.param_recommendation or "采用物理模型安全保守基准参数。",
+                )
+            )
+            ovs.append(
+                OperationOverride(
+                    feature_id=base_op.feature_id,
+                    rpm=base_op.rpm,
+                    feed_xy=base_op.feed_xy,
+                    feed_z=base_op.feed_z,
+                    step_down=base_op.step_down,
+                    step_over=base_op.step_over,
+                )
+            )
+
+        return AIOptimizeParamsResponse(
+            used_live_ai=live,
+            provider_label=prov_label,
+            summary=summary_txt,
+            safety_principles=principles,
+            recommendations=recs,
+            overrides=ovs,
+        )
+
+    if api_key or provider == "ollama":
+        system_prompt = (
+            "你是拥有 20 年车间实战经验的三轴 CNC 工艺专家（精通三菱 M60/M70 无刀库立加与 FluidNC 750W 伺服桌面机）。\n"
+            "请根据用户当前的【机床刚性/主轴功率与驱动类型/冷却方式】、【工件材料】和【每道工序所用刀具与特征】，"
+            "给出稳妥、保守、绝不断刀不闷车的专业切削参数（尤其是每次 Z 下刀深度 step_down、径向步距 step_over、转速 rpm、平面进给 feed_xy、Z下刀进给 feed_z、顺/逆铣方向及去接刀纹/光刀策略）。\n"
+            "原则：\n"
+            "1. 首件与新手优先保守：飞面大刀盘切钢 Z 下刀应 ≤ 0.40~0.50mm；750W 伺服切 A3 钢 Ø6 立铣刀 Z 下刀 ≤ 0.18~0.25mm；304 不锈钢严禁干切且严禁每齿进给过低蹭刃硬化。\n"
+            "2. 严格返回 JSON 对象（json_object 模式）：\n"
+            "{\n"
+            '  "summary": "2句大白话总评这套机床+材料组合的加工风险点与核心策略",\n'
+            '  "safety_principles": ["要点1：Z下刀策略...", "要点2：冷却排屑...", "要点3：防接刀纹与首件试切倍率..."],\n'
+            '  "items": [\n'
+            '    {"feature_id":"...", "rpm": 3200, "feed_xy": 280, "feed_z": 70, "step_down": 0.25, "step_over": 1.6, "cut_direction": "climb|conventional|auto", "anti_witness_mark": true, "spring_pass": true, "reason": "简明说明为何这样设Z深与进给"}\n'
+            "  ]\n"
+            "}"
+        )
+        ctx = {
+            "cut_style": style_cn,
+            "user_note": user_note or "请按我的机床刚性和材料给出偏保守、稳定可靠的切削参数和每次 Z 轴吃刀深度。",
+            "machine": {
+                "name": machine.name,
+                "category": machine.category,
+                "controller": machine.controller,
+                "spindle_kw": machine.spindle_kw,
+                "spindle_type": machine.spindle_type,
+                "min_rpm": machine.min_rpm,
+                "max_rpm": machine.max_rpm,
+                "rigidity_factor": machine.rigidity_factor,
+                "coolant_mode": cool_cn,
+            },
+            "material": {
+                "name": material.name,
+                "code": material.code,
+                "vc_carbide": material.vc_carbide_m_min,
+                "kc": material.specific_cutting_force_kc,
+                "coolant_advice": material.coolant_advice,
+            },
+            "operations": [
+                {
+                    "feature_id": o.feature_id,
+                    "feature_name": o.feature_name,
+                    "op_type": o.op_type,
+                    "op_label": o.op_label,
+                    "tool_name": o.tool_name,
+                    "tool_diameter": o.tool_diameter,
+                    "baseline_rpm": o.rpm,
+                    "baseline_feed_xy": o.feed_xy,
+                    "baseline_feed_z": o.feed_z,
+                    "baseline_step_down": o.step_down,
+                    "baseline_step_over": o.step_over,
+                    "baseline_load_pct": o.load_percent,
+                }
+                for o in valid_ops
+            ],
+        }
+        payload = {
+            "model": model,
+            "temperature": 0.15,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": json.dumps(ctx, ensure_ascii=False)},
+            ],
+            "max_tokens": 3072,
+        }
+        if provider == "deepseek":
+            payload["reasoning_effort"] = "low"
+
+        try:
+            resp = await _post_chat_completions_with_retry(base_url, api_key, payload, timeout_s=50.0, max_retries=2)
+            if resp.status_code == 200:
+                data = resp.json()
+                actual_model = data.get("model", model)
+                parsed = _extract_json_block(data["choices"][0]["message"]["content"])
+                return _clamp_and_build(
+                    raw_items=parsed.get("items") or [],
+                    summary_txt=str(parsed.get("summary") or f"已由 {actual_model} 结合 {machine.short_name} 与 {material.name} 制定保守切削参数方案。"),
+                    principles=[str(x) for x in (parsed.get("safety_principles") or [])][:5],
+                    live=True,
+                    prov_label=f"{provider.upper()} · {actual_model}",
+                )
+        except Exception:
+            pass
+
+    # 离线物理兜底方案（更偏保守的 Z 下刀 + 防振刀精修光刀）
+    offline_items = []
+    for o in valid_ops:
+        ap_safe = round(max(0.12, o.step_down * 0.85), 2)
+        f_safe = max(45, int(round(o.feed_xy * 0.90 / 5.0) * 5))
+        fz_safe = max(25, int(round(o.feed_z * 0.88 / 5.0) * 5))
+        offline_items.append(
+            {
+                "feature_id": o.feature_id,
+                "rpm": o.rpm,
+                "feed_xy": f_safe,
+                "feed_z": fz_safe,
+                "step_down": ap_safe,
+                "step_over": o.step_over,
+                "cut_direction": "conventional" if machine.category == "desktop" else "climb",
+                "anti_witness_mark": True,
+                "spring_pass": o.op_type in ("pocket_adaptive", "slot_trochoidal", "contour_finish"),
+                "reason": f"按 {machine.short_name}（刚性 {machine.rigidity_factor:.2f} / {machine.spindle_kw}kW）切 {material.code}，Z 每次下刀压至 {ap_safe}mm 并开启侧壁光刀防弹刀。",
+            }
+        )
+    return _clamp_and_build(
+        raw_items=offline_items,
+        summary_txt=f"已根据 {machine.short_name}（{machine.spindle_kw}kW · 刚性 {machine.rigidity_factor:.2f} · {cool_cn}）与 {material.name} 生成偏保守首件参数方案（Z 下刀再降 15%，开启精修光刀）。",
+        principles=[
+            f"飞面全程在毛坯外 6mm 空气区下 Z，再平推咬入 + U 形圆弧转行 + 末层薄精修光面。",
+            f"型腔/大孔全部螺旋斜坡下刀，无实心直扎，单层 Z 吃刀保守控制在安全扭矩内。",
+            f"首件试切建议机床进给倍率打到 40%~50%，听声音稳后再逐步拉到 100%。",
+        ],
+        live=False,
+        prov_label="本地物理保守配参引擎",
+    )
+
+
+def _reflect_pt_2d(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> list[float]:
+    dx = bx - ax
+    dy = by - ay
+    length = math.hypot(dx, dy)
+    if length < 1e-6:
+        return [round(px, 2), round(py, 2)]
+    nx = -dy / length
+    ny = dx / length
+    dist = (px - ax) * nx + (py - ay) * ny
+    return [round(px - 2.0 * dist * nx, 2), round(py - 2.0 * dist * ny, 2)]
+
+
+def _rotate_pt_2d(px: float, py: float, cx: float, cy: float, rad: float) -> list[float]:
+    c = math.cos(rad)
+    s = math.sin(rad)
+    rx = px - cx
+    ry = py - cy
+    return [round(cx + rx * c - ry * s, 2), round(cy + rx * s + ry * c, 2)]
+
+
+def _entity_to_cut_feature(ent: SketchEntity, lx: float, ly: float, lz: float, depth: float, through: bool, corner_r: float, fid: str) -> Optional[FeatureItem]:
+    if ent.kind in ("centerline", "line"):
+        return None
+    if ent.kind == "circle" and ent.diameter:
+        dep = lz if through else min(lz, max(0.5, depth))
+        is_th = through or dep >= lz - 0.2
+        return FeatureItem(
+            id=fid,
+            name=f"AI{'通孔' if is_th else '盲孔'} Ø{ent.diameter:g}×{dep:g}",
+            type="hole",
+            x=round(ent.cx if ent.cx is not None else lx / 2.0, 2),
+            y=round(ent.cy if ent.cy is not None else ly / 2.0, 2),
+            diameter=round(ent.diameter, 2),
+            depth=round(dep, 2),
+            through=is_th,
+            hole_strategy="helical_bore" if ent.diameter > 12.0 else "auto",
+            notes="由 AI 草图工具自动拉伸切除",
+        )
+    if ent.kind in ("rect", "slot") and ent.width and ent.height:
+        dep = min(lz, max(0.5, depth))
+        if ent.kind == "slot":
+            sl = max(ent.width, ent.height)
+            sw = min(ent.width, ent.height)
+            return FeatureItem(
+                id=fid,
+                name=f"AI直槽 {sl:g}×{sw:g} 深{dep:g}",
+                type="slot",
+                x=round(ent.cx if ent.cx is not None else lx / 2.0, 2),
+                y=round(ent.cy if ent.cy is not None else ly / 2.0, 2),
+                length=round(sl, 2),
+                width=round(sw, 2),
+                depth=round(dep, 2),
+                through=dep >= lz - 0.2,
+                corner_radius=round(sw / 2.0, 2),
+                anti_witness_mark=True,
+                notes="由 AI 草图工具自动拉伸切除",
+            )
+        rc = max(0.0, ent.corner_radius if ent.corner_radius > 0 else corner_r)
+        return FeatureItem(
+            id=fid,
+            name=f"AI型腔 {ent.width:g}×{ent.height:g} 深{dep:g}",
+            type="pocket",
+            x=round(ent.cx if ent.cx is not None else lx / 2.0, 2),
+            y=round(ent.cy if ent.cy is not None else ly / 2.0, 2),
+            length=round(ent.width, 2),
+            width=round(ent.height, 2),
+            depth=round(dep, 2),
+            through=dep >= lz - 0.2,
+            corner_radius=round(rc, 2),
+            anti_witness_mark=True,
+            notes="由 AI 草图工具自动拉伸切除",
+        )
+    if ent.kind == "polygon" and len(ent.points) >= 3:
+        xs = [p[0] for p in ent.points]
+        ys = [p[1] for p in ent.points]
+        dep = min(lz, max(0.5, depth))
+        return FeatureItem(
+            id=fid,
+            name=f"AI多边形型腔 深{dep:g}",
+            type="pocket",
+            x=round((min(xs) + max(xs)) / 2.0, 2),
+            y=round((min(ys) + max(ys)) / 2.0, 2),
+            length=round(max(4.0, max(xs) - min(xs)), 2),
+            width=round(max(4.0, max(ys) - min(ys)), 2),
+            depth=round(dep, 2),
+            through=dep >= lz - 0.2,
+            corner_radius=round(corner_r, 2),
+            polygon_points=ent.points,
+            anti_witness_mark=True,
+            notes="由 AI 多边形草图拉伸切除",
+        )
+    return None
+
+
+def _entity_to_boss_feature(ent: SketchEntity, lx: float, ly: float, height: float, fid: str) -> Optional[FeatureItem]:
+    if ent.kind in ("centerline", "line"):
+        return None
+    h = max(0.5, height)
+    if ent.kind == "circle" and ent.diameter:
+        return FeatureItem(
+            id=fid,
+            name=f"AI圆柱凸台 Ø{ent.diameter:g}×高{h:g}",
+            type="boss",
+            boss_shape="circle",
+            x=round(ent.cx if ent.cx is not None else lx / 2.0, 2),
+            y=round(ent.cy if ent.cy is not None else ly / 2.0, 2),
+            diameter=round(ent.diameter, 2),
+            depth=round(h, 2),
+            notes="由 AI 草图向上拉伸凸台",
+        )
+    if ent.kind in ("rect", "slot") and ent.width and ent.height:
+        return FeatureItem(
+            id=fid,
+            name=f"AI矩形凸台 {ent.width:g}×{ent.height:g}×高{h:g}",
+            type="boss",
+            boss_shape="rect",
+            x=round(ent.cx if ent.cx is not None else lx / 2.0, 2),
+            y=round(ent.cy if ent.cy is not None else ly / 2.0, 2),
+            length=round(ent.width, 2),
+            width=round(ent.height, 2),
+            depth=round(h, 2),
+            corner_radius=round(ent.corner_radius, 2),
+            notes="由 AI 草图向上拉伸凸台",
+        )
+    if ent.kind == "polygon" and len(ent.points) >= 3:
+        xs = [p[0] for p in ent.points]
+        ys = [p[1] for p in ent.points]
+        return FeatureItem(
+            id=fid,
+            name=f"AI异形凸台 高{h:g}",
+            type="boss",
+            boss_shape="polygon",
+            x=round((min(xs) + max(xs)) / 2.0, 2),
+            y=round((min(ys) + max(ys)) / 2.0, 2),
+            length=round(max(4.0, max(xs) - min(xs)), 2),
+            width=round(max(4.0, max(ys) - min(ys)), 2),
+            depth=round(h, 2),
+            polygon_points=ent.points,
+            notes="由 AI 多边形草图拉伸凸台",
+        )
+    return None
+
+
+def _execute_sketch_ops(
+    part: PartModel,
+    ops: list[dict],
+    selected_sketch_ids: list[str],
+) -> tuple[PartModel, list[str], bool]:
+    """精确 CAD 2D 草图工具执行器：把结构化 sketch_ops 流水线确定性落地为精确几何与 3D 特征。"""
+    next_sk = [e.model_copy(deep=True) for e in part.sketch_entities]
+    next_ft = [f.model_copy(deep=True) for f in part.features]
+    lx, ly, lz = part.length_x, part.width_y, part.thickness_z
+    has_body = part.has_body
+    has_stock = part.has_stock
+    edge_fillet = part.edge_fillet
+    edge_chamfer = part.edge_chamfer
+    corner_fillets = dict(part.corner_fillets or {})
+    edge_chamfers = dict(part.edge_chamfers or {})
+
+    actions: list[str] = []
+    did_extrude = False
+    last_created_ids: list[str] = []
+    ts = int(time.time() * 100) % 100000
+
+    def next_uid(prefix: str) -> str:
+        nonlocal ts
+        ts += 1
+        return f"{prefix}_{ts}"
+
+    def resolve_source_entities(spec: object) -> list[SketchEntity]:
+        if isinstance(spec, list) and spec:
+            id_set = set(str(x) for x in spec)
+            return [e for e in next_sk if e.id in id_set]
+        if spec == "last" and last_created_ids:
+            id_set = set(last_created_ids)
+            return [e for e in next_sk if e.id in id_set]
+        if spec == "selected" and selected_sketch_ids:
+            id_set = set(selected_sketch_ids)
+            return [e for e in next_sk if e.id in id_set]
+        if spec == "all":
+            return [e for e in next_sk if e.kind not in ("centerline", "line")]
+        # 默认优先选用户高亮的图元，其次最近新建的非构造图元
+        if selected_sketch_ids:
+            picked = [e for e in next_sk if e.id in selected_sketch_ids and e.kind not in ("centerline",)]
+            if picked:
+                return picked
+        if last_created_ids:
+            picked = [e for e in next_sk if e.id in last_created_ids and e.kind not in ("centerline", "line")]
+            if picked:
+                return picked
+        closable = [e for e in next_sk if e.kind not in ("centerline", "line")]
+        return closable[-1:] if closable else []
+
+    for raw_op in ops:
+        if not isinstance(raw_op, dict):
+            continue
+        op_name = str(raw_op.get("op") or raw_op.get("tool") or "").strip().lower()
+
+        if op_name == "add_centerlines":
+            mode = str(raw_op.get("mode", "cross"))
+            added_cl: list[str] = []
+            if mode in ("cross", "vertical"):
+                xv = round(float(raw_op.get("x", lx / 2.0)), 2)
+                eid = next_uid("sk_cl_v")
+                next_sk.append(SketchEntity(id=eid, kind="centerline", construction=True, x1=xv, y1=-6.0, x2=xv, y2=round(ly + 6.0, 2), label=f"竖直中心线 X={xv:g}"))
+                added_cl.append(eid)
+            if mode in ("cross", "horizontal"):
+                yh = round(float(raw_op.get("y", ly / 2.0)), 2)
+                eid = next_uid("sk_cl_h")
+                next_sk.append(SketchEntity(id=eid, kind="centerline", construction=True, x1=-6.0, y1=yh, x2=round(lx + 6.0, 2), y2=yh, label=f"水平中心线 Y={yh:g}"))
+                added_cl.append(eid)
+            if mode == "custom" and raw_op.get("x1") is not None:
+                eid = next_uid("sk_cl_c")
+                next_sk.append(SketchEntity(
+                    id=eid, kind="centerline", construction=True,
+                    x1=float(raw_op["x1"]), y1=float(raw_op["y1"]),
+                    x2=float(raw_op["x2"]), y2=float(raw_op["y2"]),
+                    label=str(raw_op.get("label") or "自定义中心线"),
+                ))
+                added_cl.append(eid)
+            if added_cl:
+                last_created_ids = added_cl
+                actions.append("添加中心线（构造参考线）")
+
+        elif op_name == "add_line":
+            x1 = float(raw_op.get("x1", 0))
+            y1 = float(raw_op.get("y1", 0))
+            x2 = float(raw_op.get("x2", lx))
+            y2 = float(raw_op.get("y2", ly))
+            is_cl = bool(raw_op.get("construction", False))
+            eid = next_uid("sk_ln")
+            next_sk.append(SketchEntity(
+                id=eid, kind="centerline" if is_cl else "line", construction=is_cl,
+                x1=round(x1, 2), y1=round(y1, 2), x2=round(x2, 2), y2=round(y2, 2),
+                label=str(raw_op.get("label") or f"直线 L={round(math.hypot(x2 - x1, y2 - y1), 1)}"),
+            ))
+            last_created_ids = [eid]
+            actions.append(f"绘制直线 ({x1:g},{y1:g})→({x2:g},{y2:g})")
+
+        elif op_name == "add_rect":
+            w = max(2.0, float(raw_op.get("width", 40.0)))
+            h = max(2.0, float(raw_op.get("height", 30.0)))
+            cx = float(raw_op.get("cx", lx / 2.0))
+            cy = float(raw_op.get("cy", ly / 2.0))
+            rc = max(0.0, float(raw_op.get("corner_radius", 0.0)))
+            eid = next_uid("sk_rect")
+            next_sk.append(SketchEntity(
+                id=eid, kind="rect", cx=round(cx, 2), cy=round(cy, 2),
+                width=round(w, 2), height=round(h, 2), corner_radius=round(rc, 2),
+                label=f"矩形 {w:g}×{h:g}" + (f" R{rc:g}" if rc > 0 else ""),
+            ))
+            last_created_ids = [eid]
+            actions.append(f"绘制矩形 {w:g}×{h:g}mm")
+
+        elif op_name == "add_circle":
+            d = max(1.0, float(raw_op.get("diameter", 10.0)))
+            cx = float(raw_op.get("cx", lx / 2.0))
+            cy = float(raw_op.get("cy", ly / 2.0))
+            eid = next_uid("sk_cir")
+            next_sk.append(SketchEntity(
+                id=eid, kind="circle", cx=round(cx, 2), cy=round(cy, 2), diameter=round(d, 2),
+                label=f"圆 Ø{d:g}",
+            ))
+            last_created_ids = [eid]
+            actions.append(f"绘制圆 Ø{d:g}mm @({cx:g},{cy:g})")
+
+        elif op_name == "add_slot":
+            w = max(4.0, float(raw_op.get("width", raw_op.get("length", 40.0))))
+            h = max(2.0, float(raw_op.get("height", 10.0)))
+            cx = float(raw_op.get("cx", lx / 2.0))
+            cy = float(raw_op.get("cy", ly / 2.0))
+            eid = next_uid("sk_slot")
+            next_sk.append(SketchEntity(
+                id=eid, kind="slot", cx=round(cx, 2), cy=round(cy, 2),
+                width=round(w, 2), height=round(h, 2), corner_radius=round(min(w, h) / 2.0, 2),
+                label=f"直槽 {w:g}×{h:g}",
+            ))
+            last_created_ids = [eid]
+            actions.append(f"绘制直槽 {w:g}×{h:g}mm")
+
+        elif op_name == "add_regular_polygon":
+            sides = max(3, min(24, int(raw_op.get("sides", 6))))
+            rad = max(2.0, float(raw_op.get("radius", 12.0)))
+            cx = float(raw_op.get("cx", lx / 2.0))
+            cy = float(raw_op.get("cy", ly / 2.0))
+            rot = float(raw_op.get("rotation_deg", 0.0))
+            pts = [
+                [round(cx + math.cos(math.radians(rot) + i * 2 * math.pi / sides) * rad, 2),
+                 round(cy + math.sin(math.radians(rot) + i * 2 * math.pi / sides) * rad, 2)]
+                for i in range(sides)
+            ]
+            eid = next_uid("sk_rpoly")
+            next_sk.append(SketchEntity(id=eid, kind="polygon", points=pts, label=f"正{sides}边形 R{rad:g}"))
+            last_created_ids = [eid]
+            actions.append(f"绘制正{sides}边形 (外接半径 {rad:g}mm)")
+
+        elif op_name == "add_polygon":
+            pts = [
+                [round(float(p[0]), 2), round(float(p[1]), 2)]
+                for p in (raw_op.get("points") or [])
+                if isinstance(p, (list, tuple)) and len(p) >= 2
+            ]
+            if len(pts) >= 3:
+                eid = next_uid("sk_poly")
+                next_sk.append(SketchEntity(id=eid, kind="polygon", points=pts, label=f"多边形 ({len(pts)}点)"))
+                last_created_ids = [eid]
+                actions.append(f"绘制 {len(pts)} 点多边形")
+
+        elif op_name == "mirror":
+            srcs = resolve_source_entities(raw_op.get("source_ids"))
+            axis_spec = str(raw_op.get("axis", "vertical_center"))
+            ax, ay, bx, by = lx / 2.0, 0.0, lx / 2.0, ly
+            axis_label = f"竖直中心线 X={lx / 2.0:g}"
+            if axis_spec == "horizontal_center":
+                ax, ay, bx, by = 0.0, ly / 2.0, lx, ly / 2.0
+                axis_label = f"水平中心线 Y={ly / 2.0:g}"
+            elif axis_spec == "custom" and raw_op.get("x1") is not None:
+                ax, ay = float(raw_op["x1"]), float(raw_op["y1"])
+                bx, by = float(raw_op["x2"]), float(raw_op["y2"])
+                axis_label = "指定对称轴"
+            elif axis_spec not in ("vertical_center", "horizontal_center"):
+                cl_match = next(
+                    (e for e in next_sk if e.id == axis_spec and e.x1 is not None and e.x2 is not None),
+                    None,
+                )
+                if cl_match:
+                    ax, ay, bx, by = cl_match.x1, cl_match.y1 or 0.0, cl_match.x2, cl_match.y2 or 0.0
+                    axis_label = cl_match.label or "中心线"
+
+            mir_ids: list[str] = []
+            for ent in srcs:
+                copy = ent.model_copy(deep=True)
+                copy.id = next_uid("sk_mir")
+                copy.linked_feature_id = None
+                copy.label = f"{ent.label or ent.kind} (镜像)"
+                if ent.kind in ("line", "centerline") and ent.x1 is not None and ent.x2 is not None:
+                    p1 = _reflect_pt_2d(ent.x1, ent.y1 or 0.0, ax, ay, bx, by)
+                    p2 = _reflect_pt_2d(ent.x2, ent.y2 or 0.0, ax, ay, bx, by)
+                    copy.x1, copy.y1 = p1[0], p1[1]
+                    copy.x2, copy.y2 = p2[0], p2[1]
+                elif ent.kind == "polygon" and ent.points:
+                    copy.points = [_reflect_pt_2d(p[0], p[1], ax, ay, bx, by) for p in ent.points]
+                elif ent.cx is not None and ent.cy is not None:
+                    rp = _reflect_pt_2d(ent.cx, ent.cy, ax, ay, bx, by)
+                    copy.cx, copy.cy = rp[0], rp[1]
+                next_sk.append(copy)
+                mir_ids.append(copy.id)
+            if mir_ids:
+                last_created_ids = [e.id for e in srcs] + mir_ids
+                actions.append(f"沿{axis_label}镜像生成 {len(mir_ids)} 个对称图元")
+
+        elif op_name == "rect_pattern":
+            nx = max(1, min(12, int(raw_op.get("nx", 2))))
+            ny = max(1, min(12, int(raw_op.get("ny", 2))))
+            dx = float(raw_op.get("dx", 40.0))
+            dy = float(raw_op.get("dy", 30.0))
+            pat_ids: list[str] = []
+
+            if raw_op.get("diameter") is not None or not resolve_source_entities(raw_op.get("source_ids")):
+                # 直接从参数按零件中心居中布阵
+                d_val = float(raw_op.get("diameter", 10.0))
+                cx0 = float(raw_op.get("cx", lx / 2.0))
+                cy0 = float(raw_op.get("cy", ly / 2.0))
+                x_off0 = cx0 - ((nx - 1) * dx) / 2.0
+                y_off0 = cy0 - ((ny - 1) * dy) / 2.0
+                for ix in range(nx):
+                    for iy in range(ny):
+                        eid = next_uid("sk_rp")
+                        next_sk.append(SketchEntity(
+                            id=eid, kind="circle",
+                            cx=round(x_off0 + ix * dx, 2), cy=round(y_off0 + iy * dy, 2),
+                            diameter=round(d_val, 2), label=f"阵列圆 Ø{d_val:g}",
+                        ))
+                        pat_ids.append(eid)
+            else:
+                srcs = resolve_source_entities(raw_op.get("source_ids"))
+                sym = bool(raw_op.get("symmetric", False))
+                xs0 = -((nx - 1) // 2) if sym else 0
+                ys0 = -((ny - 1) // 2) if sym else 0
+                for ix in range(nx):
+                    for iy in range(ny):
+                        kx, ky = xs0 + ix, ys0 + iy
+                        if kx == 0 and ky == 0:
+                            continue
+                        for ent in srcs:
+                            c = ent.model_copy(deep=True)
+                            c.id = next_uid("sk_rp")
+                            c.linked_feature_id = None
+                            if c.cx is not None and c.cy is not None:
+                                c.cx = round(c.cx + kx * dx, 2)
+                                c.cy = round(c.cy + ky * dy, 2)
+                            elif c.x1 is not None and c.x2 is not None:
+                                c.x1 = round(c.x1 + kx * dx, 2)
+                                c.y1 = round((c.y1 or 0) + ky * dy, 2)
+                                c.x2 = round(c.x2 + kx * dx, 2)
+                                c.y2 = round((c.y2 or 0) + ky * dy, 2)
+                            elif c.points:
+                                c.points = [[round(p[0] + kx * dx, 2), round(p[1] + ky * dy, 2)] for p in c.points]
+                            next_sk.append(c)
+                            pat_ids.append(c.id)
+            if pat_ids:
+                last_created_ids = pat_ids
+                actions.append(f"生成 {nx}×{ny} 矩形阵列（间距 {dx:g}×{dy:g}mm）")
+
+        elif op_name == "circular_pattern":
+            count = max(2, min(24, int(raw_op.get("count", 6))))
+            cx = float(raw_op.get("cx", lx / 2.0))
+            cy = float(raw_op.get("cy", ly / 2.0))
+            total_deg = float(raw_op.get("total_angle_deg", 360.0))
+            step_deg = (360.0 / count) if abs(total_deg - 360.0) < 0.5 else (total_deg / max(1, count - 1))
+            start_deg = float(raw_op.get("start_angle_deg", 0.0))
+            cpat_ids: list[str] = []
+
+            if raw_op.get("pcd") is not None or raw_op.get("diameter") is not None:
+                pcd = float(raw_op.get("pcd", min(lx, ly) * 0.65))
+                d_val = float(raw_op.get("diameter", 8.0))
+                rad_pcd = pcd / 2.0
+                for k in range(count):
+                    a = math.radians(start_deg + k * step_deg)
+                    eid = next_uid("sk_cp")
+                    next_sk.append(SketchEntity(
+                        id=eid, kind="circle",
+                        cx=round(cx + math.cos(a) * rad_pcd, 2),
+                        cy=round(cy + math.sin(a) * rad_pcd, 2),
+                        diameter=round(d_val, 2),
+                        label=f"法兰孔#{k+1} Ø{d_val:g}",
+                    ))
+                    cpat_ids.append(eid)
+                actions.append(f"围绕 ({cx:g},{cy:g}) 在分度圆 Ø{pcd:g} 上生成 {count} 个 Ø{d_val:g} 均布圆")
+            else:
+                srcs = resolve_source_entities(raw_op.get("source_ids"))
+                if srcs:
+                    cpat_ids.extend(e.id for e in srcs)
+                    for k in range(1, count):
+                        rad = math.radians(k * step_deg)
+                        for ent in srcs:
+                            c = ent.model_copy(deep=True)
+                            c.id = next_uid("sk_cp")
+                            c.linked_feature_id = None
+                            if c.cx is not None and c.cy is not None:
+                                rp = _rotate_pt_2d(c.cx, c.cy, cx, cy, rad)
+                                c.cx, c.cy = rp[0], rp[1]
+                            elif c.x1 is not None and c.x2 is not None:
+                                p1 = _rotate_pt_2d(c.x1, c.y1 or 0.0, cx, cy, rad)
+                                p2 = _rotate_pt_2d(c.x2, c.y2 or 0.0, cx, cy, rad)
+                                c.x1, c.y1, c.x2, c.y2 = p1[0], p1[1], p2[0], p2[1]
+                            elif c.points:
+                                c.points = [_rotate_pt_2d(p[0], p[1], cx, cy, rad) for p in c.points]
+                            next_sk.append(c)
+                            cpat_ids.append(c.id)
+                    actions.append(f"围绕 ({cx:g},{cy:g}) 生成 {count} 份圆形均布阵列")
+            if cpat_ids:
+                last_created_ids = cpat_ids
+
+        elif op_name == "offset":
+            dist = float(raw_op.get("distance", -8.0))
+            target = str(raw_op.get("target", "selected"))
+            off_ids: list[str] = []
+            if target == "outer_boundary" or not resolve_source_entities(raw_op.get("source_ids")):
+                nw = max(4.0, round(lx + dist * 2.0, 2))
+                nh = max(4.0, round(ly + dist * 2.0, 2))
+                nr = max(0.0, round((edge_fillet or 4.0) + dist, 2)) if edge_fillet > 0 else float(raw_op.get("corner_radius", 4.0))
+                eid = next_uid("sk_off")
+                next_sk.append(SketchEntity(
+                    id=eid, kind="rect", cx=round(lx / 2.0, 2), cy=round(ly / 2.0, 2),
+                    width=nw, height=nh, corner_radius=round(nr, 2),
+                    label=f"外框偏移 {dist:+g} ({nw:g}×{nh:g})",
+                ))
+                off_ids.append(eid)
+            else:
+                for ent in resolve_source_entities(raw_op.get("source_ids")):
+                    if ent.kind == "circle" and ent.diameter and ent.diameter + dist * 2 > 1:
+                        eid = next_uid("sk_off")
+                        nd = round(ent.diameter + dist * 2, 2)
+                        next_sk.append(ent.model_copy(update={"id": eid, "diameter": nd, "linked_feature_id": None, "label": f"偏移圆 Ø{nd:g}"}))
+                        off_ids.append(eid)
+                    elif ent.kind in ("rect", "slot") and ent.width and ent.height:
+                        nw = round(ent.width + dist * 2, 2)
+                        nh = round(ent.height + dist * 2, 2)
+                        if nw >= 2 and nh >= 2:
+                            eid = next_uid("sk_off")
+                            next_sk.append(ent.model_copy(update={"id": eid, "width": nw, "height": nh, "linked_feature_id": None, "label": f"偏移 {nw:g}×{nh:g}"}))
+                            off_ids.append(eid)
+            if off_ids:
+                last_created_ids = off_ids
+                actions.append(f"完成等距偏移 {dist:+g}mm")
+
+        elif op_name in ("move", "rotate"):
+            dx = float(raw_op.get("dx", 0.0))
+            dy = float(raw_op.get("dy", 0.0))
+            ang = float(raw_op.get("angle_deg", 0.0))
+            cx = float(raw_op.get("cx", lx / 2.0))
+            cy = float(raw_op.get("cy", ly / 2.0))
+            rad = math.radians(ang)
+            copy_flag = bool(raw_op.get("copy", False))
+            srcs = resolve_source_entities(raw_op.get("source_ids"))
+            xf_ids: list[str] = []
+            for ent in srcs:
+                t = ent.model_copy(deep=True)
+                if copy_flag:
+                    t.id = next_uid("sk_xf")
+                    t.linked_feature_id = None
+                if t.cx is not None and t.cy is not None:
+                    rx, ry = _rotate_pt_2d(t.cx, t.cy, cx, cy, rad) if abs(rad) > 1e-5 else [t.cx, t.cy]
+                    t.cx, t.cy = round(rx + dx, 2), round(ry + dy, 2)
+                elif t.x1 is not None and t.x2 is not None:
+                    p1 = _rotate_pt_2d(t.x1, t.y1 or 0.0, cx, cy, rad) if abs(rad) > 1e-5 else [t.x1, t.y1 or 0.0]
+                    p2 = _rotate_pt_2d(t.x2, t.y2 or 0.0, cx, cy, rad) if abs(rad) > 1e-5 else [t.x2, t.y2 or 0.0]
+                    t.x1, t.y1 = round(p1[0] + dx, 2), round(p1[1] + dy, 2)
+                    t.x2, t.y2 = round(p2[0] + dx, 2), round(p2[1] + dy, 2)
+                elif t.points:
+                    pts_r = [_rotate_pt_2d(p[0], p[1], cx, cy, rad) if abs(rad) > 1e-5 else p for p in t.points]
+                    t.points = [[round(p[0] + dx, 2), round(p[1] + dy, 2)] for p in pts_r]
+                if copy_flag:
+                    next_sk.append(t)
+                else:
+                    next_sk = [t if x.id == t.id else x for x in next_sk]
+                xf_ids.append(t.id)
+            if xf_ids:
+                last_created_ids = xf_ids
+                actions.append(f"{'复制并' if copy_flag else ''}平移({dx:+g},{dy:+g}) / 旋转 {ang:g}°")
+
+        elif op_name == "extrude_cut":
+            depth = float(raw_op.get("depth", 8.0))
+            through = bool(raw_op.get("through", False))
+            cr = float(raw_op.get("corner_radius", 4.0))
+            # 默认拉伸最近创建的一批（或所有未关联特征的）闭合图元
+            spec = raw_op.get("source_ids")
+            if spec is None:
+                targets = (
+                    [e for e in next_sk if e.id in last_created_ids and e.kind not in ("centerline", "line")]
+                    if last_created_ids
+                    else [e for e in next_sk if e.kind not in ("centerline", "line") and not e.linked_feature_id]
+                )
+            else:
+                targets = resolve_source_entities(spec)
+            cnt = 0
+            for ent in targets:
+                fid = next_uid("f_sk_ai")
+                feat = _entity_to_cut_feature(ent, lx, ly, lz, depth, through, cr, fid)
+                if feat:
+                    next_ft.append(feat)
+                    ent.linked_feature_id = fid
+                    cnt += 1
+            if cnt > 0:
+                has_body = True
+                did_extrude = True
+                actions.append(f"已将 {cnt} 个草图图元批量拉伸切除为 3D 加工特征")
+
+        elif op_name == "extrude_boss":
+            height = max(0.5, float(raw_op.get("height", raw_op.get("depth", 5.0))))
+            targets = resolve_source_entities(raw_op.get("source_ids"))
+            cnt = 0
+            for ent in targets:
+                fid = next_uid("f_boss_ai")
+                feat = _entity_to_boss_feature(ent, lx, ly, height, fid)
+                if feat:
+                    next_ft.append(feat)
+                    ent.linked_feature_id = fid
+                    cnt += 1
+            if cnt > 0:
+                has_body = True
+                did_extrude = True
+                actions.append(f"已将 {cnt} 个草图图元拉伸凸台 (高 {height:g}mm)")
+
+        elif op_name == "extrude_body":
+            thick = max(2.0, float(raw_op.get("thickness", lz)))
+            targets = resolve_source_entities(raw_op.get("source_ids"))
+            if targets:
+                t0 = targets[0]
+                if t0.kind in ("rect", "slot") and t0.width and t0.height:
+                    lx, ly, lz = max(10.0, t0.width), max(10.0, t0.height), thick
+                    edge_fillet = t0.corner_radius
+                    next_sk = [e for e in next_sk if e.id != t0.id]
+                    has_body = True
+                    has_stock = True
+                    did_extrude = True
+                    actions.append(f"已将草图拉伸为 3D 实体 {lx:g}×{ly:g}×{lz:g}mm 及 CNC 毛坯")
+
+        elif op_name == "set_fillet":
+            r_val = max(0.0, min(min(lx, ly) * 0.35, float(raw_op.get("radius", 4.0))))
+            corners = raw_op.get("corners")
+            if isinstance(corners, list) and corners:
+                for ck in corners:
+                    if ck in ("fl", "fr", "br", "bl"):
+                        corner_fillets[ck] = r_val
+                actions.append(f"已对指定棱角倒圆角 R{r_val:g}")
+            else:
+                edge_fillet = r_val
+                corner_fillets = {}
+                actions.append(f"已设置零件四角外倒圆 R{r_val:g}")
+
+        elif op_name == "set_chamfer":
+            c_val = max(0.0, min(3.5, float(raw_op.get("chamfer", 1.0))))
+            edges = raw_op.get("edges")
+            if isinstance(edges, list) and edges:
+                for ek in edges:
+                    if ek in ("top_front", "top_back", "top_left", "top_right"):
+                        edge_chamfers[ek] = c_val
+            else:
+                edge_chamfer = c_val
+                edge_chamfers = {}
+            if c_val >= 0.2:
+                idx_ch = next((i for i, f in enumerate(next_ft) if f.type == "chamfer_edge"), -1)
+                ch_f = FeatureItem(
+                    id=next_ft[idx_ch].id if idx_ch >= 0 else "f_chamfer_outer",
+                    name=f"顶面外边倒斜角 C{c_val:g}",
+                    type="chamfer_edge",
+                    x=round(lx / 2.0, 2),
+                    y=round(ly / 2.0, 2),
+                    length=lx,
+                    width=ly,
+                    depth=c_val,
+                    chamfer=c_val,
+                )
+                if idx_ch >= 0:
+                    next_ft[idx_ch] = ch_f
+                else:
+                    next_ft.append(ch_f)
+            actions.append(f"已设置倒斜角 C{c_val:g}（自动联动 T08 90° 倒角刀）")
+
+        elif op_name == "delete":
+            targets = resolve_source_entities(raw_op.get("source_ids"))
+            if targets:
+                del_sk_ids = {t.id for t in targets}
+                del_ft_ids = {t.linked_feature_id for t in targets if t.linked_feature_id}
+                next_sk = [e for e in next_sk if e.id not in del_sk_ids]
+                if del_ft_ids:
+                    next_ft = [f for f in next_ft if f.id not in del_ft_ids]
+                actions.append(f"已删除 {len(del_sk_ids)} 个草图图元")
+
+    # 补全顶面飞面（若刚生成实体）
+    if has_body and not any(f.type == "top_face" for f in next_ft):
+        top_al = part.stock_top_allowance if part.stock_top_allowance > 0 else 1.0
+        next_ft.insert(
+            0,
+            FeatureItem(id="f_top", name="顶面飞面找平", type="top_face", x=round(lx / 2.0, 2), y=round(ly / 2.0, 2), length=lx, width=ly, depth=top_al),
+        )
+
+    updated = part.model_copy(
+        update={
+            "has_body": has_body,
+            "has_stock": has_stock,
+            "length_x": lx,
+            "width_y": ly,
+            "thickness_z": lz,
+            "stock_x": max(part.stock_x, lx + (4.0 if has_stock else 0.0)),
+            "stock_y": max(part.stock_y, ly + (4.0 if has_stock else 0.0)),
+            "stock_z": max(part.stock_z, lz + (part.stock_top_allowance if has_stock else 0.0)),
+            "edge_fillet": edge_fillet,
+            "edge_chamfer": edge_chamfer,
+            "corner_fillets": corner_fillets,
+            "edge_chamfers": edge_chamfers,
+            "sketch_entities": next_sk,
+            "features": next_ft,
+        }
+    )
+    return updated, actions, did_extrude
+
+
+async def assist_sketch_with_ai(
+    part: PartModel,
+    prompt: str,
+    selected_sketch_ids: list[str],
+    ai_config: Optional[AIProviderConfig],
+    chat_history: Optional[list[AIChatTurn]] = None,
+    recent_actions: Optional[list[str]] = None,
+) -> AISketchAssistResponse:
+    """
+    全能 AI 草图与 CAD 工具调度引擎：
+    AI 可自主调用中心线、直线、矩形、圆、槽、正多边形、镜像、矩形阵列、圆形/法兰阵列、等距偏移、移动旋转、
+    批量拉伸切除/凸台、外倒圆 R 与外倒斜角 C 等全部工具，并由 Python 确定性几何核精准执行。
+    """
+    provider, base_url, api_key, model, _ = _resolve_effective_config(ai_config)
+    lx, ly, lz = part.length_x, part.width_y, part.thickness_z
+
+    if api_key or provider == "ollama":
+        system_prompt = (
+            "你是资深三轴 CNC CAD 草图与建模自动化专家（类 Fusion 360 / SolidWorks）。\n"
+            "用户正在 2D 草图画板上画图（零件本地坐标系：左下角 (0,0)，右上角 (length_x, width_y)，零件中心为 (length_x/2, width_y/2)，单位 mm）。\n"
+            "为了 100% 几何精确（杜绝心算三角函数误差），请你优先通过输出结构化 `sketch_ops` 工具调用列表来完成用户指令，后端精确 CAD 引擎会依次自动执行！\n"
+            "可结合对话历史与 recent_actions 理解“刚才那个/再偏 5mm/顺便通孔拉伸”等连续指令。\n"
+            "可用工具列表（每项为 JSON 对象，`op` 为工具名）：\n"
+            '1. {"op":"add_centerlines","mode":"cross|vertical|horizontal"} — 添加十字/竖直/水平中心线\n'
+            '2. {"op":"add_line","x1":0,"y1":40,"x2":100,"y2":40,"construction":false} — 绘制实线或构造线\n'
+            '3. {"op":"add_rect","cx":50,"cy":40,"width":40,"height":24,"corner_radius":4} — 绘制矩形\n'
+            '4. {"op":"add_circle","cx":25,"cy":40,"diameter":10} — 绘制圆\n'
+            '5. {"op":"add_slot","cx":50,"cy":40,"width":40,"height":10} — 绘制直槽口\n'
+            '6. {"op":"add_regular_polygon","cx":50,"cy":40,"sides":6,"radius":12,"rotation_deg":0} — 绘制正 N 边形（如六角沉台）\n'
+            '7. {"op":"mirror","source_ids":"selected|last|all|[id]","axis":"vertical_center|horizontal_center|axis_id"} — 精确镜像对称（支持先加中心线再按中心线镜像）\n'
+            '8. {"op":"rect_pattern","nx":2,"ny":2,"dx":60,"dy":44,"diameter":10,"cx":50,"cy":40} — 矩形阵列（可给定 diameter 直接居中布阵，或传入 source_ids 对已有图元按 dx/dy 阵列）\n'
+            '9. {"op":"circular_pattern","count":6,"pcd":56,"diameter":8,"cx":50,"cy":40} — 圆形/法兰盘均布阵列（围绕 cx,cy 在分度圆 pcd 上均布 count 个圆，或传 source_ids）\n'
+            '10. {"op":"offset","target":"outer_boundary|selected","distance":-10,"corner_radius":4} — 等距偏移（负值向内缩，正值向外扩）\n'
+            '11. {"op":"move","source_ids":"selected|last","dx":10,"dy":0,"angle_deg":0,"copy":false} — 移动/旋转/复制\n'
+            '12. {"op":"extrude_cut","source_ids":"last|all|selected","depth":8,"through":false,"corner_radius":4} — 批量将草图拉伸切除为 3D 孔/型腔/槽\n'
+            '13. {"op":"extrude_boss","source_ids":"last|selected","height":5} — 向上拉伸凸台\n'
+            '14. {"op":"extrude_body","source_ids":"last|selected","thickness":20} — 空白草图拉伸为零件 3D 本体+毛坯\n'
+            '15. {"op":"set_fillet","radius":5,"corners":["fl","fr","br","bl"]} — 外倒圆 R（省略 corners 则改全部四角）\n'
+            '16. {"op":"set_chamfer","chamfer":1.0,"edges":["top_front",...]} — 顶面外边倒斜角 C 并自动加 T08 倒角刀特征\n'
+            '17. {"op":"delete","source_ids":"selected|last|all"} — 删除指定草图图元及关联特征\n'
+            "规则：\n"
+            "- 如果用户只说画/加/偏移/镜像/阵列草图而没提拉伸/掏孔/挖槽/打孔，不要自己调 extrude_*；一旦明确说「通孔/盲孔/拉伸/切除/掏/挖/凸台/生成零件」，末尾务必紧跟 extrude_cut / extrude_boss / extrude_body！\n"
+            "- 如果要基于「当前选中图元」做镜像/阵列/偏移/删除，请填 source_ids='selected'（若 selected_sketch_ids 为空但刚建了新图元则填 'last'）。\n"
+            "- 若用户纯粹要求撤销上一步/重做，请在顶层返回 `\"undo_steps\": 1` 或 `\"redo_steps\": 1` 且 `sketch_ops` 为 `[]`。\n"
+            "- 严格返回 JSON 对象，`summary` 控制在 25 字以内：\n"
+            '{"summary":"已完成 6 孔法兰阵列并拉伸通孔","undo_steps":0,"redo_steps":0,"sketch_ops":[...]}'
+        )
+        user_ctx = {
+            "user_prompt": prompt,
+            "recent_actions": (recent_actions or [])[-8:],
+            "selected_sketch_ids": selected_sketch_ids,
+            "has_body": part.has_body,
+            "has_stock": part.has_stock,
+            "part_bounds": {"length_x": lx, "width_y": ly, "thickness_z": lz},
+            "edge_fillet": part.edge_fillet,
+            "edge_chamfer": part.edge_chamfer,
+            "sketch_entities": [e.model_dump() for e in part.sketch_entities],
+            "features": [f.model_dump(exclude={"engrave_strokes"}) for f in part.features],
+        }
+        payload = {
+            "model": model,
+            "temperature": 0.1,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                *_build_history_messages(chat_history, limit=10),
+                {"role": "user", "content": json.dumps(user_ctx, ensure_ascii=False)},
+            ],
+            "max_tokens": 4096,
+        }
+        if provider == "deepseek":
+            payload["reasoning_effort"] = "low"
+
+        try:
+            resp = await _post_chat_completions_with_retry(base_url, api_key, payload, timeout_s=55.0, max_retries=2)
+            if resp.status_code == 200:
+                data = resp.json()
+                actual_model = data.get("model", model)
+                parsed = _extract_json_block(data["choices"][0]["message"]["content"])
+                undo_steps = max(0, min(10, int(parsed.get("undo_steps") or 0)))
+                redo_steps = max(0, min(10, int(parsed.get("redo_steps") or 0)))
+                if undo_steps > 0 or redo_steps > 0:
+                    return AISketchAssistResponse(
+                        used_live_ai=True,
+                        provider_label=f"{provider.upper()} · {actual_model}",
+                        summary=str(parsed.get("summary") or (f"已撤销 {undo_steps} 步" if undo_steps else f"已重做 {redo_steps} 步")),
+                        actions=[],
+                        auto_exit_to_3d=False,
+                        part=part,
+                        undo_steps=undo_steps,
+                        redo_steps=redo_steps,
+                    )
+                raw_ops = parsed.get("sketch_ops")
+                if isinstance(raw_ops, list) and len(raw_ops) > 0:
+                    updated_part, exec_actions, did_extrude = _execute_sketch_ops(part, raw_ops, selected_sketch_ids)
+                    return AISketchAssistResponse(
+                        used_live_ai=True,
+                        provider_label=f"{provider.upper()} · {actual_model}",
+                        summary=str(parsed.get("summary") or "；".join(exec_actions) or "已完成 AI 草图操作。"),
+                        actions=exec_actions[:8],
+                        auto_exit_to_3d=did_extrude,
+                        part=updated_part,
+                        undo_steps=0,
+                        redo_steps=0,
+                    )
+        except Exception:
+            pass
+
+    # 离线全能规则兜底（直接构造精确 sketch_ops 交给同一套 CAD 工具引擎执行）
+    if any(k in prompt for k in ("撤销", "撤回", "回到上一步")) and not any(k in prompt for k in ("删掉", "删除")):
+        return AISketchAssistResponse(
+            used_live_ai=False,
+            provider_label="本地草图几何助手",
+            summary="已撤销上一步操作",
+            actions=[],
+            auto_exit_to_3d=False,
+            part=part,
+            undo_steps=1,
+            redo_steps=0,
+        )
+    if any(k in prompt for k in ("重做", "恢复撤销")) or prompt.strip().lower() == "redo":
+        return AISketchAssistResponse(
+            used_live_ai=False,
+            provider_label="本地草图几何助手",
+            summary="已重做上一步操作",
+            actions=[],
+            auto_exit_to_3d=False,
+            part=part,
+            undo_steps=0,
+            redo_steps=1,
+        )
+
+    ops: list[dict] = []
+    if any(k in prompt for k in ("删除", "删掉", "移除", "去掉")):
+        ops.append({"op": "delete", "source_ids": "selected" if selected_sketch_ids else "last"})
+    if "中心线" in prompt or "十字" in prompt:
+        ops.append({"op": "add_centerlines", "mode": "cross"})
+
+    # 圆形/法兰阵列识别
+    cpat_m = re.search(r"(\d+)\s*个.*?(?:[Øø]?\s*(\d+(?:\.\d+)?))?.*?(?:圆阵|圆形阵列|均布|法兰)", prompt)
+    pcd_m = re.search(r"(?:分度圆|直径|PCD|pcd|圆周)\s*[RØø]?\s*(\d+(?:\.\d+)?)", prompt)
+    if "圆阵" in prompt or "圆形阵列" in prompt or "均布" in prompt or "法兰" in prompt:
+        cnt = int(cpat_m.group(1)) if cpat_m else 6
+        d_m = re.search(r"[Øø]\s*(\d+(?:\.\d+)?)", prompt)
+        hole_d = float(d_m.group(1)) if d_m else 8.0
+        pcd_val = float(pcd_m.group(1)) if pcd_m else round(min(lx, ly) * 0.65, 1)
+        if pcd_val == hole_d:
+            pcd_val = round(min(lx, ly) * 0.65, 1)
+        ops.append({"op": "circular_pattern", "count": cnt, "pcd": pcd_val, "diameter": hole_d, "cx": lx / 2.0, "cy": ly / 2.0})
+
+    # 矩形阵列识别 (如 2×2 或 3x2)
+    rpat_m = re.search(r"(\d+)\s*[×xX*]\s*(\d+).*?阵列", prompt)
+    if rpat_m:
+        nx, ny = int(rpat_m.group(1)), int(rpat_m.group(2))
+        d_m = re.search(r"[Øø]\s*(\d+(?:\.\d+)?)", prompt)
+        sp_m = re.search(r"间距\s*(\d+(?:\.\d+)?)\s*[×xX*,]\s*(\d+(?:\.\d+)?)", prompt)
+        ops.append({
+            "op": "rect_pattern",
+            "nx": nx,
+            "ny": ny,
+            "dx": float(sp_m.group(1)) if sp_m else round(lx * 0.55, 1),
+            "dy": float(sp_m.group(2)) if sp_m else round(ly * 0.55, 1),
+            "diameter": float(d_m.group(1)) if d_m else 10.0,
+        })
+
+    # 等距偏移识别
+    off_m = re.search(r"偏移\s*([-+]?\d+(?:\.\d+)?)", prompt)
+    if off_m:
+        dist = float(off_m.group(1))
+        if ("内" in prompt or "缩" in prompt) and dist > 0:
+            dist = -dist
+        ops.append({"op": "offset", "target": "outer_boundary", "distance": dist, "corner_radius": 4.0})
+
+    # 正多边形识别
+    if "正六边形" in prompt or "六边形" in prompt:
+        r_hex = re.search(r"[Rr半径]\s*(\d+(?:\.\d+)?)", prompt)
+        ops.append({"op": "add_regular_polygon", "sides": 6, "radius": float(r_hex.group(1)) if r_hex else 14.0, "cx": lx / 2.0, "cy": ly / 2.0})
+
+    # 镜像识别
+    if "镜像" in prompt or "对称" in prompt:
+        axis_mode = "horizontal_center" if ("水平" in prompt or "上下" in prompt) else "vertical_center"
+        ops.append({"op": "mirror", "source_ids": "selected" if selected_sketch_ids else "last", "axis": axis_mode})
+
+    # 倒角 / 倒圆角
+    c_m = re.search(r"[Cc]\s*(\d+(?:\.\d+)?)", prompt)
+    if c_m or "倒斜角" in prompt or "去毛刺" in prompt:
+        ops.append({"op": "set_chamfer", "chamfer": float(c_m.group(1)) if c_m else 1.0})
+    r_m = re.search(r"[Rr]\s*(\d+(?:\.\d+)?)", prompt)
+    if r_m and ("外" in prompt or "四角" in prompt or "倒圆" in prompt):
+        ops.append({"op": "set_fillet", "radius": float(r_m.group(1))})
+
+    # 拉伸切除 / 凸台
+    if any(k in prompt for k in ("拉伸", "切除", "通孔", "盲孔", "掏", "挖")):
+        dep_m = re.search(r"深\s*(\d+(?:\.\d+)?)", prompt)
+        ops.append({
+            "op": "extrude_cut",
+            "source_ids": "last",
+            "depth": float(dep_m.group(1)) if dep_m else 8.0,
+            "through": "通孔" in prompt or "穿透" in prompt,
+        })
+
+    if ops:
+        updated, actions, did_extrude = _execute_sketch_ops(part, ops, selected_sketch_ids)
+        return AISketchAssistResponse(
+            used_live_ai=False,
+            provider_label="本地 CAD 工具执行引擎",
+            summary="；".join(actions),
+            actions=actions,
+            auto_exit_to_3d=did_extrude,
+            part=updated,
+        )
+
+    return AISketchAssistResponse(
+        used_live_ai=False,
+        provider_label="本地草图几何助手",
+        summary="未识别到具体几何操作，可输入例如：加十字中心线、镜像、6孔圆形阵列、向内偏移10mm、倒圆角R5 或 拉伸通孔。",
+        actions=[],
+        auto_exit_to_3d=False,
+        part=part,
+    )
+

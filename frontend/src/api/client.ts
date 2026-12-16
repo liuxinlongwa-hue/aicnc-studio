@@ -1,0 +1,238 @@
+import type {
+  AIChatTurn,
+  AIOptimizeParamsResponse,
+  AIProviderConfig,
+  AISketchAssistResponse,
+  CutAggressiveness,
+  FeatureItem,
+  FeatureReviewResponse,
+  ImageAnalyzeResponse,
+  MachineOverride,
+  MachineProfile,
+  OperationOverride,
+  PartModel,
+  PlanResponse,
+  PresetsResponse,
+  SelectedGeomRef,
+  ServerAIStatus,
+  TextToCADResponse,
+  ToolChangeMode,
+  ToolItem,
+} from '../types/cnc';
+
+const API_BASE = '/api';
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const resp = await fetch(url, init);
+  if (!resp.ok) {
+    const txt = await resp.text();
+    throw new Error(`接口错误 (${resp.status}): ${txt.slice(0, 200)}`);
+  }
+  return (await resp.json()) as T;
+}
+
+export function fetchPresets(): Promise<PresetsResponse> {
+  return requestJson<PresetsResponse>(`${API_BASE}/presets`);
+}
+
+export function generatePlan(payload: {
+  part: PartModel;
+  machine_id: string;
+  custom_machine?: MachineProfile | null;
+  machine_override?: MachineOverride | null;
+  tool_change_mode: ToolChangeMode;
+  cut_aggressiveness?: CutAggressiveness;
+  minimize_tool_changes?: boolean;
+  use_arcs?: boolean;
+  use_line_numbers?: boolean;
+  use_hsm_smoothing?: boolean;
+  include_flip_setup?: boolean;
+  work_rotation_deg?: number;
+  include_dry_run_trace?: boolean;
+  include_soft_jaw_fixture?: boolean;
+  tools: ToolItem[];
+  overrides: OperationOverride[];
+}): Promise<PlanResponse> {
+  return requestJson<PlanResponse>(`${API_BASE}/plan`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function exportZipBundle(payload: {
+  part: PartModel;
+  machine_id: string;
+  custom_machine?: MachineProfile | null;
+  machine_override?: MachineOverride | null;
+  tool_change_mode: ToolChangeMode;
+  cut_aggressiveness?: CutAggressiveness;
+  minimize_tool_changes?: boolean;
+  use_arcs?: boolean;
+  use_line_numbers?: boolean;
+  use_hsm_smoothing?: boolean;
+  include_flip_setup?: boolean;
+  work_rotation_deg?: number;
+  include_dry_run_trace?: boolean;
+  include_soft_jaw_fixture?: boolean;
+  tools: ToolItem[];
+  overrides: OperationOverride[];
+}): Promise<Blob> {
+  const resp = await fetch(`${API_BASE}/export-zip`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) {
+    throw new Error(`打包导出失败 (${resp.status})`);
+  }
+  return resp.blob();
+}
+
+export async function exportRealStep(part: PartModel): Promise<Blob> {
+  const resp = await fetch(`${API_BASE}/export/step`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(part),
+  });
+  if (!resp.ok || resp.headers.get('content-type')?.includes('application/json')) {
+    throw new Error('当前环境未能导出 STEP 文件');
+  }
+  return resp.blob();
+}
+
+export async function upload3DModel(file: File): Promise<{ part: PartModel; notes: string[] }> {
+  const form = new FormData();
+  form.append('file', file);
+  return requestJson<{ part: PartModel; notes: string[] }>(`${API_BASE}/import/model`, {
+    method: 'POST',
+    body: form,
+  });
+}
+
+export async function analyzeDrawingImage(
+  file: File,
+  aiConfig: AIProviderConfig,
+): Promise<ImageAnalyzeResponse> {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('ai_config_json', JSON.stringify(aiConfig));
+  return requestJson<ImageAnalyzeResponse>(`${API_BASE}/ai/analyze-image`, {
+    method: 'POST',
+    body: form,
+  });
+}
+
+export function reviewFeaturesWithAI(payload: {
+  part: PartModel;
+  selected_feature_ids: string[];
+  selected_geom_refs?: SelectedGeomRef[];
+  user_prompt: string;
+  mode: 'review' | 'modify';
+  machine_id: string;
+  tool_change_mode: ToolChangeMode;
+  tools: ToolItem[];
+  ai_config: AIProviderConfig;
+  chat_history?: AIChatTurn[];
+  recent_actions?: string[];
+}): Promise<FeatureReviewResponse> {
+  return requestJson<FeatureReviewResponse>(`${API_BASE}/ai/review-features`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function buildPartFromPrompt(payload: {
+  prompt: string;
+  current_part: PartModel | null;
+  ai_config: AIProviderConfig;
+  chat_history?: AIChatTurn[];
+  recent_actions?: string[];
+}): Promise<TextToCADResponse> {
+  return requestJson<TextToCADResponse>(`${API_BASE}/ai/build-from-prompt`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function previewTextEngrave(payload: {
+  text: string;
+  font_size_mm: number;
+  depth_mm: number;
+}): Promise<{ strokes: number[][][]; width_mm: number; height_mm: number; stroke_count: number }> {
+  return requestJson(`${API_BASE}/engrave/text`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function uploadEngraveImage(payload: {
+  file: File;
+  width_mm: number;
+  height_mm: number;
+  depth_mm: number;
+  mode: 'line_trace' | 'relief_raster';
+  x: number;
+  y: number;
+}): Promise<{ feature: FeatureItem; meta: Record<string, unknown> }> {
+  const form = new FormData();
+  form.append('file', payload.file);
+  form.append('width_mm', String(payload.width_mm));
+  form.append('height_mm', String(payload.height_mm));
+  form.append('depth_mm', String(payload.depth_mm));
+  form.append('mode', payload.mode);
+  form.append('x', String(payload.x));
+  form.append('y', String(payload.y));
+  return requestJson(`${API_BASE}/engrave/image`, {
+    method: 'POST',
+    body: form,
+  });
+}
+
+export function fetchServerAIStatus(): Promise<ServerAIStatus> {
+  return requestJson<ServerAIStatus>(`${API_BASE}/ai/status`);
+}
+
+export function testAIConnection(
+  aiConfig: AIProviderConfig,
+): Promise<{ ok: boolean; latency_ms: number; message: string; model_used: string }> {
+  return requestJson(`${API_BASE}/ai/test`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ai_config: aiConfig }),
+  });
+}
+
+export function optimizeParamsWithAI(payload: {
+  part: PartModel;
+  machine_id: string;
+  machine_override?: MachineOverride | null;
+  cut_aggressiveness: CutAggressiveness;
+  user_note?: string;
+  tools: ToolItem[];
+  ai_config: AIProviderConfig;
+}): Promise<AIOptimizeParamsResponse> {
+  return requestJson<AIOptimizeParamsResponse>(`${API_BASE}/ai/optimize-params`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function assistSketchWithAI(payload: {
+  part: PartModel;
+  prompt: string;
+  selected_sketch_ids: string[];
+  ai_config: AIProviderConfig;
+  chat_history?: AIChatTurn[];
+  recent_actions?: string[];
+}): Promise<AISketchAssistResponse> {
+  return requestJson<AISketchAssistResponse>(`${API_BASE}/ai/sketch-assist`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}

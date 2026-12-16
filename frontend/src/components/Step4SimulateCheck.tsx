@@ -1,0 +1,151 @@
+import React from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  Pause,
+  Play,
+  RotateCcw,
+  ShieldAlert,
+  ShieldCheck,
+} from 'lucide-react';
+import type { PlanResponse } from '../types/cnc';
+import { RichTooltip } from './RichTooltip';
+
+interface Step4SimulateCheckProps {
+  plan: PlanResponse | null;
+  simPlaying: boolean;
+  simProgress: number;
+  onTogglePlay: () => void;
+  onResetSim: () => void;
+  onSeekSim: (p: number) => void;
+}
+
+function formatDuration(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = Math.round(sec % 60);
+  return m > 0 ? `${m} 分 ${s} 秒` : `${s} 秒`;
+}
+
+export const Step4SimulateCheck: React.FC<Step4SimulateCheckProps> = React.memo(({
+  plan,
+  simPlaying,
+  simProgress,
+  onTogglePlay,
+  onResetSim,
+  onSeekSim,
+}) => {
+  if (!plan) {
+    return <div className="text-xs text-slate-500 py-8 text-center">暂无仿真数据</div>;
+  }
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <h2 className="text-sm font-semibold text-slate-900">④ 3D 刀路仿真与上机安全体检</h2>
+        <p className="text-xs text-slate-500 mt-1">
+          每一行 G 代码都已通过状态机安检。请播放刀路动画，肉眼确认没有异常穿越工件后再导出。
+        </p>
+      </div>
+
+      {/* 体检总状态横幅 */}
+      <div
+        className={`rounded-xl border p-3 flex items-start gap-2.5 ${
+          plan.can_export
+            ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+            : 'bg-red-50 border-red-200 text-red-950'
+        }`}
+      >
+        {plan.can_export ? (
+          <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+        ) : (
+          <ShieldAlert className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+        )}
+        <div>
+          <div className="text-xs font-semibold">
+            {plan.can_export ? '安检通过，可以安全导出上机' : '存在红色高风险项，已拦截导出！'}
+          </div>
+          <div className="text-[11px] opacity-85 mt-0.5">
+            {plan.can_export
+              ? `共生成 ${plan.gcode_files.length} 个程序文件，预计总加工时间 ${formatDuration(plan.total_estimated_seconds)}。`
+              : '请先按下方红标提示修复缺刀、R 角过小或超行程问题。'}
+          </div>
+        </div>
+      </div>
+
+      {/* 仿真播放控制卡片 */}
+      <div className="rounded-md border border-[#d5dce6] bg-white p-3 space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-semibold text-slate-800">切削刀路动画控制</span>
+          <span className="font-mono text-[11px] text-slate-500">
+            {Math.round(simProgress * 100)}%
+          </span>
+        </div>
+        <input
+          type="range"
+          min={0}
+          max={1}
+          step={0.002}
+          value={simProgress}
+          onChange={(e) => onSeekSim(Number(e.target.value))}
+          className="w-full accent-blue-700"
+        />
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onTogglePlay}
+            className="flex-1 h-8 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium flex items-center justify-center gap-1.5"
+          >
+            {simPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+            <span>{simPlaying ? '暂停仿真' : '播放走刀仿真'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onResetSim}
+            className="h-8 px-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs text-slate-700 flex items-center gap-1"
+            title="从第一刀重新播放"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            重播
+          </button>
+        </div>
+        <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-100">
+          <span className="flex items-center gap-1">
+            <Clock className="w-3 h-3" /> 预计耗时 {formatDuration(plan.total_estimated_seconds)}
+          </span>
+          <RichTooltip glossaryKey="rapid_z">
+            <span className="text-slate-500">红线快移说明</span>
+          </RichTooltip>
+        </div>
+      </div>
+
+      {/* 逐项体检明细 */}
+      <div className="space-y-2">
+        <div className="text-xs font-semibold text-slate-800">逐项安全检查清单</div>
+        {plan.safety_checks.map((chk) => (
+          <div
+            key={chk.id}
+            className={`rounded-xl border p-2.5 text-xs ${
+              chk.status === 'error'
+                ? 'bg-red-50/80 border-red-200 text-red-900'
+                : chk.status === 'warn'
+                  ? 'bg-amber-50/70 border-amber-200 text-amber-950'
+                  : 'bg-white border-slate-200 text-slate-700'
+            }`}
+          >
+            <div className="flex items-center gap-1.5 font-semibold">
+              {chk.status === 'ok' && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
+              {chk.status === 'warn' && <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />}
+              {chk.status === 'error' && <ShieldAlert className="w-3.5 h-3.5 text-red-600 shrink-0" />}
+              <span>{chk.title}</span>
+            </div>
+            <p className="mt-1 text-[11px] opacity-90 leading-relaxed">{chk.detail}</p>
+            {chk.suggestion && (
+              <p className="mt-1 text-[11px] font-medium">建议：{chk.suggestion}</p>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+});

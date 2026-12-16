@@ -1,0 +1,489 @@
+from __future__ import annotations
+
+import io
+import json
+import zipfile
+from typing import Optional
+
+from fastapi import FastAPI, File, Form, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+from app.data.presets import DEFAULT_BLANK_PART, DEFAULT_TOOLS, MACHINES, MATERIALS
+from app.models.schemas import (
+    AIOptimizeParamsRequest,
+    AIOptimizeParamsResponse,
+    AIProviderConfig,
+    AISketchAssistRequest,
+    AISketchAssistResponse,
+    AITestRequest,
+    AITestResponse,
+    FeatureItem,
+    FeatureReviewRequest,
+    FeatureReviewResponse,
+    ImageAnalyzeResponse,
+    PartModel,
+    PlanRequest,
+    PlanResponse,
+    SetupSheet,
+    TextToCADRequest,
+    TextToCADResponse,
+)
+from app.services.ai_service import (
+    analyze_drawing_image,
+    assist_sketch_with_ai,
+    build_part_from_prompt,
+    get_ai_status_summary,
+    optimize_cutting_params_with_ai,
+    review_and_modify_features,
+    test_ai_connection,
+)
+from app.services.cam_engine import (
+    apply_machine_override,
+    describe_origin,
+    generate_operations_and_toolpaths,
+)
+from app.services.engraving import (
+    generate_text_engrave_strokes,
+    process_image_to_engrave_strokes,
+)
+from app.services.gcode_linter import lint_gcode_and_plan
+from app.services.post_processor import generate_gcode_files
+from app.services.step_parser import (
+    build_step_bytes_from_part,
+    get_cad_kernel_status,
+    parse_uploaded_3d_model,
+)
+
+app = FastAPI(
+    title="智铣工坊 · AI CNC 新手编程引擎",
+    version="0.1.0",
+    description="面向新手的三轴 CNC（三菱 M60/M70 无刀库 & FluidNC 桌面机）工艺规划、AI 部位审查与安全 G 代码生成后端。",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/api/health")
+def health_check():
+    return {"status": "ok", "service": "aicnc-backend"}
+
+
+@app.get("/api/presets")
+def get_presets():
+    return {
+        "machines": list(MACHINES.values()),
+        "materials": list(MATERIALS.values()),
+        "default_tools": DEFAULT_TOOLS,
+        "default_part": DEFAULT_BLANK_PART,
+        "cad_kernel": get_cad_kernel_status(),
+    }
+
+
+@app.post("/api/plan", response_model=PlanResponse)
+def build_plan(req: PlanRequest):
+    base_machine = (
+        req.custom_machine
+        if req.custom_machine is not None
+        else MACHINES.get(req.machine_id, MACHINES["mitsubishi_m70_manual"])
+    )
+    machine = apply_machine_override(base_machine, req.machine_override)
+    material = MATERIALS.get(req.part.material_id, MATERIALS["a3_steel"])
+    all_tools = req.tools if req.tools else DEFAULT_TOOLS
+    tools = [t for t in all_tools if getattr(t, "enabled", True)]
+    feed_scale = (
+        max(0.4, min(1.5, float(req.machine_override.feed_scale)))
+        if (req.machine_override and req.machine_override.feed_scale is not None)
+        else 1.0
+    )
+
+    operations, segments, tool_changes = generate_operations_and_toolpaths(
+        part=req.part,
+        machine=machine,
+        material=material,
+        tools=tools,
+        overrides=req.overrides,
+        use_arcs=req.use_arcs,
+        cut_aggressiveness=req.cut_aggressiveness,
+        minimize_tool_changes=req.minimize_tool_changes,
+        feed_scale=feed_scale,
+    )
+    gcode_files = generate_gcode_files(
+        part=req.part,
+        machine=machine,
+        material=material,
+        tool_change_mode=req.tool_change_mode,
+        operations=operations,
+        segments=segments,
+        use_line_numbers=req.use_line_numbers,
+        include_flip_setup=req.include_flip_setup,
+        work_rotation_deg=req.work_rotation_deg,
+        include_dry_run_trace=req.include_dry_run_trace,
+        include_soft_jaw_fixture=req.include_soft_jaw_fixture,
+        use_hsm_smoothing=req.use_hsm_smoothing,
+    )
+    safety_checks, can_export = lint_gcode_and_plan(
+        part=req.part,
+        machine=machine,
+        tool_change_mode=req.tool_change_mode,
+        operations=operations,
+        gcode_files=gcode_files,
+        segments=segments,
+    )
+
+    # 生成新手一页纸装夹与对刀作业单
+    seen_tools: list[dict] = []
+    seen_ids: set[int] = set()
+    for op in operations:
+        if op.tool_number > 0 and op.tool_number not in seen_ids:
+            seen_ids.add(op.tool_number)
+            t_obj = next((t for t in tools if t.t_number == op.tool_number), None)
+            seen_tools.append(
+                {
+                    "step": len(seen_tools) + 1,
+                    "tool_number": f"T{op.tool_number:02d}",
+                    "tool_name": op.tool_name,
+                    "diameter": op.tool_diameter,
+                    "min_stickout_mm": round((t_obj.stickout if t_obj else 30.0), 1),
+                    "rpm": op.rpm,
+                    "ops": [o.feature_name for o in operations if o.tool_number == op.tool_number],
+                }
+            )
+
+    mode_desc = {
+        "split_by_tool": "手动换刀 · 按刀分文件（最安全：每换一把刀重新对一次顶面 Z0，无需管 H 刀长补）",
+        "manual_m00": "手动换刀 · 单文件 M00 暂停（程序暂停抬刀，换刀对 Z 后按循环启动继续）",
+        "atc": "自动换刀 ATC（程序自动调用 Txx M06 与 G43 Hxx 刀长补偿）",
+    }.get(req.tool_change_mode, "")
+
+    max_contour_depth = max(
+        [f.depth for f in req.part.features if f.enabled and f.type == "contour"] or [req.part.thickness_z - 4.0]
+    )
+    min_vise_clearance = round(max(4.0, req.part.thickness_z - max_contour_depth + 3.0), 1)
+
+    stock_desc = (
+        f"圆形棒料 Ø{req.part.stock_diameter or req.part.stock_x:g} × 厚 {req.part.stock_z:g} mm"
+        if req.part.stock_shape == "cylindrical"
+        else (
+            f"异型/铸锻毛坯包络 {req.part.stock_x:g} × {req.part.stock_y:g} × {req.part.stock_z:g} mm"
+            if req.part.stock_shape in ("l_shaped", "irregular_cast")
+            else f"{req.part.stock_x:g} × {req.part.stock_y:g} × {req.part.stock_z:g} mm"
+        )
+    )
+
+    reminders = [
+        f"毛坯规格：{stock_desc}，顶面预留 {req.part.stock_top_allowance:g} mm 飞面余量。",
+        f"对刀原点设在：{describe_origin(req.part)}。",
+        material.coolant_advice,
+        "首次试切强烈建议先将机床进给倍率打到 30%~50%，手放在【进给保持 / 急停】旁观察第一刀切入！",
+    ]
+    if req.part.stock_shape in ("cylindrical", "l_shaped", "irregular_cast"):
+        reminders.insert(
+            2,
+            "异型/圆棒毛坯提醒：切勿直接按毛坯毛边碰数对零！请用寻边器/百分表找【基准主孔圆心】或已加工基准面定 X0 Y0。",
+        )
+    if not machine.has_atc:
+        reminders.insert(2, "您的机床无刀库：每次更换下一把刀后，务必重新对一次工件顶面 Z0（不要直接复用上一把刀的 Z0）。")
+
+    if req.include_flip_setup:
+        reminders.append(
+            "第二序翻面（99_OP2_FLIP...nc）：第一面全部加工完后翻面，用软爪或平行垫铁顶紧已加工平面，重新对新顶面 Z0，再运行 99 号程序飞平底面工艺台。"
+        )
+    if req.part.fixtures:
+        reminders.append(
+            f"已配置 {len(req.part.fixtures)} 处压板/虎钳禁区，请按 3D 红色禁区示意位置装夹，确保压板高度不超过设定值。"
+        )
+
+    setup_sheet = SetupSheet(
+        part_name=req.part.name,
+        machine_name=f"{machine.name}（主轴 {machine.spindle_kw}kW / 最高 {machine.max_rpm}RPM）",
+        material_name=material.name,
+        stock_size_text=stock_desc,
+        part_size_text=f"{req.part.length_x:g} × {req.part.width_y:g} × {req.part.thickness_z:g} mm",
+        origin_desc=describe_origin(req.part),
+        min_vise_clearance_mm=min_vise_clearance,
+        tool_change_mode_desc=mode_desc,
+        tool_sequence=seen_tools,
+        operator_reminders=reminders,
+    )
+
+    # 总工时 = 各工序切削/快移时间 + 换刀时间（ATC 约 10 秒；手动换刀含装刀、对 Z0 约 120 秒）
+    change_sec = tool_changes * (10.0 if machine.has_atc else 120.0)
+    total_sec = round(sum(op.estimated_seconds for op in operations) + change_sec, 1)
+
+    return PlanResponse(
+        machine=machine,
+        material=material,
+        tool_change_mode=req.tool_change_mode,
+        operations=operations,
+        toolpath_segments=segments,
+        safety_checks=safety_checks,
+        can_export=can_export,
+        total_estimated_seconds=total_sec,
+        tool_changes_count=tool_changes,
+        gcode_files=gcode_files,
+        setup_sheet=setup_sheet,
+    )
+
+
+@app.post("/api/export-zip")
+def export_gcode_zip(req: PlanRequest):
+    """将全部按刀拆分的 .nc 文件与一页纸装夹作业单打包下载为 ZIP。"""
+    plan = build_plan(req)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for gf in plan.gcode_files:
+            zf.writestr(gf.filename, gf.content)
+        sheet_lines = [
+            f"=== 智铣工坊 · 新手上机装夹与对刀作业单 ===",
+            f"零件名称：{plan.setup_sheet.part_name}",
+            f"选用机床：{plan.setup_sheet.machine_name}",
+            f"工件材料：{plan.setup_sheet.material_name}",
+            f"毛坯尺寸：{plan.setup_sheet.stock_size_text}",
+            f"成品尺寸：{plan.setup_sheet.part_size_text}",
+            f"对刀原点：{plan.setup_sheet.origin_desc}",
+            f"换刀模式：{plan.setup_sheet.tool_change_mode_desc}",
+            "",
+            "--- 按顺序装刀清单 ---",
+        ]
+        for t in plan.setup_sheet.tool_sequence:
+            sheet_lines.append(
+                f"{t['step']}. {t['tool_number']} | {t['tool_name']} | 转速 S{t['rpm']} | 加工：{'、'.join(t['ops'])}"
+            )
+        sheet_lines.append("")
+        sheet_lines.append("--- 安全注意事项 ---")
+        for i, r in enumerate(plan.setup_sheet.operator_reminders, start=1):
+            sheet_lines.append(f"{i}. {r}")
+        zf.writestr("00_上机装夹与对刀作业单.txt", "\n".join(sheet_lines))
+
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": "attachment; filename=aicnc_gcode_bundle.zip"},
+    )
+
+
+@app.post("/api/import/model")
+async def import_3d_model(file: UploadFile = File(...)):
+    content = await file.read()
+    part, notes = parse_uploaded_3d_model(file.filename or "model.step", content)
+    return {"part": part, "notes": notes}
+
+
+@app.post("/api/ai/build-from-prompt", response_model=TextToCADResponse)
+async def ai_build_from_prompt(req: TextToCADRequest):
+    """大白话 AI 精确建模（从零形容毛坯/飞面/钻孔/R角/镗孔/刻字，或基于当前零件增量修改，带多轮记忆）。"""
+    return await build_part_from_prompt(
+        req.prompt,
+        req.current_part,
+        req.ai_config,
+        chat_history=req.chat_history,
+        recent_actions=req.recent_actions,
+    )
+
+
+@app.post("/api/engrave/image")
+async def engrave_image_upload(
+    file: UploadFile = File(...),
+    width_mm: float = Form(default=48.0),
+    height_mm: float = Form(default=32.0),
+    depth_mm: float = Form(default=0.3),
+    mode: str = Form(default="line_trace"),
+    x: float = Form(default=50.0),
+    y: float = Form(default=40.0),
+):
+    """将用户上传的 Logo/图片转为真实 CNC 线稿雕刻或 3D 灰度浮雕特征。"""
+    content = await file.read()
+    strokes, w_mm, h_mm, meta = process_image_to_engrave_strokes(
+        image_bytes=content,
+        target_width_mm=width_mm,
+        target_height_mm=height_mm,
+        max_depth_mm=depth_mm,
+        mode=mode,
+    )
+    fname = (file.filename or "pattern").rsplit(".", 1)[0]
+    feat = FeatureItem(
+        id=f"f_eng_img_{abs(hash(fname + str(len(strokes)))) % 10000}",
+        name=f"图片{'3D浮雕' if mode == 'relief_raster' else '线稿雕刻'} ({fname[:10]})",
+        type="engrave_image",
+        x=round(x, 2),
+        y=round(y, 2),
+        length=w_mm,
+        width=h_mm,
+        depth=depth_mm,
+        engrave_mode="relief_raster" if mode == "relief_raster" else "line_trace",
+        engrave_strokes=strokes,
+        notes=f"自动提取 {len(strokes)} 条雕刻路径（{w_mm:g}×{h_mm:g}mm，深 {depth_mm:g}mm）",
+    )
+    return {"feature": feat, "meta": meta}
+
+
+@app.post("/api/ai/analyze-image", response_model=ImageAnalyzeResponse)
+async def ai_analyze_image(
+    file: UploadFile = File(...),
+    ai_config_json: Optional[str] = Form(default=None),
+):
+    content = await file.read()
+    ai_cfg = AIProviderConfig(**json.loads(ai_config_json)) if ai_config_json else None
+    return await analyze_drawing_image(
+        filename=file.filename or "drawing.png",
+        image_bytes=content,
+        content_type=file.content_type or "image/png",
+        ai_config=ai_cfg,
+    )
+
+
+@app.post("/api/ai/review-features", response_model=FeatureReviewResponse)
+async def ai_review_features(req: FeatureReviewRequest):
+    machine = MACHINES.get(req.machine_id, MACHINES["mitsubishi_m70_manual"])
+    material = MATERIALS.get(req.part.material_id, MATERIALS["a3_steel"])
+    tools = req.tools if req.tools else DEFAULT_TOOLS
+    return await review_and_modify_features(
+        part=req.part,
+        selected_feature_ids=req.selected_feature_ids,
+        selected_geom_refs=req.selected_geom_refs,
+        user_prompt=req.user_prompt,
+        mode=req.mode,
+        machine=machine,
+        material=material,
+        tools=tools,
+        ai_config=req.ai_config,
+        chat_history=req.chat_history,
+        recent_actions=req.recent_actions,
+    )
+
+
+@app.get("/api/ai/status")
+def ai_status():
+    return get_ai_status_summary()
+
+
+@app.post("/api/ai/test", response_model=AITestResponse)
+async def ai_test(req: AITestRequest):
+    return await test_ai_connection(req.ai_config)
+
+
+@app.post("/api/ai/optimize-params", response_model=AIOptimizeParamsResponse)
+async def ai_optimize_params(req: AIOptimizeParamsRequest):
+    base_machine = MACHINES.get(req.machine_id, MACHINES["mitsubishi_m70_manual"])
+    machine = apply_machine_override(base_machine, req.machine_override)
+    material = MATERIALS.get(req.part.material_id, MATERIALS["a3_steel"])
+    tools = req.tools if req.tools else DEFAULT_TOOLS
+    operations, _, _ = generate_operations_and_toolpaths(
+        part=req.part,
+        machine=machine,
+        material=material,
+        tools=tools,
+        overrides=[],
+        use_arcs=True,
+        cut_aggressiveness=req.cut_aggressiveness,
+    )
+    return await optimize_cutting_params_with_ai(
+        part=req.part,
+        machine=machine,
+        material=material,
+        operations=operations,
+        cut_aggressiveness=req.cut_aggressiveness,
+        user_note=req.user_note,
+        ai_config=req.ai_config,
+    )
+
+
+@app.post("/api/ai/sketch-assist", response_model=AISketchAssistResponse)
+async def ai_sketch_assist(req: AISketchAssistRequest):
+    return await assist_sketch_with_ai(
+        part=req.part,
+        prompt=req.prompt,
+        selected_sketch_ids=req.selected_sketch_ids,
+        ai_config=req.ai_config,
+        chat_history=req.chat_history,
+        recent_actions=req.recent_actions,
+    )
+
+
+class TextEngravePreviewRequest(BaseModel):
+    text: str
+    font_size_mm: float = 10.0
+    depth_mm: float = 0.3
+
+
+@app.post("/api/engrave/text")
+def preview_text_engrave(req: TextEngravePreviewRequest):
+    """实时生成中英文单线矢量雕刻笔画，供 3D 建模/毛坯/工艺视口即时预览与拖拽定位。"""
+    strokes, w_mm, h_mm = generate_text_engrave_strokes(
+        text=req.text,
+        font_size_mm=req.font_size_mm,
+        depth_mm=req.depth_mm,
+    )
+    return {
+        "strokes": strokes,
+        "width_mm": w_mm,
+        "height_mm": h_mm,
+        "stroke_count": len(strokes),
+    }
+
+
+@app.post("/api/export/step")
+def export_real_step_file(part: PartModel):
+    """使用 OpenCASCADE (OCP) 将当前精确参数化零件直接导出为标准工业 .step 3D 模型文件。"""
+    step_bytes = build_step_bytes_from_part(part)
+    if not step_bytes:
+        return {"ok": False, "message": "当前环境未启用 OpenCASCADE 内核，请使用导出 CadQuery 脚本。"}
+    return StreamingResponse(
+        io.BytesIO(step_bytes),
+        media_type="application/step",
+        headers={"Content-Disposition": f"attachment; filename={part.id}.step"},
+    )
+
+
+@app.post("/api/export/cadquery")
+def export_cadquery_script(part: PartModel):
+    """将 AI 理解并确认后的精确尺寸零件，生成可直接运行的 CadQuery 参数化 3D 建模脚本 (.py)（可导出 STEP）。"""
+    lines = [
+        "# -*- coding: utf-8 -*-",
+        f"# 智铣工坊自动生成的精确参数化 3D 建模脚本：{part.name}",
+        "# 运行环境：pip install cadquery  或  conda install -c conda-forge cadquery",
+        "import cadquery as cq",
+        "",
+        f"LENGTH_X = {part.length_x}",
+        f"WIDTH_Y = {part.width_y}",
+        f"THICKNESS_Z = {part.thickness_z}",
+        "",
+        "# 1. 生成基础精确实体（左下角对齐原点，顶面 Z=0）",
+        "part = (",
+        "    cq.Workplane('XY')",
+        "    .transformed(offset=(LENGTH_X / 2.0, WIDTH_Y / 2.0, -THICKNESS_Z))",
+        "    .box(LENGTH_X, WIDTH_Y, THICKNESS_Z, centered=(True, True, False))",
+        ")",
+        "",
+    ]
+    for f in part.features:
+        if not f.enabled:
+            continue
+        if f.type == "hole" and f.diameter:
+            lines.append(f"# 特征：{f.name} (Ø{f.diameter} 深 {f.depth})")
+            if f.through:
+                lines.append(f"part = part.faces('>Z').workplane().pushPoints([({f.x}, {f.y})]).hole({f.diameter})")
+            else:
+                lines.append(f"part = part.faces('>Z').workplane().pushPoints([({f.x}, {f.y})]).hole({f.diameter}, {f.depth})")
+        elif f.type in ("pocket", "slot") and f.length and f.width:
+            lines.append(f"# 特征：{f.name} ({f.length}x{f.width} 深 {f.depth} R{f.corner_radius})")
+            lines.append(
+                f"part = (part.faces('>Z').workplane().center({f.x}, {f.y})"
+                f".rect({f.length}, {f.width}).cutBlind(-{f.depth}))"
+            )
+    lines.extend([
+        "",
+        f"cq.exporters.export(part, '{part.id}.step')",
+        f"print('已导出精确 STEP 实体：{part.id}.step')",
+    ])
+    return {"filename": f"{part.id}_parametric.py", "script": "\n".join(lines)}
+

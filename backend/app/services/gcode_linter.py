@@ -1,0 +1,335 @@
+from __future__ import annotations
+
+import re
+
+from app.models.schemas import (
+    GCodeFileOutput,
+    MachineProfile,
+    OperationPlan,
+    PartModel,
+    SafetyCheckItem,
+    ToolChangeMode,
+    ToolpathSegment,
+)
+from app.services.cam_engine import compute_origin_offset
+
+_WORD_RE = re.compile(r"([A-Z])([-+]?\d*\.?\d+)")
+_COORD_MISSING_DOT_RE = re.compile(r"\b([XYZIJQR])([-+]?\d+)(?![.\d])")
+
+
+def lint_gcode_and_plan(
+    part: PartModel,
+    machine: MachineProfile,
+    tool_change_mode: ToolChangeMode,
+    operations: list[OperationPlan],
+    gcode_files: list[GCodeFileOutput],
+    segments: list[ToolpathSegment] | None = None,
+) -> tuple[list[SafetyCheckItem], bool]:
+    """逐行模拟解析 G 代码状态机 + 虎钳压板三维碰撞拦截 + 三菱 M60 小数点/内存强校验 + G41/G42 成对校验。"""
+    checks: list[SafetyCheckItem] = []
+
+    # 1. 工序与刀具完整性
+    err_ops = [op for op in operations if op.status == "error"]
+    warn_ops = [op for op in operations if op.status == "warn"]
+    if err_ops:
+        checks.append(
+            SafetyCheckItem(
+                id="chk_tooling",
+                title="刀具可用性与干涉检查",
+                status="error",
+                detail=f"有 {len(err_ops)} 道工序未通过刀具检查（如：{err_ops[0].feature_name} - {err_ops[0].messages[0]}）。",
+                suggestion="请在步骤 3 更换合适刀具，或在 3D 画布选中红标部位让 AI 自动调整 R 角 / 切换螺旋镗孔。",
+            )
+        )
+    elif warn_ops:
+        checks.append(
+            SafetyCheckItem(
+                id="chk_tooling",
+                title="刀具可用性与干涉检查",
+                status="warn",
+                detail=f"所有工序均已匹配刀具，但有 {len(warn_ops)} 项负荷/拐角提醒（{warn_ops[0].messages[0]}）。",
+                suggestion="首件试切时建议先将进给倍率旋钮打到 50% 听声音观察。",
+            )
+        )
+    else:
+        checks.append(
+            SafetyCheckItem(
+                id="chk_tooling",
+                title="刀具可用性与干涉检查",
+                status="ok",
+                detail=f"全部 {len(operations)} 道工序刀具直径、有效刃长与内圆角均校验通过。",
+            )
+        )
+
+    # 2. 虎钳 / 压板禁区三维实体碰撞检查
+    if part.fixtures and segments:
+        ox, oy = compute_origin_offset(part)
+        op_diam = {op.id: op.tool_diameter for op in operations}
+        fixture_hits: list[str] = []
+        for seg in segments:
+            rad = op_diam.get(seg.op_id, 6.0) / 2.0
+            # 将线段从 G54 还原回零件左下角坐标系做包围盒干涉判定
+            sx1, sx2 = min(seg.x1, seg.x2) + ox - rad, max(seg.x1, seg.x2) + ox + rad
+            sy1, sy2 = min(seg.y1, seg.y2) + oy - rad, max(seg.y1, seg.y2) + oy + rad
+            sz1, sz2 = min(seg.z1, seg.z2), max(seg.z1, seg.z2)
+            for fz in part.fixtures:
+                if (
+                    sx2 > fz.x_min + 0.1
+                    and sx1 < fz.x_max - 0.1
+                    and sy2 > fz.y_min + 0.1
+                    and sy1 < fz.y_max - 0.1
+                    and sz1 < fz.z_max - 0.1
+                    and sz2 > fz.z_min + 0.1
+                ):
+                    fixture_hits.append(f"撞击「{fz.name}」（刀路最低 Z={sz1:.1f}mm < 禁区顶面 Z={fz.z_max:.1f}mm）")
+                    break
+            if len(fixture_hits) >= 3:
+                break
+
+        if fixture_hits:
+            checks.append(
+                SafetyCheckItem(
+                    id="chk_fixture",
+                    title="虎钳 / 压板禁区防撞检查",
+                    status="error",
+                    detail=f"检测到刀路与装夹禁区发生干涉：{fixture_hits[0]}！",
+                    suggestion="请调整压板摆放位置、改用虎钳夹持底面工艺台，或减小外轮廓切深避开钳口。",
+                )
+            )
+        else:
+            max_fz = max(f.z_max for f in part.fixtures)
+            checks.append(
+                SafetyCheckItem(
+                    id="chk_fixture",
+                    title="虎钳 / 压板禁区防撞检查",
+                    status="ok",
+                    detail=f"已对 {len(part.fixtures)} 处压板/虎钳禁区完成三维包络校验，快移安全高度已自动抬升越过压板顶面（Z={max_fz:.1f}mm），无干涉。",
+                )
+            )
+
+    # 3. 逐行 G 代码状态机扫描（含 M60 小数点、内存容量、G41/G42 配对与 G02/G03 统计）
+    rapid_crash_hits: list[str] = []
+    unsupported_codes: list[str] = []
+    missing_dot_hits: list[str] = []
+    unclosed_comp_files: list[str] = []
+    large_m60_files: list[str] = []
+    arc_line_count = 0
+    total_lines = 0
+    min_x, max_x = 1e9, -1e9
+    min_y, max_y = 1e9, -1e9
+    min_z = 1e9
+    spindle_cut_error = False
+
+    for gf in gcode_files:
+        total_lines += gf.line_count
+        size_kb = len(gf.content.encode("utf-8")) / 1024.0
+        if machine.controller != "fluidnc" and size_kb > 240.0:
+            large_m60_files.append(f"{gf.filename} ({size_kb:.0f}KB)")
+
+        motion = "G00"
+        spindle_on = False
+        comp_active = False
+        cur_x, cur_y, cur_z = 0.0, 0.0, 25.0
+
+        for line_no, raw_line in enumerate(gf.content.splitlines(), start=1):
+            clean = raw_line.strip().upper()
+            while "(" in clean:
+                next_clean = re.sub(r"\([^()]*\)", "", clean)
+                if next_clean == clean:
+                    break
+                clean = next_clean
+            clean = clean.strip()
+            if not clean or clean.startswith("%") or clean.startswith("O"):
+                continue
+
+            # 三菱 M60 强制小数点检查（跳过 G28 回零中的 Z0. 已带点，以及行号 N）
+            if machine.controller != "fluidnc":
+                clean_no_n = re.sub(r"^N\d+\s+", "", clean)
+                if not clean_no_n.startswith("G05.1") and _COORD_MISSING_DOT_RE.search(clean_no_n):
+                    missing_dot_hits.append(f"{gf.filename}:{line_no} ({clean_no_n[:30]})")
+
+            words = _WORD_RE.findall(clean)
+            if not words:
+                continue
+
+            line_g_codes = [f"G{int(float(val)):02d}" for k, val in words if k == "G"]
+            line_m_codes = [f"M{int(float(val)):02d}" for k, val in words if k == "M"]
+
+            if machine.controller == "fluidnc":
+                for bad in ("G41", "G42", "G43", "G81", "G83", "G73", "G84", "M06"):
+                    if bad in line_g_codes or bad in line_m_codes:
+                        unsupported_codes.append(f"{gf.filename}:{line_no} 含 {bad}")
+
+            if "G41" in line_g_codes or "G42" in line_g_codes:
+                comp_active = True
+            if "G40" in line_g_codes:
+                comp_active = False
+
+            if "M03" in line_m_codes or "M04" in line_m_codes:
+                spindle_on = True
+            if "M05" in line_m_codes:
+                spindle_on = False
+
+            if "G02" in line_g_codes or "G03" in line_g_codes:
+                arc_line_count += 1
+                motion = "G01"
+            elif "G00" in line_g_codes:
+                motion = "G00"
+            elif "G01" in line_g_codes or "G83" in line_g_codes:
+                motion = "G01"
+
+            if "G28" in line_g_codes:
+                cur_z = 50.0
+                continue
+
+            nx, ny, nz = cur_x, cur_y, cur_z
+            for k, val in words:
+                fv = float(val)
+                if k == "X":
+                    nx = fv
+                elif k == "Y":
+                    ny = fv
+                elif k == "Z":
+                    nz = fv
+
+            min_x, max_x = min(min_x, nx), max(max_x, nx)
+            min_y, max_y = min(min_y, ny), max(max_y, ny)
+            min_z = min(min_z, nz)
+
+            if motion == "G00" and (cur_z < -0.1 or nz < -0.1) and (abs(nx - cur_x) > 0.2 or abs(ny - cur_y) > 0.2):
+                rapid_crash_hits.append(f"{gf.filename}:{line_no}")
+
+            if motion == "G01" and nz < 0.0 and not spindle_on:
+                spindle_cut_error = True
+
+            cur_x, cur_y, cur_z = nx, ny, nz
+
+        if comp_active:
+            unclosed_comp_files.append(gf.filename)
+
+    # 行程检查
+    span_x = (max_x - min_x) if max_x > min_x else part.stock_x
+    span_y = (max_y - min_y) if max_y > min_y else part.stock_y
+    if span_x > machine.travel_x - 10 or span_y > machine.travel_y - 10 or abs(min(0.0, min_z)) > machine.travel_z - 15:
+        checks.append(
+            SafetyCheckItem(
+                id="chk_travel",
+                title="三轴机床行程检查",
+                status="error",
+                detail=f"加工范围 {span_x:.1f}×{span_y:.1f}mm 超出 {machine.short_name} 安全行程（{machine.travel_x:g}×{machine.travel_y:g}mm）。",
+                suggestion="请切换到更大行程的工业加工中心或缩小零件尺寸。",
+            )
+        )
+    else:
+        checks.append(
+            SafetyCheckItem(
+                id="chk_travel",
+                title="三轴机床行程检查",
+                status="ok",
+                detail=f"实际刀路范围 {span_x:.1f}×{span_y:.1f}mm，最深 Z={min_z:.2f}mm，完全在安全行程内。",
+            )
+        )
+
+    # 防撞快移检查
+    if rapid_crash_hits:
+        checks.append(
+            SafetyCheckItem(
+                id="chk_rapid",
+                title="防撞刀快移（G00）检查",
+                status="error",
+                detail=f"检测到 {len(rapid_crash_hits)} 处工件内部快速横移（{rapid_crash_hits[0]}），存在撞刀风险！",
+            )
+        )
+    else:
+        checks.append(
+            SafetyCheckItem(
+                id="chk_rapid",
+                title="防撞刀快移（G00）检查",
+                status="ok",
+                detail="所有快速移动（G00）均先抬刀至安全高度以上，无工件内斜拉撞刀风险。",
+            )
+        )
+
+    # 控制器语法、M60 小数点、G41/G42 配对与原生圆弧检查
+    if unsupported_codes or spindle_cut_error or missing_dot_hits or unclosed_comp_files:
+        errs = []
+        if unsupported_codes:
+            errs.append(f"存在控制器不支持指令（{unsupported_codes[0]}）")
+        if missing_dot_hits:
+            errs.append(f"三菱 M60 小数点缺失风险（{missing_dot_hits[0]}）")
+        if unclosed_comp_files:
+            errs.append(f"刀补 G41/G42 未配对 G40 取消（{unclosed_comp_files[0]}）")
+        if spindle_cut_error:
+            errs.append("存在未开启主轴（M03）即执行切削的行")
+        checks.append(
+            SafetyCheckItem(
+                id="chk_syntax",
+                title=f"{machine.short_name} 控制器语法与 M60 强安检",
+                status="error",
+                detail="；".join(errs),
+            )
+        )
+    else:
+        arc_note = f"已使用 {arc_line_count} 行原生 G02/G03 圆弧插补压缩（总计 {total_lines} 行），走圆更顺滑不顿挫。" if arc_line_count > 0 else f"总计 {total_lines} 行。"
+        mem_warn = f"（注意：{large_m60_files[0]} 体积偏大，老款 M60 建议用 CF 卡/DNC 在线加工）" if large_m60_files else ""
+        checks.append(
+            SafetyCheckItem(
+                id="chk_syntax",
+                title=f"{machine.short_name} 控制器语法与圆弧安检",
+                status="warn" if large_m60_files else "ok",
+                detail=(
+                    f"FluidNC 语法干净（已展开 G83 啄钻、无 G41/G43 非法码）。{arc_note}"
+                    if machine.controller == "fluidnc"
+                    else f"全部坐标强制带小数点（防 M60 误读）、G41/G42 与 G40 成对校验通过。{arc_note}{mem_warn}"
+                ),
+            )
+        )
+
+    # 无刀库手动换刀保护
+    if not machine.has_atc:
+        if tool_change_mode == "split_by_tool":
+            checks.append(
+                SafetyCheckItem(
+                    id="chk_toolchange",
+                    title="无刀库手动换刀保护",
+                    status="ok",
+                    detail=f"已按刀具拆分为独立 .nc 程序（含第二序翻面共 {len(gcode_files)} 个文件）。每把刀重对顶面 Z0，新手最稳。",
+                )
+            )
+        else:
+            checks.append(
+                SafetyCheckItem(
+                    id="chk_toolchange",
+                    title="无刀库手动换刀保护",
+                    status="warn",
+                    detail="当前为合并单文件 M00 暂停换刀模式，换刀后必须在机床侧核对 Z0 或 H 刀长补。",
+                    suggestion="如无对刀仪，强烈建议改选「按刀分文件」模式。",
+                )
+            )
+
+    # 通孔垫铁防撞提醒
+    max_cut_depth = abs(min(0.0, min_z))
+    if max_cut_depth >= part.thickness_z:
+        checks.append(
+            SafetyCheckItem(
+                id="chk_vise",
+                title="通孔与虎钳防撞提醒",
+                status="warn",
+                detail=f"存在穿透零件厚度的通孔（最深 Z={min_z:.1f}mm），底面请用平行垫铁架空并避开孔位正下方。",
+                suggestion="装夹时确认垫铁置于边缘，通孔下方悬空距离虎钳底面 ≥ 15mm。",
+            )
+        )
+
+    if len(operations) == 0 or len(gcode_files) == 0:
+        checks.append(
+            SafetyCheckItem(
+                id="chk_no_ops",
+                title="当前暂无需要切削的加工工序",
+                status="error",
+                detail="毛坯偏移余量均为 0（无需飞面或铣外形），且零件上尚未添加钻孔、挖槽、倒角或文字/图片雕刻等特征，因此暂未生成可导出的 G 代码。",
+                suggestion="请在步骤 1 给零件添加孔、槽、倒角或雕刻特征，或在步骤 2 设置顶面/侧边毛坯偏移余量。",
+            )
+        )
+
+    can_export = not any(c.status == "error" for c in checks) and len(gcode_files) > 0
+    return checks, can_export

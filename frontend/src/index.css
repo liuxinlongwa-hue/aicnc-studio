@@ -1,0 +1,132 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --surface-chrome: #181b20;
+  --surface-canvas: #dfe5ee;
+  --surface-panel: #f7f8fa;
+  --surface-card: #ffffff;
+  --border-hairline: #d5dce6;
+  --ink-primary: #111827;
+  --ink-secondary: #475569;
+  --accent-steel: #2563eb;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--surface-canvas);
+  color: var(--ink-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* 3D 视口专业工业工作室渐变背景（对标 Fusion 360 Light Studio） */
+.cad-viewport-bg {
+  background: radial-gradient(circle at 50% 42%, #f4f6fa 0%, #e4e9f1 62%, #d5dde8 100%);
+}
+
+/* 精密数字等宽对齐 */
+.num-mono {
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 原生模态框滚动穿透防护（遵循 Modern Web Guidance） */
+dialog:modal {
+  overscroll-behavior: contain;
+  margin: auto;
+  padding: 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  box-shadow: 0 24px 48px -12px rgba(15, 23, 42, 0.32);
+  background: #ffffff;
+  max-height: 88vh;
+  overflow: hidden;
+}
+
+dialog::backdrop {
+  background: rgba(15, 23, 42, 0.48);
+  backdrop-filter: blur(2px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* 工业级细滚动条 */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #c5cedb;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* Driver.js 新手引导主题：精密工业弹窗 */
+.driver-popover.aicnc-tour-popover {
+  background-color: #ffffff;
+  color: #111827;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  box-shadow: 0 20px 40px -12px rgba(15, 23, 42, 0.28);
+  padding: 14px 16px;
+  max-width: 340px;
+}
+
+.driver-popover.aicnc-tour-popover .driver-popover-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.driver-popover.aicnc-tour-popover .driver-popover-description {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #475569;
+  margin-top: 6px;
+}
+
+.driver-popover.aicnc-tour-popover .driver-popover-progress-text {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.driver-popover.aicnc-tour-popover button.driver-popover-next-btn {
+  background-color: #2563eb;
+  color: #ffffff;
+  text-shadow: none;
+  border: none;
+  border-radius: 5px;
+  padding: 5px 11px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.driver-popover.aicnc-tour-popover button.driver-popover-prev-btn {
+  background-color: #f1f5f9;
+  color: #334155;
+  text-shadow: none;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  padding: 5px 11px;
+  font-size: 12px;
+}
+
+@media print {
+  body, #root {
+    overflow: visible !important;
+    height: auto !important;
+  }
+}

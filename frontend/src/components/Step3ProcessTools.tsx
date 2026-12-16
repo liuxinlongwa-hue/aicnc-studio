@@ -1,0 +1,673 @@
+import React, { useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Loader2,
+  RefreshCw,
+  ShieldAlert,
+  Sparkles,
+  Wrench,
+} from 'lucide-react';
+import type {
+  AIOptimizeParamsResponse,
+  CutAggressiveness,
+  CutDirection,
+  HoleStrategy,
+  OperationOverride,
+  OperationPlan,
+  PartModel,
+  PlanResponse,
+  SlotStrategy,
+  SpindleDirection,
+  ToolItem,
+} from '../types/cnc';
+import { RichTooltip } from './RichTooltip';
+
+interface Step3ProcessToolsProps {
+  part: PartModel;
+  plan: PlanResponse | null;
+  tools: ToolItem[];
+  overrides: OperationOverride[];
+  cutAggressiveness: CutAggressiveness;
+  minimizeToolChanges?: boolean;
+  aiParamLoading: boolean;
+  aiParamResult: AIOptimizeParamsResponse | null;
+  highlightedOpFeatureId: string | null;
+  onChangeCutAggressiveness: (v: CutAggressiveness) => void;
+  onToggleMinimizeToolChanges?: (v: boolean) => void;
+  onOpenTools?: () => void;
+  onRequestAIOptimizeParams: () => void;
+  onApplyAIOptimizeParams: (ovs: OperationOverride[]) => void;
+  onResetOverrides?: () => void;
+  onHighlightFeature: (fid: string | null) => void;
+  onSelectFeatureForAI: (fid: string) => void;
+  onUpdateOverride: (ov: OperationOverride) => void;
+}
+
+export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
+  part,
+  plan,
+  tools,
+  overrides,
+  cutAggressiveness,
+  minimizeToolChanges = true,
+  aiParamLoading,
+  aiParamResult,
+  highlightedOpFeatureId,
+  onChangeCutAggressiveness,
+  onToggleMinimizeToolChanges,
+  onOpenTools,
+  onRequestAIOptimizeParams,
+  onApplyAIOptimizeParams: _onApplyAIOptimizeParams,
+  onResetOverrides,
+  onHighlightFeature,
+  onSelectFeatureForAI,
+  onUpdateOverride,
+}) => {
+  const [expandedOpId, setExpandedOpId] = useState<string | null>(null);
+  const [showAiParamDetail, setShowAiParamDetail] = useState(false);
+  const [openWarnId, setOpenWarnId] = useState<string | null>(null);
+
+  if (!plan) {
+    return <div className="text-xs text-slate-500 py-8 text-center">正在计算安全工艺与刀路...</div>;
+  }
+
+  const getOv = (fid: string): OperationOverride =>
+    overrides.find((o) => o.feature_id === fid) ?? { feature_id: fid };
+
+  // 按「连续同一把刀」分组：换刀位置一目了然，工序列表不再杂乱
+  const toolGroups: Array<{
+    key: string;
+    tool_number: number;
+    tool_name: string;
+    changeNote: string | null;
+    ops: OperationPlan[];
+  }> = [];
+  for (const op of plan.operations) {
+    const last = toolGroups[toolGroups.length - 1];
+    if (last && last.tool_number === op.tool_number && !op.tool_change_before) {
+      last.ops.push(op);
+    } else {
+      toolGroups.push({
+        key: `g_${op.id}`,
+        tool_number: op.tool_number,
+        tool_name: op.tool_name,
+        changeNote: op.tool_change_before ? op.tool_change_note ?? '需换刀' : null,
+        ops: [op],
+      });
+    }
+  }
+
+  return (
+    <div className="space-y-3.5">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-900">③ 自动工艺排序与查刀校验</h2>
+          <p className="text-xs text-slate-500 mt-1">
+            共 {plan.operations.length} 道工序，换刀 <strong className="text-slate-800">{plan.tool_changes_count}</strong> 次。按刀具分组，悬停高亮 3D 部位；⚠ 点击查看提示。
+          </p>
+        </div>
+      </div>
+
+      {/* Z轴吃刀保守度档位 + AI 按当前机床/材料深度分析并一键配参 */}
+      <div className="rounded-md border border-[#d5dce6] bg-white p-2.5 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold text-slate-800">Z 轴吃刀深度风格</span>
+          <span className="text-[10px] text-slate-500">默认保守防断刀</span>
+        </div>
+        <div className="grid grid-cols-3 gap-1">
+          {(
+            [
+              { id: 'conservative', label: '保守安全(推荐)', tip: '压低 Z 单层吃刀深度 ap 与进给，新手首件防闷车防断刀' },
+              { id: 'standard', label: '标准车间', tip: '常规车间均衡效率与刀具寿命' },
+              { id: 'performance', label: '高效生产', tip: '高刚性机床熟手批量效率优先' },
+            ] as Array<{ id: CutAggressiveness; label: string; tip: string }>
+          ).map((st) => (
+            <button
+              key={st.id}
+              type="button"
+              title={st.tip}
+              onClick={() => onChangeCutAggressiveness(st.id)}
+              className={`py-1 px-1.5 rounded border text-[10.5px] font-medium transition-colors ${
+                cutAggressiveness === st.id
+                  ? 'bg-[#181b20] border-[#181b20] text-white'
+                  : 'bg-[#f7f8fa] border-[#d5dce6] text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              {st.label}
+            </button>
+          ))}
+        </div>
+
+        {/* 少换刀优先开关 + 快捷选用本次刀具 */}
+        <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
+          {onToggleMinimizeToolChanges ? (
+            <label
+              className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer select-none"
+              title="尽量复用同一把立铣刀完成螺旋镗孔、型腔、铣槽与外轮廓，大幅减少手动换刀与重对 Z0"
+            >
+              <input
+                type="checkbox"
+                checked={minimizeToolChanges}
+                onChange={(e) => onToggleMinimizeToolChanges(e.target.checked)}
+                className="w-3.5 h-3.5 accent-blue-600 cursor-pointer"
+              />
+              <span className="font-medium">少换刀优先</span>
+              <span className="text-[10px] text-slate-400">（尽量一刀通吃）</span>
+            </label>
+          ) : (
+            <span />
+          )}
+          {onOpenTools && (
+            <button
+              type="button"
+              onClick={onOpenTools}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#d5dce6] bg-[#f7f8fa] hover:bg-slate-100 text-[10.5px] font-medium text-slate-700 shrink-0"
+              title="勾选您手头实际有的刀具，未勾选的刀系统绝不选用"
+            >
+              <Wrench className="w-3 h-3 text-slate-500" />
+              <span>
+                选用刀具 ({tools.filter((t) => t.enabled !== false).length}/{tools.length})
+              </span>
+            </button>
+          )}
+        </div>
+
+        <button
+          type="button"
+          disabled={aiParamLoading}
+          onClick={onRequestAIOptimizeParams}
+          className="w-full h-8 rounded bg-[#2563eb] hover:bg-[#1d4ed8] disabled:bg-blue-300 text-white text-[11px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors shadow-sm"
+        >
+          {aiParamLoading ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            <Sparkles className="w-3.5 h-3.5" />
+          )}
+          <span>
+            {aiParamLoading
+              ? 'AI 正在按您的机床刚性与材料计算安全方案...'
+              : 'AI 分析我的机床与材料，自动推荐保守 Z 下刀与进给'}
+          </span>
+        </button>
+
+        {aiParamResult && (
+          <div className="rounded border border-emerald-200 bg-emerald-50/80 p-2 space-y-1.5 text-[11px]">
+            <div className="flex items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1 min-w-0">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span className="font-semibold text-emerald-950 truncate">
+                  已直接应用 {aiParamResult.overrides.length} 道保守参数
+                </span>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                {onResetOverrides && (
+                  <button
+                    type="button"
+                    onClick={onResetOverrides}
+                    className="px-1.5 py-0.5 rounded border border-emerald-300 bg-white hover:bg-emerald-100 text-[10px] text-emerald-800 font-medium"
+                  >
+                    恢复默认
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowAiParamDetail((v) => !v)}
+                  className="px-1.5 py-0.5 rounded text-[10px] text-slate-600 hover:bg-white inline-flex items-center gap-0.5"
+                >
+                  <span>{showAiParamDetail ? '收起' : '详情'}</span>
+                </button>
+              </div>
+            </div>
+            {showAiParamDetail && (
+              <div className="space-y-1.5 pt-1 border-t border-emerald-200/70">
+                <p className="text-[10.5px] text-slate-700 leading-relaxed">{aiParamResult.summary}</p>
+                {aiParamResult.recommendations.length > 0 && (
+                  <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
+                    {aiParamResult.recommendations.map((rec) => (
+                      <div key={rec.feature_id} className="rounded bg-white border border-emerald-100 px-2 py-1">
+                        <div className="flex items-center justify-between gap-1 font-medium text-slate-800">
+                          <span className="truncate">{rec.feature_name}</span>
+                          <span className="num-mono text-[10px] text-blue-800 shrink-0">
+                            S{rec.rpm} · F{rec.feed_xy} · Z下刀 {rec.step_down}mm
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-slate-500 mt-0.5">{rec.reason}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="space-y-2.5">
+        {toolGroups.map((g) => (
+          <div key={g.key} className="rounded-md border border-[#d5dce6] bg-white overflow-hidden">
+            {/* 刀具分组头：同一把刀的工序归在一起，换刀一目了然 */}
+            <div className="flex items-center gap-2 px-3 py-1.5 bg-[#eef0f4] border-b border-[#e1e5ec]">
+              <Wrench className="w-3 h-3 text-slate-500 shrink-0" />
+              <span className="font-mono text-[11px] font-semibold text-slate-800">
+                {g.tool_number > 0 ? `T${String(g.tool_number).padStart(2, '0')}` : '缺刀'}
+              </span>
+              <span className="text-[11px] text-slate-600 truncate flex-1" title={g.tool_name}>
+                {g.tool_name}
+              </span>
+              {g.changeNote && (
+                <span
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 text-[10px] shrink-0"
+                  title={g.changeNote}
+                >
+                  <RefreshCw className="w-2.5 h-2.5" />
+                  换刀
+                </span>
+              )}
+              <span className="text-[10px] text-slate-400 shrink-0">{g.ops.length} 道</span>
+            </div>
+
+            <div className="divide-y divide-slate-100">
+              {g.ops.map((op: OperationPlan) => {
+                const isExpanded = expandedOpId === op.id;
+                const isHighlighted = highlightedOpFeatureId === op.feature_id;
+                const feat = part.features.find((f) => f.id === op.feature_id);
+                const ov = getOv(op.feature_id);
+                const hasIssue = op.status !== 'ok' && op.messages.length > 0;
+                const warnOpen = openWarnId === op.id;
+                const summary = [
+                  `S${op.rpm}`,
+                  `F${op.feed_xy}`,
+                  op.cut_direction_used && op.cut_direction_used !== 'na'
+                    ? op.cut_direction_used === 'climb'
+                      ? '顺铣'
+                      : '逆铣'
+                    : null,
+                  op.spindle_direction === 'M04' ? '反转M04' : null,
+                  op.op_type === 'peck_drill' && op.drill_mode
+                    ? op.drill_mode === 'straight'
+                      ? '直钻'
+                      : op.drill_mode === 'chipbreak'
+                        ? `G73断屑 Q${op.peck_q}`
+                        : `G83排屑 Q${op.peck_q}`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
+
+                return (
+                  <div
+                    key={op.id}
+                    onMouseEnter={() => onHighlightFeature(op.feature_id)}
+                    onMouseLeave={() => onHighlightFeature(null)}
+                    className={`transition-colors ${isHighlighted ? 'bg-blue-50/60' : 'bg-white'}`}
+                  >
+                    <div className="px-3 py-2">
+                      <div className="flex items-center gap-2">
+                        <span className="w-5 h-5 rounded-full bg-slate-100 text-slate-500 font-mono text-[10px] flex items-center justify-center shrink-0">
+                          {op.order}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-baseline gap-1.5">
+                            <span className="text-xs font-medium text-slate-900 truncate">{op.feature_name}</span>
+                            <span className="text-[10px] text-slate-400 shrink-0">{op.op_label}</span>
+                          </div>
+                          {op.tool_number > 0 && (
+                            <div className="mt-0.5 text-[10.5px] font-mono text-slate-500">{summary}</div>
+                          )}
+                        </div>
+
+                        {op.status === 'ok' ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                        ) : (
+                          <button
+                            type="button"
+                            title={warnOpen ? '点击隐藏提示' : '点击查看提示'}
+                            onClick={() => setOpenWarnId(warnOpen ? null : op.id)}
+                            className={`p-0.5 rounded shrink-0 hover:bg-slate-100 ${
+                              warnOpen ? 'bg-slate-100' : ''
+                            }`}
+                          >
+                            {op.status === 'error' ? (
+                              <ShieldAlert className="w-4 h-4 text-red-600" />
+                            ) : (
+                              <AlertTriangle className="w-4 h-4 text-amber-500" />
+                            )}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          title={isExpanded ? '收起详情' : '展开详情与参数'}
+                          onClick={() => setExpandedOpId(isExpanded ? null : op.id)}
+                          className="p-0.5 rounded text-slate-400 hover:text-slate-800 hover:bg-slate-100 shrink-0"
+                        >
+                          {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                        </button>
+                      </div>
+
+                      {/* 点击感叹号才显示的提示（再点隐藏） */}
+                      {hasIssue && warnOpen && (
+                        <div
+                          className={`mt-2 rounded px-2 py-1.5 text-[11px] leading-relaxed space-y-1 ${
+                            op.status === 'error'
+                              ? 'bg-red-50 text-red-800 border border-red-100'
+                              : 'bg-amber-50 text-amber-900 border border-amber-100'
+                          }`}
+                        >
+                          {op.messages.map((m, mi) => (
+                            <div key={mi}>{m}</div>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* 详情：完整切削参数标签 + 推荐依据 + AI 入口 */}
+                      {isExpanded && (
+                        <div className="mt-2 space-y-2">
+                          {op.tool_number > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-slate-600">
+                              <span className="px-1.5 py-0.5 rounded bg-slate-50 border border-slate-200">
+                                S{op.rpm} {op.spindle_direction ?? 'M03'}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-slate-50 border border-slate-200">
+                                粗F{op.feed_xy}
+                              </span>
+                              {op.feed_finish && op.feed_finish !== op.feed_xy && (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800">
+                                  精F{op.feed_finish}
+                                </span>
+                              )}
+                              <span className="px-1.5 py-0.5 rounded bg-slate-50 border border-slate-200">
+                                ap {op.step_down} / ae {op.step_over}
+                              </span>
+                              {op.corner_decel_pct != null && op.corner_decel_pct < 95 && (
+                                <span className="px-1.5 py-0.5 rounded bg-violet-50 border border-violet-200 text-violet-800 font-sans">
+                                  拐角减速 {op.corner_decel_pct}%
+                                </span>
+                              )}
+                              {op.anti_witness_mark && (
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-sans">
+                                  去接刀纹{op.spring_pass ? '+光刀' : ''}
+                                </span>
+                              )}
+                              {op.use_cutter_comp && (
+                                <span className="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-800">
+                                  G41/42 D{String(op.tool_number).padStart(2, '0')}
+                                </span>
+                              )}
+                              <span className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-800 font-sans">
+                                {op.coolant_mode === 'flood' ? '水冷 M08' : op.coolant_mode === 'mql_mist' ? '雾冷 M07' : '干切吹气'}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded border font-sans ${
+                                  op.load_percent > 75
+                                    ? 'bg-amber-50 border-amber-200 text-amber-800'
+                                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                }`}
+                              >
+                                负荷 {op.load_percent}%
+                              </span>
+                            </div>
+                          )}
+                          {op.param_recommendation && (
+                            <div className="rounded px-2 py-1 bg-[#f4f7fb] border border-[#dce4f0] text-[10.5px] text-slate-600 leading-relaxed">
+                              {op.param_recommendation}
+                            </div>
+                          )}
+                          {op.status === 'ok' && op.messages.length > 0 && (
+                            <div className="text-[10.5px] text-slate-500 leading-relaxed">{op.messages.join(' ')}</div>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onSelectFeatureForAI(op.feature_id)}
+                            className="text-[11px] font-medium text-blue-700 hover:text-blue-900 hover:underline"
+                          >
+                            选中该部位让 AI 审查 / 改尺寸
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                {isExpanded && (
+                  <div className="px-3 pb-3 pt-2 bg-slate-50/80 border-t border-slate-200 rounded-b-xl space-y-2.5 text-xs">
+                    <div className="grid grid-cols-1 gap-2">
+                      <label className="block">
+                        <span className="text-[11px] text-slate-600">手动指定刀具</span>
+                        <select
+                          value={ov.tool_id ?? op.tool_id ?? ''}
+                          onChange={(e) =>
+                            onUpdateOverride({ ...ov, tool_id: e.target.value || null })
+                          }
+                          className="mt-0.5 w-full h-8 px-2 rounded-md border border-slate-300 bg-white text-xs"
+                        >
+                          <option value="">自动匹配推荐刀具</option>
+                          {tools.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              T{String(t.t_number).padStart(2, '0')} · {t.name} (Ø{t.diameter})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      {/* 主轴转向（M03 正转右旋 / M04 反转左旋，自动同步镜像顺逆铣走刀与 G41/G42） */}
+                      <div>
+                        <span className="text-[11px] text-slate-600 block mb-1">
+                          主轴正反转（自动联动顺/逆铣 G02/G03 旋向）
+                        </span>
+                        <div className="grid grid-cols-2 gap-1">
+                          {(
+                            [
+                              { v: 'M03', label: 'M03 正转（常规右旋刀）' },
+                              { v: 'M04', label: 'M04 反转（左旋刀 / 特殊工艺）' },
+                            ] as Array<{ v: SpindleDirection; label: string }>
+                          ).map((item) => {
+                            const cur = ov.spindle_direction ?? op.spindle_direction ?? 'M03';
+                            return (
+                              <button
+                                key={item.v}
+                                type="button"
+                                onClick={() => onUpdateOverride({ ...ov, spindle_direction: item.v })}
+                                className={`py-1 rounded border text-[11px] font-medium ${
+                                  cur === item.v
+                                    ? item.v === 'M04'
+                                      ? 'bg-amber-600 border-amber-600 text-white'
+                                      : 'bg-blue-700 border-blue-700 text-white'
+                                    : 'bg-white border-slate-200 text-slate-700'
+                                }`}
+                              >
+                                {item.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {feat?.type === 'hole' && (
+                        <div>
+                          <div className="flex items-center gap-1 mb-1">
+                            <span className="text-[11px] text-slate-600">孔加工方式</span>
+                            <RichTooltip glossaryKey="helical_bore" />
+                          </div>
+                          <div className="grid grid-cols-3 gap-1">
+                            {(
+                              [
+                                { v: 'auto', label: '自动判断' },
+                                { v: 'peck_drill', label: '麻花钻啄钻' },
+                                { v: 'helical_bore', label: '螺旋镗孔' },
+                              ] as Array<{ v: HoleStrategy; label: string }>
+                            ).map((item) => {
+                              const cur = ov.hole_strategy ?? feat.hole_strategy;
+                              return (
+                                <button
+                                  key={item.v}
+                                  type="button"
+                                  onClick={() => onUpdateOverride({ ...ov, hole_strategy: item.v })}
+                                  className={`py-1 rounded border text-[11px] font-medium ${
+                                    cur === item.v
+                                      ? 'bg-blue-700 border-blue-700 text-white'
+                                      : 'bg-white border-slate-200 text-slate-700'
+                                  }`}
+                                >
+                                  {item.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {feat && (feat.type === 'pocket' || feat.type === 'slot' || feat.type === 'contour') && (
+                        <div className="space-y-2 pt-1 border-t border-slate-200/80">
+                          <div>
+                            <div className="flex items-center gap-1 mb-1">
+                              <span className="text-[11px] text-slate-600">顺铣 / 逆铣方向</span>
+                              <RichTooltip glossaryKey="cut_direction_wm" />
+                            </div>
+                            <div className="grid grid-cols-3 gap-1">
+                              {(
+                                [
+                                  { v: 'auto', label: '自动匹配' },
+                                  { v: 'climb', label: '顺铣（光亮）' },
+                                  { v: 'conventional', label: '逆铣（防拉刀）' },
+                                ] as Array<{ v: CutDirection; label: string }>
+                              ).map((item) => {
+                                const cur = ov.cut_direction ?? feat.cut_direction ?? 'auto';
+                                return (
+                                  <button
+                                    key={item.v}
+                                    type="button"
+                                    onClick={() => onUpdateOverride({ ...ov, cut_direction: item.v })}
+                                    className={`py-1 rounded border text-[11px] font-medium ${
+                                      cur === item.v
+                                        ? 'bg-blue-700 border-blue-700 text-white'
+                                        : 'bg-white border-slate-200 text-slate-700'
+                                    }`}
+                                  >
+                                    {item.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          {feat.type === 'slot' && (
+                            <div>
+                              <span className="text-[11px] text-slate-600 block mb-1">铣槽工艺</span>
+                              <div className="grid grid-cols-2 gap-1">
+                                {(
+                                  [
+                                    { v: 'trochoidal', label: '摆线铣槽（A3钢防断刀）' },
+                                    { v: 'linear_ramp', label: '斜坡直槽分层' },
+                                  ] as Array<{ v: SlotStrategy; label: string }>
+                                ).map((item) => {
+                                  const cur = ov.slot_strategy ?? feat.slot_strategy ?? 'trochoidal';
+                                  return (
+                                    <button
+                                      key={item.v}
+                                      type="button"
+                                      onClick={() => onUpdateOverride({ ...ov, slot_strategy: item.v })}
+                                      className={`py-1 rounded border text-[11px] font-medium ${
+                                        cur === item.v
+                                          ? 'bg-blue-700 border-blue-700 text-white'
+                                          : 'bg-white border-slate-200 text-slate-700'
+                                      }`}
+                                    >
+                                      {item.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={ov.anti_witness_mark ?? op.anti_witness_mark ?? true}
+                                onChange={(e) =>
+                                  onUpdateOverride({ ...ov, anti_witness_mark: e.target.checked })
+                                }
+                              />
+                              <span>全刃侧铣 + 圆弧切入去接刀纹</span>
+                            </label>
+                            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={ov.spring_pass ?? op.spring_pass ?? false}
+                                onChange={(e) =>
+                                  onUpdateOverride({ ...ov, spring_pass: e.target.checked })
+                                }
+                              />
+                              <span>增加一刀弹簧光刀</span>
+                            </label>
+                            {plan.machine.controller !== 'fluidnc' && (
+                              <label
+                                className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer"
+                                title="精修最后一刀输出 G41/G42 D 半径补偿，车间首件超差 0.02mm 可直接改机床 D 补"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={ov.use_cutter_comp ?? op.use_cutter_comp ?? false}
+                                  onChange={(e) =>
+                                    onUpdateOverride({ ...ov, use_cutter_comp: e.target.checked })
+                                  }
+                                />
+                                <span>开启 G41/G42 半径补偿（车间微调公差）</span>
+                              </label>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-3 gap-2">
+                        <label>
+                          <span className="text-[10px] text-slate-500 flex items-center gap-0.5">
+                            转速 S <RichTooltip glossaryKey="rpm_feed" />
+                          </span>
+                          <input
+                            type="number"
+                            step="100"
+                            value={ov.rpm ?? op.rpm}
+                            onChange={(e) => onUpdateOverride({ ...ov, rpm: Number(e.target.value) || op.rpm })}
+                            className="mt-0.5 w-full h-7 px-1.5 rounded border border-slate-300 bg-white font-mono text-xs"
+                          />
+                        </label>
+                        <label>
+                          <span className="text-[10px] text-slate-500">进给 F</span>
+                          <input
+                            type="number"
+                            step="20"
+                            value={ov.feed_xy ?? op.feed_xy}
+                            onChange={(e) => onUpdateOverride({ ...ov, feed_xy: Number(e.target.value) || op.feed_xy })}
+                            className="mt-0.5 w-full h-7 px-1.5 rounded border border-slate-300 bg-white font-mono text-xs"
+                          />
+                        </label>
+                        <label>
+                          <span className="text-[10px] text-slate-500 flex items-center gap-0.5">
+                            每层切深 <RichTooltip glossaryKey="step_down" />
+                          </span>
+                          <input
+                            type="number"
+                            step="0.1"
+                            value={ov.step_down ?? op.step_down}
+                            onChange={(e) =>
+                              onUpdateOverride({ ...ov, step_down: Number(e.target.value) || op.step_down })
+                            }
+                            className="mt-0.5 w-full h-7 px-1.5 rounded border border-slate-300 bg-white font-mono text-xs"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+                )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
