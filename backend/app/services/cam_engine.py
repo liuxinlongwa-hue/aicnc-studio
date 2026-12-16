@@ -8,6 +8,7 @@ from typing import Optional
 try:
     from shapely.geometry import Polygon as ShapelyPolygon
     from shapely.geometry import Point as ShapelyPoint
+    from shapely.geometry import LineString as ShapelyLineString
     from shapely.geometry.polygon import orient as shapely_orient
 
     HAS_SHAPELY = True
@@ -1340,6 +1341,8 @@ def _build_operation_toolpath(
 
         # 凸台避让：顶面飞面遇到凸台（岛）必须断开、抬刀跨过，不能直接从凸台顶扫过去把它整平
         boss_obstacles: list[tuple[str, float, float, float, float, float]] = []
+        # 多边形凸台障碍要用真实 polygon 外扩刀半径（不是 bbox）：用 bbox 会围出大块三角残料
+        boss_poly_obstacles: list[tuple[object, float]] = []
         for bf in part.features:
             if not bf.enabled or bf.type != "boss" or (bf.depth or 0.0) <= 0.1:
                 continue
@@ -1348,13 +1351,26 @@ def _build_operation_toolpath(
             if bf.boss_shape == "circle" and (bf.diameter or bf.width or bf.length):
                 boss_obstacles.append(("circle", float(bf.x) - ox, float(bf.y) - oy, float(bf.diameter or bf.width or bf.length) / 2.0, 0.0, float(bf.depth or 0.0)))
             elif bf.polygon_points and len(bf.polygon_points) >= 3:
-                _xs = [float(p[0]) - ox for p in bf.polygon_points]
-                _ys = [float(p[1]) - oy for p in bf.polygon_points]
-                boss_obstacles.append(("rect", (min(_xs) + max(_xs)) / 2.0, (min(_ys) + max(_ys)) / 2.0, (max(_xs) - min(_xs)) / 2.0, (max(_ys) - min(_ys)) / 2.0, float(bf.depth or 0.0)))
+                _poly_done = False
+                if HAS_SHAPELY:
+                    try:
+                        _ob_pts = [(float(p[0]) - ox, float(p[1]) - oy) for p in _skip_outline_points(bf)]
+                        _ob_pg = ShapelyPolygon(_ob_pts)
+                        if not _ob_pg.is_valid:
+                            _ob_pg = _ob_pg.buffer(0)
+                        _ob_pg = _ob_pg.buffer(r, join_style="round", quad_segs=16)
+                        boss_poly_obstacles.append((_ob_pg, float(bf.depth or 0.0)))
+                        _poly_done = True
+                    except Exception:
+                        _poly_done = False
+                if not _poly_done:
+                    _xs = [float(p[0]) - ox for p in bf.polygon_points]
+                    _ys = [float(p[1]) - oy for p in bf.polygon_points]
+                    boss_obstacles.append(("rect", (min(_xs) + max(_xs)) / 2.0, (min(_ys) + max(_ys)) / 2.0, (max(_xs) - min(_xs)) / 2.0, (max(_ys) - min(_ys)) / 2.0, float(bf.depth or 0.0)))
             elif bf.length and bf.width:
                 boss_obstacles.append(("rect", float(bf.x) - ox, float(bf.y) - oy, float(bf.length) / 2.0, float(bf.width) / 2.0, float(bf.depth or 0.0)))
 
-        if boss_obstacles:
+        if boss_obstacles or boss_poly_obstacles:
             cur_xy = (start_xy[0], start_xy[1], safe_z)
             for z_val, is_fin_layer in z_levels:
                 l_feed = feed_finish if is_fin_layer else feed_rough
@@ -1372,6 +1388,22 @@ def _build_operation_toolpath(
                                 row_blocks.append((_bx - _half, _bx + _half))
                         elif abs(y - _by) < _ry + r + 0.02:
                             row_blocks.append((_bx - _rx - r - 0.02, _bx + _rx + r + 0.02))
+                    for _pg_obs, _bh in boss_poly_obstacles:
+                        if z_val >= _bh - 0.01:
+                            continue
+                        try:
+                            _hit = _pg_obs.intersection(ShapelyLineString([(x_left, y), (x_right, y)]))
+                            if _hit.is_empty:
+                                continue
+                            _hit_parts = list(_hit.geoms) if hasattr(_hit, "geoms") else [_hit]
+                            for _hg in _hit_parts:
+                                if _hg.is_empty:
+                                    continue
+                                _hb = _hg.bounds
+                                if _hb[2] > _hb[0]:
+                                    row_blocks.append((_hb[0], _hb[2]))
+                        except Exception:
+                            continue
                     row_blocks.sort()
                     merged: list[list[float]] = []
                     for a, b in row_blocks:
@@ -2522,7 +2554,7 @@ def _build_operation_toolpath(
                 _boss_pg = ShapelyPolygon([(float(p[0]) - ox, float(p[1]) - oy) for p in _boss_loop])
                 if not _boss_pg.is_valid:
                     _boss_pg = _boss_pg.buffer(0)
-                _boss_buf = _boss_pg.buffer(r, join_style="round", quad_segs=4)
+                _boss_buf = _boss_pg.buffer(r, join_style="round", quad_segs=16)
                 if _boss_buf.geom_type == "MultiPolygon":
                     _boss_buf = max(_boss_buf.geoms, key=lambda g: g.area)
                 _boss_ring = [(x, y) for x, y in shapely_orient(_boss_buf, sign=1.0 if ccw_outer else -1.0).exterior.coords]

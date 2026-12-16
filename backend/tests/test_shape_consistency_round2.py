@@ -212,5 +212,34 @@ class TestPolygonPocketFullCoverage(unittest.TestCase):
         self.assertLess(left / target.area, 0.01, f"L 形 pocket 残留面积过大: {left:.1f}mm²")
 
 
+class TestPolygonBossFaceMillObstacle(unittest.TestCase):
+    def test_face_mill_polygon_boss_obstacle_not_bbox(self) -> None:
+        # 用户工程（134.65×98）：五边形凸台 bbox 的右上角 45mm² 区域在凸台外，
+        # 旧逻辑用 bbox 做飞面障碍 → 该三角区没飞面；应改用真实 polygon 外扩刀半径。
+        from shapely.geometry import LineString, Point
+        from shapely.ops import unary_union
+        pts = [[67.33, 64.51], [67.33, 53.49], [83.33, 53.49], [103, 69], [69.47, 72.26]]
+        part = _base_part(
+            length_x=134.65, width_y=98, thickness_z=20,
+            stock_x=138.65, stock_y=102, stock_z=21.5, stock_top_allowance=1,
+            features=[
+                {"id": "f_top", "name": "顶面", "type": "top_face", "x": 67.33, "y": 49,
+                 "length": 134.65, "width": 98, "depth": 1, "enabled": True},
+                {"id": "b", "name": "异形凸台", "type": "boss", "boss_shape": "polygon",
+                 "x": 85.17, "y": 62.88, "length": 35.67, "width": 18.77, "depth": 5,
+                 "polygon_points": pts, "enabled": True},
+            ],
+        )
+        res = _post(part)
+        face = next(o for o in res["operations"] if o["op_type"] == "face_mill")
+        lines = [LineString([(x["x1"], x["y1"]), (x["x2"], x["y2"])])
+                 for x in res["toolpath_segments"]
+                 if x["op_id"] == face["id"] and x["kind"] == "cut"]
+        cover = unary_union(lines).buffer(face["tool_diameter"] / 2.0)
+        # 凸台 bbox 内、但真实多边形外的点（旧 bbox 障碍一定漏掉）
+        pit = Point(95 - 67.325, 58 - 49)
+        self.assertTrue(cover.buffer(1e-6).contains(pit), "飞面把 bbox 障碍内、凸台外的三角区漏成残料")
+
+
 if __name__ == "__main__":
     unittest.main()
