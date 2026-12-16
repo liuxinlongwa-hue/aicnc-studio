@@ -158,6 +158,26 @@ class TestClippedSketchCut(unittest.TestCase):
         self.assertFalse(op.get("skipped"), "裁剪产生的边界直角不应被‘内角圆弧不足’误跳过")
         self.assertTrue(any(s["op_id"] == op["id"] for s in res["toolpath_segments"]))
 
+    def test_clipped_full_outline_toolpath_overruns_edge_to_clear_corners(self) -> None:
+        # 与前端一致：越界圆保留原始 64 点圆轮廓给刀路（3D 由 CSG 裁剪）
+        import math
+        cx, cy, rad = 89.0, 50.0, 24.0
+        circle = [[round(cx + rad * math.cos(2 * math.pi * i / 64), 3),
+                   round(cy + rad * math.sin(2 * math.pi * i / 64), 3)] for i in range(64)]
+        part = _base_part(features=[
+            {"id": "f_top", "name": "顶面", "type": "top_face", "x": 50, "y": 40, "length": 100, "width": 80, "depth": 1},
+            {"id": "f_clip", "name": "超边圆", "type": "pocket", "x": 89, "y": 50,
+             "length": 48, "width": 48, "depth": 8, "corner_radius": 0,
+             "polygon_points": circle, "sketch_clipped": True, "enabled": True},
+        ])
+        res = _post(part)
+        op = next(o for o in res["operations"] if o["feature_id"] == "f_clip")
+        self.assertFalse(op.get("skipped"))
+        segs = [s for s in res["toolpath_segments"] if s["op_id"] == op["id"] and s["kind"] in ("cut", "arc_ccw", "arc_cw")]
+        xs = [s["x1"] for s in segs] + [s["x2"] for s in segs]
+        # top_center 原点下，零件右边界为 x=50；刀心必须能越出边界清角（否则留 2mm² 三角残料）
+        self.assertGreater(max(xs), 50.5, "超边轮廓刀路应越出零件边界清掉边界尖角")
+
 
 if __name__ == "__main__":
     unittest.main()

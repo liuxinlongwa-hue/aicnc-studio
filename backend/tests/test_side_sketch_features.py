@@ -53,7 +53,7 @@ class TestSideSketchFeatures(unittest.TestCase):
         self.assertFalse(op.get("skipped"))
         self.assertTrue(any(s["op_id"] == op["id"] for s in res["toolpath_segments"]))
 
-    def test_side_boss_is_still_avoided_by_face_mill(self) -> None:
+    def test_side_boss_not_projected_as_top_obstacle_for_face_mill(self) -> None:
         part = _part([
             {"id": "f_top", "name": "顶面", "type": "top_face", "x": 50, "y": 40,
              "length": 100, "width": 80, "depth": 1},
@@ -70,7 +70,7 @@ class TestSideSketchFeatures(unittest.TestCase):
         fsegs = [s for s in res["toolpath_segments"] if s["op_id"] == face["id"] and s["kind"] == "cut"]
         import math
         md = min(math.hypot((s["x1"] + s["x2"]) / 2, (s["y1"] + s["y2"]) / 2) for s in fsegs)
-        self.assertGreater(md, 20.0, "顶面飞面遇到侧面凸台仍应按凸台障碍抬 Z 绕过")
+        self.assertLess(md, 15.0, "侧面凸台不该投影成顶面障碍，否则顶面会留一块白色矩形岛")
 
     def test_only_side_feature_does_not_say_no_features(self) -> None:
         part = {

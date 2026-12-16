@@ -1343,6 +1343,8 @@ def _build_operation_toolpath(
         for bf in part.features:
             if not bf.enabled or bf.type != "boss" or (bf.depth or 0.0) <= 0.1:
                 continue
+            if bf.sketch_plane_is_side:
+                continue  # 侧面凸台不在顶面；不能投影成顶面障碍留下矩形岛（会在顶面看到白块）
             if bf.boss_shape == "circle" and (bf.diameter or bf.width or bf.length):
                 boss_obstacles.append(("circle", float(bf.x) - ox, float(bf.y) - oy, float(bf.diameter or bf.width or bf.length) / 2.0, 0.0, float(bf.depth or 0.0)))
             elif bf.polygon_points and len(bf.polygon_points) >= 3:
