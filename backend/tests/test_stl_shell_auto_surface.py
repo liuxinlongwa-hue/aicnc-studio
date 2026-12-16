@@ -79,6 +79,13 @@ class TestStlShellAutoSurface(unittest.TestCase):
         self.assertIn("surface_rough", ops)
         self.assertIn("surface_waterline", ops)
         self.assertTrue(res["can_export"])
+        # 自动 3D 曲面默认步距必须足够粗：不能生成 6 万段 / 13MB 把浏览器拖死
+        self.assertLessEqual(len(res["toolpath_segments"]), 15000)
+        rough = next(o for o in res["operations"] if o["op_type"] == "surface_rough")
+        water = next(o for o in res["operations"] if o["op_type"] == "surface_waterline")
+        self.assertGreaterEqual(rough["step_down"], 2.0)
+        self.assertGreaterEqual(rough["step_over"], 2.0)
+        self.assertGreaterEqual(water["step_down"], 1.0)
 
     def test_flat_box_stl_does_not_add_surface_ops(self) -> None:
         # 平顶盒子的高度场是平的 → 不需要 3D 曲面开粗，避免默认刀路暴增

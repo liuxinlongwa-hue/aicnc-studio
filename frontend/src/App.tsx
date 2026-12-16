@@ -254,6 +254,7 @@ export default function App() {
 
   const [plan, setPlan] = useState<PlanResponse | null>(null);
   const [planLoading, setPlanLoading] = useState(false);
+  const [planElapsed, setPlanElapsed] = useState(0);
   const [planError, setPlanError] = useState<string | null>(null);
   const [planReloadNonce, setPlanReloadNonce] = useState(0);
 
@@ -457,6 +458,20 @@ export default function App() {
     overrides,
     planReloadNonce,
   ]);
+
+  // 重算刀路已用时（复杂 3D 曲面重算不是瞬时；至少让用户知道还在跑、等了多久）
+  useEffect(() => {
+    if (!planLoading) {
+      setPlanElapsed(0);
+      return;
+    }
+    const startedAt = Date.now();
+    setPlanElapsed(0);
+    const timerId = window.setInterval(() => {
+      setPlanElapsed(Math.floor((Date.now() - startedAt) / 1000));
+    }, 500);
+    return () => window.clearInterval(timerId);
+  }, [planLoading]);
 
   // 3. 物理时间驱动的 60 FPS requestAnimationFrame 丝滑仿真播放（1x = 真实机床进给速率，零卡顿）
   useEffect(() => {
@@ -2061,7 +2076,10 @@ export default function App() {
               {planLoading && (
                 <span className="inline-flex items-center gap-1 text-[#2563eb]">
                   <Loader2 className="w-3 h-3 animate-spin" />
-                  重算刀路...
+                  重算刀路… 已 {planElapsed}s
+                  {planElapsed >= 5 && (
+                    <span className="text-[10px] text-amber-700">（3D 曲面/多工序会久一点，请勿关闭页面）</span>
+                  )}
                 </span>
               )}
               {!planLoading && plan && (

@@ -3344,6 +3344,16 @@ def generate_operations_and_toolpaths(
                 feed_finish = min(feed_finish, _fcap)
 
         dir_cn = "顺铣" if cut_dir == "climb" else ("逆铣" if cut_dir == "conventional" else "")
+        # 导入 STL 自动追加的 3D 曲面特征给一套「粗但可算」的默认步距：避免 6 万段/13MB 响应把浏览器拖死
+        # 用户手动 override 的步距优先，不被这里覆盖
+        if feat.id == "f_surface_rough_auto":
+            if ov is None or ov.step_down is None:
+                step_down = max(step_down, 2.0)
+            if ov is None or ov.step_over is None:
+                step_over = max(step_over, 2.0)
+        elif feat.id == "f_surface_waterline_auto":
+            if ov is None or ov.step_down is None:
+                step_down = max(step_down, 1.0)
         sp_txt = " · M04反转(左旋)" if spindle_dir == "M04" else ""
         corner_txt = f" · 拐角减速{corner_decel_pct}%" if (op_type == "pocket_adaptive" and corner_decel_pct < 95) else ""
         comp_txt = f" · G41/G42 D{tool.t_number:02d} 刀补微调" if eff_comp else ""
