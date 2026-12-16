@@ -2154,6 +2154,37 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
   }, [viewBox]);
 
   const strokeUnit = Math.max(0.22, viewBox.width / 460);
+  // 2D 草图的零件外形按 part_shape 画，不能永远画成矩形（圆法兰 / L型 / 抱箍 / 自由异形都要对得上 3D）
+  const partOutlineSvgPoints = (() => {
+    const shape = part.part_shape;
+    if (shape === 'freeform') {
+      const outlinePts = part.outline_points ?? [];
+      if (outlinePts.length >= 3) {
+        return outlinePts.map((pt) => `${pt[0]},${toSvgY(pt[1])}`).join(' ');
+      }
+    }
+    if (shape === 'l_shaped') {
+      const cx45 = lx * 0.45;
+      const cy45 = ly * 0.45;
+      return [[0, 0], [0, ly], [lx - cx45, ly], [lx - cx45, ly - cy45], [lx, ly - cy45], [lx, 0]]
+        .map((pt) => `${pt[0]},${toSvgY(pt[1])}`)
+        .join(' ');
+    }
+    if (shape === 'clamp_profile') {
+      const rad = ly / 2;
+      const top = ly - 4;
+      const bot = 4;
+      const pts: number[][] = [[lx, bot], [lx, top], [rad, top], [rad, ly]];
+      for (let k = 1; k < 16; k++) {
+        const ang = Math.PI / 2 + (Math.PI * k) / 16;
+        pts.push([rad + rad * Math.cos(ang), rad + rad * Math.sin(ang)]);
+      }
+      pts.push([rad, bot]);
+      return pts.map((pt) => `${pt[0]},${toSvgY(pt[1])}`).join(' ');
+    }
+    return '';
+  })();
+
   const dfmRTooSmall =
     selectedEntity &&
     (selectedEntity.kind === 'rect' || selectedEntity.kind === 'slot') &&
@@ -2537,20 +2568,71 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
             ))}
           </g>
 
-          {/* 2. 零件顶面轮廓 */}
-          <rect
-            data-bg="1"
-            x={0}
-            y={0}
-            width={lx}
-            height={ly}
-            rx={Math.min(part.edge_fillet ?? 0, lx * 0.25, ly * 0.25)}
-            fill="#ffffff"
-            fillOpacity={part.has_body === false ? 0.55 : 0.9}
-            stroke={part.has_body === false ? '#64748b' : '#1e293b'}
-            strokeWidth={strokeUnit * (part.has_body === false ? 1.1 : 1.6)}
-            strokeDasharray={part.has_body === false ? `${strokeUnit * 5} ${strokeUnit * 3}` : undefined}
-          />
+          {/* 2. 毛坯轮廓（虚线参考）→ 零件顶面真实外形（按 part_shape 画 圆 / L形 / 抱箍 / 自由异形） */}
+          {part.has_stock !== false &&
+            (part.stock_shape === 'cylindrical' ? (
+              <circle
+                data-bg="1"
+                cx={lx / 2}
+                cy={toSvgY(ly / 2)}
+                r={(part.stock_diameter ?? Math.max(part.stock_x, part.stock_y)) / 2}
+                fill="none"
+                stroke="#94a3b8"
+                strokeWidth={strokeUnit}
+                strokeDasharray={`${strokeUnit * 4} ${strokeUnit * 3}`}
+              />
+            ) : (
+              <rect
+                data-bg="1"
+                x={-Math.max(0, (part.stock_x - lx) / 2)}
+                y={toSvgY(ly + Math.max(0, (part.stock_y - ly) / 2))}
+                width={part.stock_x}
+                height={part.stock_y}
+                fill="none"
+                stroke="#94a3b8"
+                strokeWidth={strokeUnit}
+                strokeDasharray={`${strokeUnit * 4} ${strokeUnit * 3}`}
+              />
+            ))}
+
+          {part.part_shape === 'circular' ? (
+            <circle
+              data-bg="1"
+              cx={lx / 2}
+              cy={toSvgY(ly / 2)}
+              r={Math.min(lx, ly) / 2}
+              fill="#ffffff"
+              fillOpacity={part.has_body === false ? 0.55 : 0.9}
+              stroke={part.has_body === false ? '#64748b' : '#1e293b'}
+              strokeWidth={strokeUnit * (part.has_body === false ? 1.1 : 1.6)}
+              strokeDasharray={part.has_body === false ? `${strokeUnit * 5} ${strokeUnit * 3}` : undefined}
+            />
+          ) : part.part_shape !== 'rectangular' && partOutlineSvgPoints ? (
+            <polygon
+              data-bg="1"
+              points={partOutlineSvgPoints}
+              fill="#ffffff"
+              fillOpacity={part.has_body === false ? 0.55 : 0.9}
+              stroke={part.has_body === false ? '#64748b' : '#1e293b'}
+              strokeWidth={strokeUnit * (part.has_body === false ? 1.1 : 1.6)}
+              strokeDasharray={part.has_body === false ? `${strokeUnit * 5} ${strokeUnit * 3}` : undefined}
+              strokeLinejoin="round"
+            />
+          ) : (
+            <rect
+              data-bg="1"
+              x={0}
+              y={0}
+              width={lx}
+              height={ly}
+              rx={Math.min(part.edge_fillet ?? 0, lx * 0.25, ly * 0.25)}
+              fill="#ffffff"
+              fillOpacity={part.has_body === false ? 0.55 : 0.9}
+              stroke={part.has_body === false ? '#64748b' : '#1e293b'}
+              strokeWidth={strokeUnit * (part.has_body === false ? 1.1 : 1.6)}
+              strokeDasharray={part.has_body === false ? `${strokeUnit * 5} ${strokeUnit * 3}` : undefined}
+            />
+          )}
           {(part.edge_chamfer ?? 0) > 0.1 && (
             <rect
               data-bg="1"
