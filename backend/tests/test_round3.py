@@ -1047,5 +1047,30 @@ class TestEmptyToolpathHealthWarning(unittest.TestCase):
         self.assertIn("无法连接", health.detail)
 
 
+class TestPocketCornerRFidelity(unittest.TestCase):
+    def test_large_corner_radius_is_not_capped_at_45_percent(self) -> None:
+        part = {
+            "id": "p", "name": "大R型腔", "source": "preset", "length_x": 100, "width_y": 80,
+            "thickness_z": 20, "stock_x": 104, "stock_y": 84, "stock_z": 21.5,
+            "stock_top_allowance": 1, "origin_mode": "top_center", "material_id": "a3_steel",
+            "dimensions_verified": True,
+            "features": [{"id": "pk", "name": "大R型腔", "type": "pocket", "x": 50, "y": 40,
+                          "length": 60, "width": 40, "depth": 6, "corner_radius": 15}],
+        }
+        res = TestClient(app).post("/api/plan", json={
+            "part": part, "machine_id": "mitsubishi_m70_manual", "include_flip_setup": False,
+        }).json()
+        self.assertTrue(res["can_export"])
+        op = next(o for o in res["operations"] if o["op_type"] == "pocket_adaptive")
+        # 刀 Ø10 => 半径5；R15 的中心轨迹圆弧半径应为 15-5=10（旧代码被 45% 上限截成 6.75）
+        radii = [
+            math.hypot(s["i"], s["j"])
+            for s in res["toolpath_segments"]
+            if s["op_id"] == op["id"] and s["kind"] == "arc_ccw" and s.get("pass_role") == "corner"
+        ]
+        self.assertTrue(radii)
+        self.assertAlmostEqual(max(radii), 10.0, delta=0.3)
+
+
 if __name__ == "__main__":
     unittest.main()

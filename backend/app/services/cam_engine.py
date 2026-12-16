@@ -614,10 +614,12 @@ def _select_tool_for_feature(
             t for t in steel_tools
             if t.type == "end_mill" and (not is_steel or machine.spindle_kw >= 2.5 or t.diameter <= 6.0)
         ]
+        # 圆弧槽/旋转槽/贯通槽带真实曲线 polygon_points/engrave_strokes：不能按 X 向直槽的摆线分支走，否则几何会丢
+        _needs_profile_slot_path = bool(feature.engrave_strokes) or bool(feature.polygon_points and len(feature.polygon_points) >= 3)
         troch_fit = [t for t in end_mills if t.diameter <= slot_w * 0.78]
         any_fit = [t for t in end_mills if t.diameter <= slot_w - 0.1]
 
-        if troch_fit and (req_slot == "trochoidal" or (req_slot == "auto" and is_steel)):
+        if (not _needs_profile_slot_path) and troch_fit and (req_slot == "trochoidal" or (req_slot == "auto" and is_steel)):
             chosen = (
                 preferred_end_mill
                 if (minimize_tool_changes and preferred_end_mill and any(t.id == preferred_end_mill.id for t in troch_fit))
@@ -1860,7 +1862,7 @@ def _build_operation_toolpath(
                 # 两者不一致时，最后一步到四角会突然按矩形补切一大块（卡刀/吃刀突增）。
                 _fin_w = max(0.3, ((feature.length or 30.0) - d) / 2.0)
                 _fin_h = max(0.3, ((feature.width or 20.0) - d) / 2.0)
-                _r_corner_c = max(0.0, min(_fin_w * 0.45, _fin_h * 0.45, (feature.corner_radius or 0.0) - r))
+                _r_corner_c = max(0.0, min(_fin_w, _fin_h, (feature.corner_radius or 0.0) - r))
                 rc = min(rw, rh, max(0.0, _r_corner_c - wall_al) * ratio)
                 if use_arcs and rc >= 0.45:
                     if ccw_inner:
@@ -1932,7 +1934,7 @@ def _build_operation_toolpath(
             fin_w = max(0.3, ((feature.length or 30.0) - d) / 2.0)
             fin_h = max(0.3, ((feature.width or 20.0) - d) / 2.0)
             # 内圆角中心轨迹半径（R_corner - R_tool）：若 > 0.25mm 则输出真实 G03/G02 圆角并自动启用拐角减速 feed_corner！
-            r_path = max(0.0, min(fin_w * 0.45, fin_h * 0.45, (feature.corner_radius or 0.0) - r))
+            r_path = max(0.0, min(fin_w, fin_h, (feature.corner_radius or 0.0) - r))
             arc_r = min(2.5, fin_h * 0.42, fin_w * 0.42)
             passes = 2 if op.spring_pass else 1
             comp_on = comp_dir_code if op.use_cutter_comp else None

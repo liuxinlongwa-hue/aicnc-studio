@@ -35,7 +35,7 @@ _GLOBAL_SYSTEM_PROMPT = (
     "- settings 只能从以下键里选：use_arcs, use_line_numbers, use_hsm_smoothing, include_flip_setup, "
     "work_rotation_deg, include_dry_run_trace, include_soft_jaw_fixture, minimize_tool_changes, "
     "cut_aggressiveness(conservative|standard|performance), tool_change_mode(split_by_tool|manual_m00|atc)。\n"
-    "- overrides 的 field 只能从：tool_id, rpm, feed_xy, feed_z, feed_finish, step_down, step_over, "
+    "- overrides 的 field 只能从：tool_id, rpm, feed_xy, feed_z, feed_finish, feed_ramp, max_feed_xy, ramp_angle_deg(0.5~45), step_down, step_over, "
     "cut_direction(climb|conventional|auto), slot_strategy(trochoidal|linear_ramp|auto), anti_witness_mark, "
     "spring_pass, use_cutter_comp, coolant, corner_decel_pct, overshoot_mm。\n"
     "- tool_id 必须填 tools 列表中真实存在的 id；用户说「用 Ø4 刀 / T5 刀」时从 tools 找最匹配的 id。"

@@ -232,7 +232,7 @@ def _agent_system_prompt(max_rounds: int) -> str:
         "}\n"
         "可用 operations 与 build_part_from_prompt 完全一致：add_parametric / replace_by_type / "
         "update_feature / delete_feature / set_part_edges / set_part_dimensions / duplicate_feature / "
-        "array_feature / mirror_feature。overrides 字段仅限：tool_id, rpm, feed_xy, feed_z, feed_finish, step_down, "
+        "array_feature / mirror_feature。overrides 字段仅限：tool_id, rpm, feed_xy, feed_z, feed_finish, feed_ramp, max_feed_xy, ramp_angle_deg, step_down, "
         "step_over, hole_strategy, cut_direction, slot_strategy, anti_witness_mark, spring_pass, "
         "use_cutter_comp, spindle_direction, coolant, corner_decel_pct, overshoot_mm。\n"
         "用户点名用刀时：overrides 里 tool_id 必须填 context.tools 中真实存在的 id，不要编造；"

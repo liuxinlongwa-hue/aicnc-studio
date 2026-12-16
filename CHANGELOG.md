@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.6.5 — 2026-12-17
+
+### 其他形状审计修复
+- 圆弧槽 / 旋转槽 / 弯曲路径槽：之前 slot_strategy=auto 会误走「X 向直槽摆线」分支导致形状变直；带 engrave_strokes/polygon_points 的槽现在走 slot_mill 的真实曲线路径
+- 圆角矩形 pocket：取消 R 的 45% 上限（之前 60×40 R15 只切出 R≈11.8）；现在精修圆角按 R-刀半径 走准
+- AI Agent / 全局 AI 的 override 提示词补上 feed_ramp / max_feed_xy / ramp_angle_deg
+
 ## v0.6.4 — 2026-12-17
 
 ### 修复「已跳过却显示安检通过·可导出」

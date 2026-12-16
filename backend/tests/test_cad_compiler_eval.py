@@ -122,6 +122,8 @@ class TestCADCompilerGoldenEval(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         data = res.json()
         self.assertGreater(len(data["toolpath_segments"]), 40)
+        arc_op = next(o for o in data["operations"] if o["feature_id"].startswith("f_arc"))
+        self.assertEqual(arc_op["op_type"], "slot_mill")
 
     def test_star_boss_and_rotated_slot(self) -> None:
         """Golden Case 3: 五角星凸台 + 45° 斜直槽。"""
