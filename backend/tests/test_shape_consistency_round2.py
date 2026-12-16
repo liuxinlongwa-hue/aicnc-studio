@@ -144,5 +144,20 @@ class TestShortBossFaceMill(unittest.TestCase):
         self.assertGreater(min(d for z, d in by_z.items() if z < 1.0), 20.0, "低于凸台顶的层必须绕开")
 
 
+class TestClippedSketchCut(unittest.TestCase):
+    def test_clipped_polygon_cut_is_not_skipped_for_sharp_edge(self) -> None:
+        part = _base_part(features=[
+            {"id": "f_top", "name": "顶面", "type": "top_face", "x": 50, "y": 40, "length": 100, "width": 80, "depth": 1},
+            {"id": "f_clip", "name": "超边圆形（裁剪后）", "type": "pocket", "x": 90, "y": 40,
+             "length": 20, "width": 40, "depth": 5, "corner_radius": 0,
+             "polygon_points": [[80, 20], [100, 20], [100, 60], [80, 60]],
+             "sketch_clipped": True, "enabled": True},
+        ])
+        res = _post(part)
+        op = next(o for o in res["operations"] if o["feature_id"] == "f_clip")
+        self.assertFalse(op.get("skipped"), "裁剪产生的边界直角不应被‘内角圆弧不足’误跳过")
+        self.assertTrue(any(s["op_id"] == op["id"] for s in res["toolpath_segments"]))
+
+
 if __name__ == "__main__":
     unittest.main()

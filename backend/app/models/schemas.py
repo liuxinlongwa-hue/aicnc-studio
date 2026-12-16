@@ -109,6 +109,8 @@ class FeatureItem(BaseModel):
     sketch_plane_id: Optional[str] = None
     # 这个特征是否来自竖直侧面草图（True → 三轴暂不能侧向下刀，红标跳过）
     sketch_plane_is_side: Optional[bool] = None
+    # 草图轮廓超出零件边界，已裁剪到边界内（允许按剩余轮廓加工）
+    sketch_clipped: Optional[bool] = None
 
 
 class SketchEntity(BaseModel):

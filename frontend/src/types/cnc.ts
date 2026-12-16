@@ -80,6 +80,7 @@ export interface FeatureItem {
   preferred_tool_id?: string | null;
   sketch_plane_id?: string | null;
   sketch_plane_is_side?: boolean | null;
+  sketch_clipped?: boolean | null;
 }
 
 export interface SketchEntity {

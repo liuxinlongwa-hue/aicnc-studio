@@ -45,6 +45,7 @@ import type {
 } from '../types/cnc';
 import { ContextMenu, type ContextMenuItem, type ContextMenuState } from './ContextMenu';
 import { filletPolygonCorners } from '../utils/polygonFillet';
+import { clipPolygonToRect } from '../utils/clipPolygon';
 import {
   arc3PointsToSvgPath,
   arcEntityToSvgPath,
@@ -951,6 +952,55 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
     return null;
   };
 
+  // 草图轮廓超出本面边界 → 用矩形裁剪保留边界内部分（能掏多少掏多少）
+  const clipCutFeatureToFace = (f: FeatureItem): FeatureItem => {
+    if (isSidePlane) return f; // 侧面叠层已做边界裁剪；侧面工序仍红标跳过
+    let pts: Array<[number, number]> | null = null;
+    if (f.polygon_points && f.polygon_points.length >= 3) {
+      pts = f.polygon_points.map((p) => [p[0], p[1]] as [number, number]);
+    } else if (f.type === 'hole' && f.diameter) {
+      const rr = f.diameter / 2;
+      pts = Array.from({ length: 64 }, (_, k) => {
+        const a = (Math.PI * 2 * k) / 64;
+        return [f.x + rr * Math.cos(a), f.y + rr * Math.sin(a)] as [number, number];
+      });
+    } else if (f.length && f.width) {
+      pts = rectToPolygonPoints(f.x, f.y, f.length, f.width).map((p) => [p[0], p[1]] as [number, number]);
+    }
+    if (!pts || pts.length < 3) return f;
+    const EPS = 0.01;
+    const outside = pts.some(([x, y]) => x < -EPS || x > lx + EPS || y < -EPS || y > ly + EPS);
+    if (!outside) return f;
+    const clipped = clipPolygonToRect(pts, 0, 0, lx, ly);
+    if (clipped.length < 3) return f;
+    let area2 = 0;
+    for (let i = 0; i < clipped.length; i++) {
+      const a = clipped[i];
+      const b = clipped[(i + 1) % clipped.length];
+      area2 += a[0] * b[1] - b[0] * a[1];
+    }
+    if (Math.abs(area2) / 2 < 0.05) return f;
+    const xs = clipped.map((p) => p[0]);
+    const ys = clipped.map((p) => p[1]);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minY = Math.min(...ys);
+    const maxY = Math.max(...ys);
+    return {
+      ...f,
+      name: `${f.name}（超边裁剪）`,
+      type: 'pocket',
+      x: round2((minX + maxX) / 2),
+      y: round2((minY + maxY) / 2),
+      length: round2(Math.max(0.5, maxX - minX)),
+      width: round2(Math.max(0.5, maxY - minY)),
+      corner_radius: 0,
+      polygon_points: clipped.map(([px, py]) => [round2(px), round2(py)]),
+      sketch_clipped: true,
+      notes: `${f.notes || ''}（轮廓超出本面边界，已裁剪保留边界内部分）`,
+    };
+  };
+
   const buildBossFeatureForEntity = (ent: SketchEntity, idxSuffix: string): FeatureItem | null => {
     if (ent.kind === 'centerline') return null;
     const fid = `f_sk_boss_${Date.now().toString().slice(-5)}_${idxSuffix}`;
@@ -1063,9 +1113,10 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
     const linkMap = new Map<string, string>();
     targets.forEach((ent, i) => {
       const built = buildCutFeatureForEntity(ent, `${i}`);
-      const feat = built
+      let feat: FeatureItem | null = built
         ? { ...built, sketch_plane_id: activeSketchPlaneId, sketch_plane_is_side: isSidePlane }
         : null;
+      if (feat) feat = clipCutFeatureToFace(feat);
       if (feat) {
         created.push(feat);
         linkMap.set(ent.id, feat.id);

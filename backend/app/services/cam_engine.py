@@ -843,7 +843,7 @@ def _validate_tool_against_feature(
                         f"内切空间不足：该多边形型腔最窄处放不下 Ø{tool.diameter:g} 刀，"
                         f"强行加工会把轮廓切得比建模大 → 已跳过该工序；请换更小直径刀。"
                     )
-                else:
+                elif not feature.sketch_clipped:
                     # 刀能进得去 ≠ 能按图加工：尖角/小 R 角会被圆刀自然切圆。
                     # 用形态学开运算（先内缩刀半径、再外扩刀半径）还原实际能切出的形状；面积明显缩水即不一致。
                     _opened = _eroded.buffer(tool.diameter / 2.0)
