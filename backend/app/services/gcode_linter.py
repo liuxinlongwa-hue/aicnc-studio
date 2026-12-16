@@ -62,6 +62,27 @@ def lint_gcode_and_plan(
             )
         )
 
+    # 1.2 凸台高度 vs 毛坯顶面余量：凸台在顶面之上，毛坯顶部必须够料，否则仿真只剩薄薄一层
+    boss_feats = [f for f in part.features if f.enabled and f.type == "boss" and (f.depth or 0) > 0.1]
+    if boss_feats:
+        top_allow = max(0.0, float(part.stock_top_allowance or 0.0))
+        short_bosses = [f for f in boss_feats if float(f.depth or 0.0) > top_allow + 0.05]
+        if short_bosses:
+            b0 = short_bosses[0]
+            extra = f"（共 {len(short_bosses)} 个凸台不够高）" if len(short_bosses) > 1 else ""
+            checks.append(
+                SafetyCheckItem(
+                    id="chk_boss_stock",
+                    title="凸台毛坯高度检查",
+                    status="error",
+                    detail=(
+                        f"凸台「{b0.name}」高 {b0.depth:g}mm，但毛坯顶面余量只有 {top_allow:g}mm → "
+                        f"毛坯顶部不够料：仿真里凸台只会剩下 {top_allow:g}mm 薄薄一层（看着像薄壁），实际也做不出完整凸台。{extra}"
+                    ),
+                    suggestion=f"到第 2 步把「毛坯顶面余量」调到 ≥ {b0.depth:g}mm（毛坯 Z 高度会随之加大），再重新生成刀路。",
+                )
+            )
+
     # 1.5 刀柄 / 夹头悬伸与侧壁刮擦检查（新增：悬伸不足=夹头撞件，粗柄深窄槽=刮侧壁）
     if segments:
         op_zmin: dict[str, float] = {}

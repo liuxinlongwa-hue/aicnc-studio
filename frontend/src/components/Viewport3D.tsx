@@ -4576,7 +4576,9 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             </span>
             <span>S{droState.rpm}</span>
             <span>F{droState.feed}</span>
-            <span className="text-slate-400 font-sans max-w-[92px] truncate">{droState.kindLabel}</span>
+            <span className="text-slate-300 font-sans max-w-[180px] truncate">
+              {droState.opName ? `${droState.opName} · ` : ''}{droState.kindLabel}
+            </span>
           </div>
 
           {onTogglePlay && onSeekSim && (

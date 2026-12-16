@@ -53,10 +53,11 @@ export const Step4SimulateCheck: React.FC<Step4SimulateCheckProps> = React.memo(
       <details className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
         <summary className="font-semibold text-slate-700 cursor-pointer">看不懂刀路？30 秒看懂仿真</summary>
         <ul className="mt-1.5 space-y-1 pl-1 leading-relaxed">
-          <li>· 淡绿/青色细线是<b>刀路</b>，不是成品形状；成品看深色面和侧壁。</li>
+          <li>· 淡绿/青色细线是<b>刀路</b>，不是成品形状；仿真中的实体是<b>毛坯被刀路切掉后的样子</b>（不是 CAD 最终模型），成品看深色面和侧壁。</li>
           <li>· 粗加工从中间向外一圈圈扩：每一圈是<b>临时形状</b>，前几圈可能圆圆的像椭圆，不算最终轮廓。</li>
           <li>· <b>最后一遍精修</b>才沿最终轮廓走：矩形就是矩形，有 R 角就按 R 角。粗切圈与最后轮廓不一致时，四角会突然补切一大块——那是刀路有问题，别直接上机。</li>
           <li>· 中间的小圆：如果你模型里没有圆形特征，它通常是<b>螺旋/斜坡下刀（ramp）</b>的入口轨迹，不是另一个成品圆孔。</li>
+          <li>· 看到中间“圆形凸台”只剩薄薄一层/像薄壁？仿真按<b>毛坯高度</b>切：先看毛坯顶面余量是否 ≥ 凸台高度。不够高时毛坯顶部没料，凸台就只能剩一点（第 4 步体检会报「凸台毛坯高度检查」）。</li>
           <li>· 底部数显旁会显示当前正走哪类刀路（如「全刃精修」「斜坡降速」）；可以拖进度条分段看。</li>
         </ul>
       </details>

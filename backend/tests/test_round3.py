@@ -651,5 +651,37 @@ class TestDesktopFaceMill(unittest.TestCase):
         self.assertTrue(any("刀盘" in m for m in op["messages"]))
 
 
+class TestBossStockCheck(unittest.TestCase):
+    def _part(self, allow: float) -> dict:
+        return {
+            "id": "p", "name": "p", "source": "preset", "length_x": 100, "width_y": 80,
+            "thickness_z": 20, "stock_x": 104, "stock_y": 84, "stock_z": 20 + allow + 0.5,
+            "stock_top_allowance": allow, "origin_mode": "top_center",
+            "material_id": "a3_steel", "dimensions_verified": True,
+            "features": [
+                {"id": "f_top", "name": "顶面飞面", "type": "top_face", "x": 50, "y": 40,
+                 "length": 100, "width": 80, "depth": 1},
+                {"id": "b1", "name": "中心圆形凸台", "type": "boss", "boss_shape": "circle",
+                 "x": 50, "y": 40, "diameter": 30, "depth": 5, "through": False},
+            ],
+        }
+
+    def test_boss_taller_than_stock_allowance_is_blocked(self) -> None:
+        res = TestClient(app).post("/api/plan", json={
+            "part": self._part(1), "machine_id": "mitsubishi_m70_manual", "include_flip_setup": False,
+        }).json()
+        self.assertFalse(res["can_export"])
+        chk = next(c for c in res["safety_checks"] if c["id"] == "chk_boss_stock")
+        self.assertEqual(chk["status"], "error")
+        self.assertIn("毛坯顶面余量", chk["detail"])
+
+    def test_boss_fits_when_stock_allowance_is_enough(self) -> None:
+        res = TestClient(app).post("/api/plan", json={
+            "part": self._part(5), "machine_id": "mitsubishi_m70_manual", "include_flip_setup": False,
+        }).json()
+        self.assertTrue(res["can_export"])
+        self.assertFalse(any(c["id"] == "chk_boss_stock" for c in res["safety_checks"]))
+
+
 if __name__ == "__main__":
     unittest.main()
