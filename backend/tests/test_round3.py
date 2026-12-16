@@ -669,14 +669,25 @@ class TestBossStockCheck(unittest.TestCase):
             ],
         }
 
-    def test_boss_taller_than_stock_allowance_is_blocked(self) -> None:
+    def test_boss_taller_than_stock_allowance_is_skipped_not_blocked(self) -> None:
         res = TestClient(app).post("/api/plan", json={
             "part": self._part(1), "machine_id": "mitsubishi_m70_manual", "include_flip_setup": False,
         }).json()
-        self.assertFalse(res["can_export"])
+        self.assertTrue(res["can_export"])
+        boss_op = next(o for o in res["operations"] if o["op_type"] == "boss_mill")
+        self.assertTrue(boss_op["skipped"])
+        self.assertIn("毛坯顶面余量", boss_op["skip_reason"])
         chk = next(c for c in res["safety_checks"] if c["id"] == "chk_boss_stock")
-        self.assertEqual(chk["status"], "error")
+        self.assertEqual(chk["status"], "warn")
+        self.assertIn("已自动跳过该凸台工序", chk["detail"])
         self.assertIn("毛坯顶面余量", chk["detail"])
+        # 凸台跳过之后顶面不再避让它：飞面应能从凸台中心飞过（否则会留下残柱）
+        face = next(o for o in res["operations"] if o["op_type"] == "face_mill")
+        fsegs = [s for s in res["toolpath_segments"] if s["op_id"] == face["id"] and s["kind"] == "cut"]
+        self.assertLess(
+            min(math.hypot((s["x1"] + s["x2"]) / 2, (s["y1"] + s["y2"]) / 2) for s in fsegs), 20.0
+        )
+        self.assertGreater(len(res.get("warning_paths", [])), 10, "跳过的凸台应画红色轮廓")
 
     def test_boss_fits_when_stock_allowance_is_enough(self) -> None:
         res = TestClient(app).post("/api/plan", json={
@@ -851,12 +862,12 @@ class TestSkipUnmachinableTriangle(unittest.TestCase):
         self.assertTrue(tri["skipped"])
         self.assertEqual(tri["status"], "error")
         self.assertIn("已跳过该工序", tri["messages"][0])
-        self.assertFalse(res["can_export"], "有工序被跳过时不能显示安检通过")  # noqa: E501
-        self.assertTrue(any(c["id"] == "chk_skipped" and c["status"] == "error" for c in res["safety_checks"]))
+        self.assertTrue(res["can_export"], "跳过项只警告，其余工序仍可导出")
+        self.assertTrue(any(c["id"] == "chk_skipped" and c["status"] == "warn" for c in res["safety_checks"]))
         self.assertEqual(len(res["warning_paths"]), 3, "三角形三边应生成红色轮廓提示线")
         self.assertTrue(all(s["op_id"] == tri["id"] for s in res["warning_paths"]))
         self.assertEqual(sum(1 for s in res["toolpath_segments"] if s["op_id"] == tri["id"]), 0)
-        self.assertTrue(res["gcode_files"], "其余工序仍生成 G 代码，但被 chk_skipped 拦截导出")
+        self.assertTrue(res["gcode_files"], "其余工序仍生成 G 代码（chk_skipped 为警告）")
         self.assertTrue(all("小三角形型腔" not in g["operations_summary"] for g in res["gcode_files"]))
 
     def test_large_sharp_triangle_is_also_skipped_for_sharp_corners(self) -> None:

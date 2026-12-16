@@ -1911,13 +1911,17 @@ export default function App() {
               <div
                 className={`px-3 py-2 flex items-center justify-between border-b ${
                   plan.can_export
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    ? plan.operations.some((o) => o.skipped)
+                      ? 'bg-amber-50 border-amber-200 text-amber-900'
+                      : 'bg-emerald-50 border-emerald-200 text-emerald-900'
                     : 'bg-red-50 border-red-200 text-red-900'
                 }`}
               >
                 <span className="font-semibold">
                   {plan.can_export
-                    ? '安检全部通过，可以安全导出 G 代码'
+                    ? plan.operations.some((o) => o.skipped)
+                      ? `有 ${plan.operations.filter((o) => o.skipped).length} 道工序已跳过（未完整加工），其余可导出`
+                      : '安检全部通过，可以安全导出 G 代码'
                     : plan.operations.length === 0
                       ? '当前暂无可加工工序（尚未生成 G 代码）'
                       : '以下拦截项阻止导出（请逐项修复）'}
@@ -1953,7 +1957,7 @@ export default function App() {
                     </div>
                   ))}
                 {plan.operations
-                  .filter((op) => op.status === 'error')
+                  .filter((op) => op.status === 'error' && !op.skipped)
                   .map((op) => (
                     <div
                       key={op.id}
@@ -2066,21 +2070,27 @@ export default function App() {
                   onClick={() => setSafetyPopoverOpen((v) => !v)}
                   title={
                     plan.can_export
-                      ? '点击查看全部安全体检结果'
+                      ? plan.operations.some((o) => o.skipped)
+                        ? '有工序已跳过（未完整加工），点击查看'
+                        : '点击查看全部安全体检结果'
                       : plan.operations.length === 0
                         ? '当前暂无加工工序，点击查看说明'
                         : '点击立即查看拦截原因与修复办法'
                   }
                   className={`px-2 py-0.5 rounded text-[10.5px] font-medium border cursor-pointer transition-colors ${
                     plan.can_export
-                      ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
+                      ? plan.operations.some((o) => o.skipped)
+                        ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
+                        : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
                       : plan.operations.length === 0
                         ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
                         : 'bg-red-50 hover:bg-red-100 text-red-700 border-red-300 ring-1 ring-red-200'
                   }`}
                 >
                   {plan.can_export
-                    ? '安检通过 · 可导出'
+                    ? plan.operations.some((o) => o.skipped)
+                      ? `有 ${plan.operations.filter((o) => o.skipped).length} 项已跳过 · 可导出其余`
+                      : '安检通过 · 可导出'
                     : plan.operations.length === 0
                       ? '待添加加工特征 · 点击查看'
                       : `存在 ${Math.max(1, plan.safety_checks.filter((c) => c.status === 'error').length)} 项拦截 · 点击查看`}

@@ -38,6 +38,7 @@ export const Step4SimulateCheck: React.FC<Step4SimulateCheckProps> = React.memo(
   if (!plan) {
     return <div className="text-xs text-slate-500 py-8 text-center">暂无仿真数据</div>;
   }
+  const skippedCount = plan.operations.filter((o) => o.skipped).length;
 
   return (
     <div className="space-y-4">
@@ -59,7 +60,7 @@ export const Step4SimulateCheck: React.FC<Step4SimulateCheckProps> = React.memo(
           <li>· 中间的小圆：如果你模型里没有圆形特征，它通常是<b>螺旋/斜坡下刀（ramp）</b>的入口轨迹，不是另一个成品圆孔。</li>
           <li>· 看到中间“圆形凸台”只剩薄薄一层/像薄壁？仿真按<b>毛坯高度</b>切：先看毛坯顶面余量是否 ≥ 凸台高度。不够高时毛坯顶部没料，凸台就只能剩一点（第 4 步体检会报「凸台毛坯高度检查」）。</li>
           <li>· 底部数显旁会显示当前正走哪类刀路（如「全刃精修」「斜坡降速」）；可以拖进度条分段看。</li>
-          <li>· <b>红色轮廓线</b>「已跳过(红)」= 该特征放不下当前刀具（内切空间不足），系统<b>已跳过，不会写进 G 代码</b>；请换更小刀或修改特征后再重做。</li>
+          <li>· <b>红色轮廓线</b>「已跳过(红)」= 该特征无法按模型加工（内切空间不足、尖角/小 R、或毛坯不够高），系统<b>已跳过，不会写进 G 代码</b>；请换更小刀或修改特征后再重做。</li>
         </ul>
       </details>
 
@@ -67,22 +68,34 @@ export const Step4SimulateCheck: React.FC<Step4SimulateCheckProps> = React.memo(
       <div
         className={`rounded-xl border p-3 flex items-start gap-2.5 ${
           plan.can_export
-            ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+            ? skippedCount > 0
+              ? 'bg-amber-50 border-amber-300 text-amber-950'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-950'
             : 'bg-red-50 border-red-200 text-red-950'
         }`}
       >
         {plan.can_export ? (
-          <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+          skippedCount > 0 ? (
+            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+          ) : (
+            <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+          )
         ) : (
           <ShieldAlert className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
         )}
         <div>
           <div className="text-xs font-semibold">
-            {plan.can_export ? '安检通过，可以安全导出上机' : '存在红色高风险项，已拦截导出！'}
+            {plan.can_export
+              ? skippedCount > 0
+                ? `有 ${skippedCount} 道工序已跳过 · 可导出其余（未完整加工）`
+                : '安检通过，可以安全导出上机'
+              : '存在红色高风险项，已拦截导出！'}
           </div>
           <div className="text-[11px] opacity-85 mt-0.5">
             {plan.can_export
-              ? `共生成 ${plan.gcode_files.length} 个程序文件，预计总加工时间 ${formatDuration(plan.total_estimated_seconds)}。`
+              ? skippedCount > 0
+                ? `被跳过区域不会加工（红色轮廓标出）；其余共生成 ${plan.gcode_files.length} 个程序文件，预计总加工时间 ${formatDuration(plan.total_estimated_seconds)}。`
+                : `共生成 ${plan.gcode_files.length} 个程序文件，预计总加工时间 ${formatDuration(plan.total_estimated_seconds)}。`
               : '请先按下方红标提示修复缺刀、R 角过小或超行程问题。'}
           </div>
         </div>

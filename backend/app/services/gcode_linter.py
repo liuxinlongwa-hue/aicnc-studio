@@ -36,12 +36,12 @@ def lint_gcode_and_plan(
             SafetyCheckItem(
                 id="chk_skipped",
                 title="有工序被跳过，模型无法完整加工（红色轮廓标出）",
-                status="error",
+                status="warn",
                 detail=(
                     f"已跳过 {len(skipped_ops)} 道无法按模型加工的工序（不生成 G 代码）："
                     f"{skipped_ops[0].feature_name} — {skipped_ops[0].skip_reason or (skipped_ops[0].messages[0] if skipped_ops[0].messages else '内切空间不足')}"
                 ),
-                suggestion="跳过区域不会被加工，所以不能视为安检通过、已拦截导出。请换更小直径刀或把内角圆弧设到 ≥ 刀半径，修好该特征后再重新生成刀路。",
+                suggestion="跳过区域不会被加工，但其余工序可导出。请换更小直径刀或把内角圆弧设到 ≥ 刀半径，修好该特征后再重新生成刀路。",
             )
         )
     err_ops = [op for op in operations if op.status == "error" and not op.skipped]
@@ -124,14 +124,14 @@ def lint_gcode_and_plan(
                 SafetyCheckItem(
                     id="chk_boss_stock",
                     title="凸台毛坯高度检查",
-                    status="error",
+                    status="warn",
                     detail=(
                         f"凸台「{b0.name}」高 {b0.depth:g}mm，但毛坯顶面余量（第 2 步「顶面 +Z」）只有 {top_allow:g}mm → "
-                        f"刀路避让只是不切凸台，不代表毛坯顶有够高的料：仿真里凸台只会剩下 {top_allow:g}mm 薄薄一层，"
-                        f"实际也做不出 {b0.depth:g}mm 高的完整凸台。{extra}"
+                        f"毛坯顶面不够高 → 已自动跳过该凸台工序（不生成 G 代码），顶面照常飞平；"
+                        f"其余工序仍可导出。{extra}"
                     ),
                     suggestion=(
-                        f"到第 2 步把「顶面 +Z」调到 ≥ {b0.depth:g}mm（毛坯厚 Z 会随之加大；"
+                        f"想做出完整凸台：到第 2 步把「顶面 +Z」调到 ≥ {b0.depth:g}mm（毛坯厚 Z 会随之加大；"
                         f"固定尺寸模式改「毛坯厚 Z」不会自动改「顶面 +Z」，两处要一起改），再重新生成刀路。"
                     ),
                 )
