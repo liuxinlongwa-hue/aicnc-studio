@@ -72,6 +72,25 @@ class TestSideSketchFeatures(unittest.TestCase):
         md = min(math.hypot((s["x1"] + s["x2"]) / 2, (s["y1"] + s["y2"]) / 2) for s in fsegs)
         self.assertGreater(md, 20.0, "顶面飞面遇到侧面凸台仍应按凸台障碍抬 Z 绕过")
 
+    def test_only_side_feature_does_not_say_no_features(self) -> None:
+        part = {
+            "id": "p", "name": "仅侧面特征", "source": "preset", "length_x": 120, "width_y": 120,
+            "thickness_z": 20, "stock_x": 120, "stock_y": 120, "stock_z": 20,
+            "stock_top_allowance": 0, "origin_mode": "top_center", "material_id": "a3_steel",
+            "dimensions_verified": True, "has_stock": False,
+            "features": [{
+                "id": "f_side", "name": "前侧面圆孔", "type": "hole", "x": 50, "y": 10,
+                "diameter": 20, "depth": 10, "sketch_plane_id": "face_front", "sketch_plane_is_side": True,
+            }],
+        }
+        res = TestClient(app).post("/api/plan", json={
+            "part": part, "machine_id": "mitsubishi_m70_manual", "include_flip_setup": False,
+        }).json()
+        noop = next(c for c in res["safety_checks"] if c["id"] == "chk_no_ops")
+        self.assertIn("全被跳过", noop["title"])
+        self.assertNotIn("尚未添加", noop["detail"])
+        self.assertIn("侧面 2D 草图特征", noop["detail"])
+
 
 if __name__ == "__main__":
     unittest.main()

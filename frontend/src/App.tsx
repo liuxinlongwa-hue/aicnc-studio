@@ -595,7 +595,11 @@ export default function App() {
           return;
         }
       }
-      const isSide = ['face_front', 'face_back', 'face_left', 'face_right'].includes(faceRef.id);
+      const _fn = faceRef.normal;
+      const isSide =
+        ['face_front', 'face_back', 'face_left', 'face_right'].includes(faceRef.id) ||
+        faceRef.label.includes('侧面') ||
+        (Array.isArray(_fn) && _fn.length >= 3 && Math.abs(_fn[2] ?? 1) < 0.5);
       const zOff = faceRef.position && faceRef.position.length >= 3 ? faceRef.position[2] : 0;
       // 每个面的 2D 画板坐标尺寸不同：顶/底 = X×Y；前/后 = X×Z；左/右 = Y×Z
       let planeW = part.length_x;

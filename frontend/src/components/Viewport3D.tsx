@@ -1149,6 +1149,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           kind: 'face',
           label: isHoriz ? `导入模型水平面 (Z=${pz}mm)` : `导入模型侧面 (${px}, ${py}, Z=${pz})`,
           position: [px, py, pz],
+          normal: isHoriz ? [0, 0, 1] : [0, 1, 0],
           size_hint: isHoriz ? `高度 Z=${pz}mm · 可在此面建草图或飞面/打孔` : `侧壁位置 X${px} Y${py}`,
         };
       }
@@ -1549,6 +1550,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           kind: 'face',
           label: isHoriz ? `导入模型水平面 (Z=${pz}mm)` : `导入模型侧面 (${px}, ${py}, Z=${pz})`,
           position: [px, py, pz],
+          normal: isHoriz ? [0, 0, 1] : [0, 1, 0],
           size_hint: isHoriz ? `高度 Z=${pz}mm · 可在此面建草图或飞面/打孔` : `侧壁位置 X${px} Y${py}`,
         };
         const isMulti = e.shiftKey || e.metaKey || e.ctrlKey || stateRef.current.multiSelectMode;

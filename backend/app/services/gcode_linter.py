@@ -449,15 +449,31 @@ def lint_gcode_and_plan(
         )
 
     if len(operations) == 0 or len(gcode_files) == 0:
-        checks.append(
-            SafetyCheckItem(
-                id="chk_no_ops",
-                title="当前暂无需要切削的加工工序",
-                status="error",
-                detail="毛坯偏移余量均为 0（无需飞面或铣外形），且零件上尚未添加钻孔、挖槽、倒角或文字/图片雕刻等特征，因此暂未生成可导出的 G 代码。",
-                suggestion="请在步骤 1 给零件添加孔、槽、倒角或雕刻特征，或在步骤 2 设置顶面/侧边毛坯偏移余量。",
+        if skipped_ops:
+            checks.append(
+                SafetyCheckItem(
+                    id="chk_no_ops",
+                    title=f"当前 {len(operations)} 道工序全被跳过，没有可导出的 G 代码",
+                    status="error",
+                    detail=(
+                        "确实有加工特征，但它们都被标红跳过了（例如侧面 2D 草图特征：三轴立式主轴不能侧向下刀），"
+                        "因此没有可导出的程序。跳过原因：" + "；".join(
+                            f"{o.feature_name} — {o.skip_reason or '无法加工'}" for o in skipped_ops[:3]
+                        )
+                    ),
+                    suggestion="切换到可加工的面（顶面）重画或修改特征；也可翻面/换装夹后再做侧面。要在侧面做刀路请等侧向加工支持。",
+                )
             )
-        )
+        else:
+            checks.append(
+                SafetyCheckItem(
+                    id="chk_no_ops",
+                    title="当前暂无需要切削的加工工序",
+                    status="error",
+                    detail="毛坯偏移余量均为 0（无需飞面或铣外形），且零件上尚未添加钻孔、挖槽、倒角或文字/图片雕刻等特征，因此暂未生成可导出的 G 代码。",
+                    suggestion="请在步骤 1 给零件添加孔、槽、倒角或雕刻特征，或在步骤 2 设置顶面/侧边毛坯偏移余量。",
+                )
+            )
 
     can_export = not any(c.status == "error" for c in checks) and len(gcode_files) > 0
     return checks, can_export
