@@ -7,6 +7,7 @@ from typing import Optional
 
 try:
     from shapely.geometry import Polygon as ShapelyPolygon
+    from shapely.geometry import Point as ShapelyPoint
     from shapely.geometry.polygon import orient as shapely_orient
 
     HAS_SHAPELY = True
@@ -1338,18 +1339,18 @@ def _build_operation_toolpath(
         r_plane = round(z_top + 2.0, 3)
 
         # 凸台避让：顶面飞面遇到凸台（岛）必须断开、抬刀跨过，不能直接从凸台顶扫过去把它整平
-        boss_obstacles: list[tuple[str, float, float, float, float]] = []
+        boss_obstacles: list[tuple[str, float, float, float, float, float]] = []
         for bf in part.features:
             if not bf.enabled or bf.type != "boss" or (bf.depth or 0.0) <= 0.1:
                 continue
             if bf.boss_shape == "circle" and (bf.diameter or bf.width or bf.length):
-                boss_obstacles.append(("circle", float(bf.x) - ox, float(bf.y) - oy, float(bf.diameter or bf.width or bf.length) / 2.0, 0.0))
+                boss_obstacles.append(("circle", float(bf.x) - ox, float(bf.y) - oy, float(bf.diameter or bf.width or bf.length) / 2.0, 0.0, float(bf.depth or 0.0)))
             elif bf.polygon_points and len(bf.polygon_points) >= 3:
                 _xs = [float(p[0]) - ox for p in bf.polygon_points]
                 _ys = [float(p[1]) - oy for p in bf.polygon_points]
-                boss_obstacles.append(("rect", (min(_xs) + max(_xs)) / 2.0, (min(_ys) + max(_ys)) / 2.0, (max(_xs) - min(_xs)) / 2.0, (max(_ys) - min(_ys)) / 2.0))
+                boss_obstacles.append(("rect", (min(_xs) + max(_xs)) / 2.0, (min(_ys) + max(_ys)) / 2.0, (max(_xs) - min(_xs)) / 2.0, (max(_ys) - min(_ys)) / 2.0, float(bf.depth or 0.0)))
             elif bf.length and bf.width:
-                boss_obstacles.append(("rect", float(bf.x) - ox, float(bf.y) - oy, float(bf.length) / 2.0, float(bf.width) / 2.0))
+                boss_obstacles.append(("rect", float(bf.x) - ox, float(bf.y) - oy, float(bf.length) / 2.0, float(bf.width) / 2.0, float(bf.depth or 0.0)))
 
         if boss_obstacles:
             cur_xy = (start_xy[0], start_xy[1], safe_z)
@@ -1358,7 +1359,9 @@ def _build_operation_toolpath(
                 l_role = "finish" if is_fin_layer else "rough"
                 for ri, y in enumerate(y_rows):
                     row_blocks: list[tuple[float, float]] = []
-                    for _kind, _bx, _by, _rx, _ry in boss_obstacles:
+                    for _kind, _bx, _by, _rx, _ry, _bh in boss_obstacles:
+                        if z_val >= _bh - 0.01:
+                            continue  # 这个 z 比凸台顶还高/相等：可以整面飞过，不会切到凸台
                         if _kind == "circle":
                             reach = _rx + r + 0.02
                             _dy = y - _by
@@ -1655,6 +1658,97 @@ def _build_operation_toolpath(
         return segs
 
     if op.op_type in ("pocket_adaptive", "slot_mill"):
+        # 带岛（型腔内凸台）型腔：Shapely 轮廓并行环切，刀心必须避开凸台外扩刀半径+0.3 的禁区
+        if op.op_type == "pocket_adaptive" and HAS_SHAPELY:
+            try:
+                _pkt_pts = [(float(p[0]) - ox, float(p[1]) - oy) for p in _skip_outline_points(feature)]
+                if len(_pkt_pts) >= 3:
+                    _pkt_geom = ShapelyPolygon(_pkt_pts)
+                    if not _pkt_geom.is_valid:
+                        _pkt_geom = _pkt_geom.buffer(0)
+                    _isle_geoms = []
+                    for _bf in part.features:
+                        if not _bf.enabled or _bf.type != "boss":
+                            continue
+                        _bpts = [(float(p[0]) - ox, float(p[1]) - oy) for p in _skip_outline_points(_bf)]
+                        if len(_bpts) < 3:
+                            continue
+                        _bg = ShapelyPolygon(_bpts)
+                        if not _bg.is_valid:
+                            _bg = _bg.buffer(0)
+                        if _bg.area > 0.01 and _pkt_geom.intersects(_bg):
+                            _isle_geoms.append(_bg)
+                    if _isle_geoms:
+                        _allowed = _pkt_geom.buffer(-(d / 2.0) - 0.05, join_style="round", quad_segs=4)
+                        for _ig in _isle_geoms:
+                            _allowed = _allowed.difference(_ig.buffer(d / 2.0 + 0.3, join_style="round", quad_segs=4))
+                        if _allowed.is_empty or _allowed.area < 0.05:
+                            op.status = "error"
+                            op.messages.append("型腔内有凸台岛，避让后没有可下刀空间 → 请改小刀或调整凸台/型腔尺寸。")
+                            return segs
+                        _rings: list[list[tuple[float, float]]] = []
+                        _cr = _allowed
+                        _step = max(1.0, float(ae))
+                        for _k in range(40):
+                            if _cr.is_empty:
+                                break
+                            _polys = [g for g in (list(_cr.geoms) if hasattr(_cr, "geoms") else [_cr]) if g.geom_type == "Polygon"]
+                            for _pg in _polys:
+                                if _pg.is_empty:
+                                    continue
+                                _rg0 = list(_pg.exterior.coords)[:-1]
+                                if len(_rg0) >= 3:
+                                    _rings.append(_rg0)
+                                for _intr in _pg.interiors:
+                                    _rg1 = list(_intr.coords)[:-1]
+                                    if len(_rg1) >= 3:
+                                        _rings.append(_rg1)
+                            if _cr.area < 0.2:
+                                break
+                            _cr = _cr.buffer(-_step)
+                        if _rings:
+                            _p0 = _allowed.representative_point()
+                            _p0x, _p0y = float(_p0.x), float(_p0.y)
+                            layers = max(1, math.ceil(abs(z_bottom) / max(0.2, ap)))
+                            add_seg("rapid", (start_xy[0], start_xy[1], safe_z), (_p0x, _p0y, safe_z))
+                            add_seg("rapid", (_p0x, _p0y, safe_z), (_p0x, _p0y, 2.0))
+                            _cur_xy2 = (_p0x, _p0y)
+                            for li in range(1, layers + 1):
+                                z = max(z_bottom, -li * ap)
+                                z_prev = 2.0 if li == 1 else max(z_bottom, -(li - 1) * ap)
+                                if li > 1:
+                                    add_seg("rapid", (_cur_xy2[0], _cur_xy2[1], safe_z), (_p0x, _p0y, safe_z))
+                                    add_seg("rapid", (_p0x, _p0y, safe_z), (_p0x, _p0y, z_prev + 0.6))
+                                _clr = _allowed.boundary.distance(_p0)
+                                _rr = min(d * 0.35, max(0.0, _clr - 0.2))
+                                if use_arcs and _rr >= 0.4:
+                                    add_seg("plunge", (_p0x, _p0y, z_prev), (_p0x + _rr, _p0y, z_prev), feed=op.feed_z)
+                                    emit_full_circle(_p0x, _p0y, _rr, z_prev, z, ccw=ccw_inner, feed=feed_ramp, pass_role="ramp")
+                                    _cur_xy2 = (_p0x + _rr, _p0y)
+                                else:
+                                    add_seg("plunge", (_p0x, _p0y, z_prev), (_p0x, _p0y, z), feed=op.feed_z, pass_role="lead_in")
+                                    _cur_xy2 = (_p0x, _p0y)
+                                is_fin = li == layers
+                                for _rp in _rings:
+                                    # 每圈之间抬刀回安全高度再进下一圈：避免 lead 直线横穿中央凸台岛
+                                    add_seg("rapid", (_cur_xy2[0], _cur_xy2[1], z), (_cur_xy2[0], _cur_xy2[1], safe_z))
+                                    _best_i = min(
+                                        range(len(_rp)),
+                                        key=lambda _i: (_rp[_i][0] - _cur_xy2[0]) ** 2 + (_rp[_i][1] - _cur_xy2[1]) ** 2,
+                                    )
+                                    _rrp = _rp[_best_i:] + _rp[:_best_i]
+                                    _sx, _sy = _rrp[0]
+                                    add_seg("rapid", (_cur_xy2[0], _cur_xy2[1], safe_z), (_sx, _sy, safe_z))
+                                    add_seg("plunge", (_sx, _sy, safe_z), (_sx, _sy, z), feed=op.feed_z, pass_role="lead_in")
+                                    for _pi in range(len(_rrp)):
+                                        _q1 = _rrp[_pi]
+                                        _q2 = _rrp[(_pi + 1) % len(_rrp)]
+                                        add_seg("cut", (_q1[0], _q1[1], z), (_q2[0], _q2[1], z), feed=feed_finish if is_fin else feed_rough, pass_role="finish" if is_fin else "rough")
+                                    _cur_xy2 = (_sx, _sy)
+                            return segs
+            except Exception:
+                pass
+
         # 若为圆弧槽（带有中心弧线轨迹 engrave_strokes），严格沿弧线中心分层斜坡切入与顺逆往复铣槽，绝不把凹弧内侧误切空！
         if op.op_type == "slot_mill" and feature.engrave_strokes and len(feature.engrave_strokes[0]) >= 2:
             raw_curve = [(pt[0] - ox, pt[1] - oy) for pt in feature.engrave_strokes[0]]
@@ -1766,11 +1860,28 @@ def _build_operation_toolpath(
             # 计算中心到各顶点最小距离，按刀具半径向内缩进生成安全多边形切削边界
             min_rad = min(math.hypot(p[0] - cx_p, p[1] - cy_p) for p in poly_local)
             tool_r = d / 2.0
-            inset_ratio = max(0.18, (min_rad - tool_r) / max(min_rad, 0.5))
-            outer_poly = [
-                (cx_p + (p[0] - cx_p) * inset_ratio, cy_p + (p[1] - cy_p) * inset_ratio)
-                for p in poly_local
-            ]
+            # 用 Shapely 真·等距内缩（buffer(-刀半径)）；旧版“向质心等比缩放”只对正多边形近似成立，
+            # 对圆角矩形/不规则多边形会过切或欠切。
+            _center_region = None
+            try:
+                _pp = ShapelyPolygon(poly_local)
+                if not _pp.is_valid:
+                    _pp = _pp.buffer(0)
+                _pp = shapely_orient(_pp, sign=1.0 if ccw_inner else -1.0)
+                _cr = _pp.buffer(-tool_r, join_style="round", quad_segs=4)
+                if _cr.geom_type == "MultiPolygon":
+                    _cr = max(_cr.geoms, key=lambda g: g.area)
+                if not _cr.is_empty:
+                    _center_region = _cr
+                    outer_poly = [(float(x), float(y)) for x, y in list(_cr.exterior.coords)[:-1]]
+            except Exception:
+                _center_region = None
+            if _center_region is None:
+                inset_ratio = max(0.18, (min_rad - tool_r) / max(min_rad, 0.5))
+                outer_poly = [
+                    (cx_p + (p[0] - cx_p) * inset_ratio, cy_p + (p[1] - cy_p) * inset_ratio)
+                    for p in poly_local
+                ]
             layers = max(1, math.ceil(abs(z_bottom) / ap))
             add_seg("rapid", (start_xy[0], start_xy[1], safe_z), (cx_p, cy_p, safe_z))
             add_seg("rapid", (cx_p, cy_p, safe_z), (cx_p, cy_p, 2.0))
@@ -1803,11 +1914,24 @@ def _build_operation_toolpath(
 
                 cur_xy = (cx_p + ramp_r, cy_p)
                 for ri in range(1, rings + 1):
-                    sc = ri / rings
-                    ring_pts = [
-                        (cx_p + (p[0] - cx_p) * sc, cy_p + (p[1] - cy_p) * sc)
-                        for p in outer_poly
-                    ]
+                    if _center_region is not None:
+                        _step = max(0.1, max(0.5, min_rad - tool_r) / rings)
+                        _rg = _center_region.buffer(-(rings - ri) * _step)
+                        if _rg.is_empty:
+                            continue
+                        if _rg.geom_type == "MultiPolygon":
+                            _rg = max(_rg.geoms, key=lambda g: g.area)
+                        ring_pts = list(
+                            shapely_orient(_rg, sign=1.0 if ccw_inner else -1.0).exterior.coords
+                        )[:-1]
+                        if len(ring_pts) < 3:
+                            continue
+                    else:
+                        sc = ri / rings
+                        ring_pts = [
+                            (cx_p + (p[0] - cx_p) * sc, cy_p + (p[1] - cy_p) * sc)
+                            for p in outer_poly
+                        ]
                     is_fin = ri == rings and li == layers
                     r_feed = feed_finish if is_fin else feed_rough
                     r_role = "finish" if is_fin else "rough"
@@ -2291,6 +2415,43 @@ def _build_operation_toolpath(
             add_seg("rapid", (ex_x, fy, 0.0), (ex_x, fy, safe_z))
             return segs
 
+        # 多边形 / 带圆角矩形凸台：按真实轮廓向外偏置刀半径走，不能再拿外接矩形瞎切
+        if (feature.boss_shape == "polygon" and feature.polygon_points and len(feature.polygon_points) >= 3) or (
+            feature.boss_shape not in ("circle", "polygon") and (feature.corner_radius or 0.0) > 0.05 and feature.length and feature.width
+        ):
+            _boss_loop = _skip_outline_points(feature)
+            if len(_boss_loop) >= 3 and HAS_SHAPELY:
+                _boss_pg = ShapelyPolygon([(float(p[0]) - ox, float(p[1]) - oy) for p in _boss_loop])
+                if not _boss_pg.is_valid:
+                    _boss_pg = _boss_pg.buffer(0)
+                _boss_buf = _boss_pg.buffer(r, join_style="round", quad_segs=4)
+                if _boss_buf.geom_type == "MultiPolygon":
+                    _boss_buf = max(_boss_buf.geoms, key=lambda g: g.area)
+                _boss_ring = [(x, y) for x, y in shapely_orient(_boss_buf, sign=1.0 if ccw_outer else -1.0).exterior.coords]
+                if len(_boss_ring) >= 3:
+                    if _boss_ring[0] == _boss_ring[-1]:
+                        _boss_ring = _boss_ring[:-1]
+                    _bcx = sum(p[0] for p in _boss_ring) / len(_boss_ring)
+                    _bcy = sum(p[1] for p in _boss_ring) / len(_boss_ring)
+                    _bdx, _bdy = _boss_ring[0][0] - _bcx, _boss_ring[0][1] - _bcy
+                    _blen = max(1e-6, math.hypot(_bdx, _bdy))
+                    _lead = (_boss_ring[0][0] + _bdx / _blen * (d * 0.8 + 1.0), _boss_ring[0][1] + _bdy / _blen * (d * 0.8 + 1.0))
+                    add_seg("rapid", (start_xy[0], start_xy[1], safe_z), (_lead[0], _lead[1], safe_z))
+                    add_seg("rapid", (_lead[0], _lead[1], safe_z), (_lead[0], _lead[1], boss_h + 2.0))
+                    for li in range(1, b_layers + 1):
+                        z = round(max(0.0, boss_h - li * ap), 3)
+                        is_fin = li == b_layers
+                        prev_z = boss_h + 2.0 if li == 1 else round(max(0.0, boss_h - (li - 1) * ap), 3)
+                        add_seg("plunge", (_lead[0], _lead[1], prev_z), (_lead[0], _lead[1], z), feed=op.feed_z, pass_role="lead_in")
+                        add_seg("cut", (_lead[0], _lead[1], z), (_boss_ring[0][0], _boss_ring[0][1], z), feed=feed_lead_in, pass_role="lead_in")
+                        _prev = (_boss_ring[0][0], _boss_ring[0][1], z)
+                        for _p in _boss_ring[1:]:
+                            add_seg("cut", _prev, (_p[0], _p[1], z), feed=feed_finish if is_fin else feed_rough, pass_role="finish" if is_fin else "rough")
+                            _prev = (_p[0], _p[1], z)
+                        add_seg("cut", _prev, (_lead[0], _lead[1], z), feed=feed_lead_in, pass_role="lead_in")
+                    add_seg("rapid", (_lead[0], _lead[1], 0.0), (_lead[0], _lead[1], safe_z))
+                    return segs
+
         bhw = (feature.length or 30.0) / 2.0 + r
         bhh = (feature.width or 20.0) / 2.0 + r
         lx_in = fx - bhw - d * 0.8
@@ -2458,11 +2619,18 @@ def _build_operation_toolpath(
         _rect_round > 0.05 or any(float(v or 0.0) > 0.05 for v in _rect_cf.values())
     )
 
-    if (part.part_shape in ("freeform", "clamp_profile") or _has_rect_fillets) and HAS_SHAPELY:
+    if (part.part_shape in ("freeform", "clamp_profile", "l_shaped") or _has_rect_fillets) and HAS_SHAPELY:
         # 任意歪歪扭扭的自由异形外轮廓（机械手弯钩夹爪、抱箍、任意复杂 STEP 提取外环）、
         # 以及带四角 R 的矩形：用 Shapely 2D 等距偏置生成贴合真实曲线的多道开粗 + 全刃侧铣精修！
         if part.part_shape == "freeform" and len(part.outline_points) >= 3:
             raw_poly_pts = [(float(p[0]), float(p[1])) for p in part.outline_points]
+        elif part.part_shape == "l_shaped":
+            _lx, _ly = part.length_x, part.width_y
+            _cx45, _cy45 = _lx * 0.45, _ly * 0.45
+            raw_poly_pts = [
+                (0.0, 0.0), (_lx, 0.0), (_lx, _ly - _cy45),
+                (_lx - _cx45, _ly - _cy45), (_lx - _cx45, _ly), (0.0, _ly),
+            ]
         elif part.part_shape == "rectangular":
             lx, ly = part.length_x, part.width_y
             _r_fl = max(0.0, float(_rect_cf.get("fl", _rect_round)))
@@ -2504,12 +2672,21 @@ def _build_operation_toolpath(
             oriented = shapely_orient(buffered, sign=1.0 if ccw_dir else -1.0)
             return [(x - ox, y - oy) for x, y in oriented.exterior.coords]
 
-        # 多道径向步距去毛坯多余外料（防止第一刀吃料过猛）+ 留 wall_al 精修余量
-        extra_stock_radial = max(0.0, min(8.0, max(part.stock_x - part.length_x, part.stock_y - part.width_y) / 2.0))
-        radial_passes = max(1, min(3, int(math.ceil(extra_stock_radial / max(ae, 1.0)))))
+        # 多道径向步距去毛坯多余外料（防止第一刀吃料过猛）+ 留 wall_al 精修余量。
+        # 不能只看外接余量并截断 3 圈：L 型缺口/异形凹口离轮廓很远，必须按“毛坯角到轮廓的最大距离”铺圈。
+        _sx0 = (part.length_x - part.stock_x) / 2.0
+        _sx1 = part.length_x - _sx0
+        _sy0 = (part.width_y - part.stock_y) / 2.0
+        _sy1 = part.width_y - _sy0
+        _max_stock_d = max(
+            base_poly.distance(ShapelyPoint(_px, _py))
+            for _px, _py in ((_sx0, _sy0), (_sx1, _sy0), (_sx1, _sy1), (_sx0, _sy1))
+        )
+        _extra_need = max(0.0, _max_stock_d - (r + wall_al))
+        radial_passes = max(1, min(60, int(math.ceil(_extra_need / max(ae, 1.0))) + 1))
 
         for rp in range(radial_passes - 1, -1, -1):
-            cur_offset = r + wall_al + rp * min(ae, 2.0)
+            cur_offset = r + wall_al + rp * max(ae, 1.0)
             ring = build_offset_ring(cur_offset, ccw_outer)
             if len(ring) < 3:
                 continue

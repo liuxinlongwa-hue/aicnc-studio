@@ -44,6 +44,7 @@ import type {
   ToolItem,
 } from '../types/cnc';
 import { ContextMenu, type ContextMenuItem, type ContextMenuState } from './ContextMenu';
+import { filletPolygonCorners } from '../utils/polygonFillet';
 import {
   arc3PointsToSvgPath,
   arcEntityToSvgPath,
@@ -853,6 +854,14 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
       const minY = Math.min(...ys);
       const maxY = Math.max(...ys);
       const dep = Math.min(part.thickness_z, Math.max(0.5, planeDrop + extrudeDepth));
+      const _polyR = Math.max(0, extrudeCornerR);
+      const _polyPts =
+        _polyR > 0.05
+          ? filletPolygonCorners(
+              ent.points.map((pt) => [pt[0], pt[1]] as [number, number]),
+              _polyR,
+            )
+          : ent.points;
       return {
         id: fid,
         name: `草图多边形型腔 深${round1(dep)}`,
@@ -863,13 +872,13 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
         width: round2(Math.max(4, maxY - minY)),
         depth: round2(dep),
         through: dep >= part.thickness_z - 0.2,
-        corner_radius: 0,
+        corner_radius: round2(_polyR),
         hole_strategy: 'auto',
         anti_witness_mark: true,
         wall_finish_allowance: 0.15,
         floor_finish_allowance: 0.1,
         chamfer: 0,
-        polygon_points: ent.points,
+        polygon_points: _polyPts,
         enabled: true,
         notes: `由 2D 多边形草图拉伸切除生成${planeNote}`,
       };

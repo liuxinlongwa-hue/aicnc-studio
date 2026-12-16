@@ -274,6 +274,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
         chat_history: chatTurns,
         recent_actions: recentActions.slice(-10),
         mentions: mentionItems,
+        tools,
       });
 
       if (res.needs_clarification && res.clarification && res.clarification.options.length > 0) {

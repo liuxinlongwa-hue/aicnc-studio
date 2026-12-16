@@ -1,0 +1,148 @@
+"""第二轮形状一致性回归：多边形凸台、带岛型腔、L 型清余料、等距内缩、矮凸台飞面。"""
+from __future__ import annotations
+
+import math
+import unittest
+
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+
+def _post(part: dict, machine: str = "mitsubishi_m70_manual") -> dict:
+    return TestClient(app).post(
+        "/api/plan",
+        json={"part": part, "machine_id": machine, "include_flip_setup": False},
+    ).json()
+
+
+def _base_part(**kw) -> dict:
+    part = {
+        "id": "p", "name": "p", "source": "preset", "length_x": 100, "width_y": 80,
+        "thickness_z": 20, "stock_x": 104, "stock_y": 84, "stock_z": 21.5,
+        "stock_top_allowance": 1, "origin_mode": "top_center", "material_id": "a3_steel",
+        "dimensions_verified": True, "features": [],
+    }
+    part.update(kw)
+    return part
+
+
+class TestPolygonBossContour(unittest.TestCase):
+    def test_triangle_boss_uses_polygon_not_bounding_rectangle(self) -> None:
+        cx, cy, rad = 50.0, 40.0, 20.0
+        pts = [[round(cx + rad * math.cos(math.radians(a)), 2), round(cy + rad * math.sin(math.radians(a)), 2)] for a in (90, 210, 330)]
+        part = _base_part(
+            stock_z=25, stock_top_allowance=5,
+            features=[{"id": "b1", "name": "三角形凸台", "type": "boss", "boss_shape": "polygon",
+                       "x": cx, "y": cy, "length": 40, "width": 34.64, "depth": 5,
+                       "polygon_points": pts, "enabled": True}],
+        )
+        res = _post(part)
+        self.assertTrue(res["can_export"])
+        boss = next(o for o in res["operations"] if o["op_type"] == "boss_mill")
+        segs = [s for s in res["toolpath_segments"] if s["op_id"] == boss["id"] and s["kind"] == "cut"]
+        self.assertTrue(segs)
+        # 旧版按外接矩形走会经过 (22.3, 22.3) 附近；真实三角形凸台在右上角没有刀路
+        self.assertFalse(any(s["x1"] > 18 and s["y1"] > 18 for s in segs))
+        self.assertAlmostEqual(max(abs(s["x1"]) for s in segs), 22.3, delta=1.0)
+
+
+class TestLShapedNotch(unittest.TestCase):
+    def test_l_shaped_notch_center_is_cleared(self) -> None:
+        part = _base_part(part_shape="l_shaped")
+        part["features"] = [{"id": "f_top", "name": "顶面", "type": "top_face", "x": 50, "y": 40,
+                             "length": 100, "width": 80, "depth": 1}]
+        res = _post(part)
+        op = next(o for o in res["operations"] if o["op_type"] == "contour_finish")
+        segs = [s for s in res["toolpath_segments"] if s["op_id"] == op["id"] and s["kind"] == "cut"]
+        pts = []
+        for s in segs:
+            for t in range(11):
+                pts.append((s["x1"] + (s["x2"] - s["x1"]) * t / 10, s["y1"] + (s["y2"] - s["y1"]) * t / 10))
+        r = op["tool_diameter"] / 2.0
+        for probe in ((27.5, 22.0), (15.0, 15.0), (35.0, 25.0)):
+            md = min(math.hypot(probe[0] - x, probe[1] - y) for x, y in pts)
+            self.assertLessEqual(md, r + 0.3, f"L 型缺口 {probe} 还没被清到")
+
+
+class TestPolygonPocketOffset(unittest.TestCase):
+    def test_rounded_rect_polygon_pocket_uses_true_offset(self) -> None:
+        cx, cy, hw, hh, r = 50, 40, 30, 20, 8
+        pts = []
+        for ccx, ccy, a0 in (
+            (cx + hw - r, cy + hh - r, 0.0),
+            (cx - hw + r, cy + hh - r, math.pi / 2),
+            (cx - hw + r, cy - hh + r, math.pi),
+            (cx + hw - r, cy - hh + r, 1.5 * math.pi),
+        ):
+            for j in range(7):
+                a = a0 + (math.pi / 2) * j / 6
+                pts.append((round(ccx + r * math.cos(a), 2), round(ccy + r * math.sin(a), 2)))
+        part = _base_part(features=[{
+            "id": "pk", "name": "线弧闭合圆角型腔", "type": "pocket", "x": cx, "y": cy,
+            "length": 60, "width": 40, "depth": 5, "corner_radius": 8,
+            "polygon_points": pts, "enabled": True,
+        }])
+        res = _post(part)
+        self.assertTrue(res["can_export"])
+        op = next(o for o in res["operations"] if o["op_type"] == "pocket_adaptive")
+        fin = [s for s in res["toolpath_segments"]
+               if s["op_id"] == op["id"] and s.get("pass_role") == "finish" and s["kind"] == "cut"]
+        ys = [y for s in fin for y in (s["y1"], s["y2"])]
+        xs = [x for s in fin for x in (s["x1"], s["x2"])]
+        # 模型半宽 30 / 半高 20，刀半径 5 -> 刀心边界应为 ±25 / ±15（旧等比缩放会到 ±16.6）
+        self.assertAlmostEqual(max(abs(y) for y in ys), 15.0, delta=0.3)
+        self.assertAlmostEqual(max(abs(x) for x in xs), 25.0, delta=0.3)
+
+
+class TestPocketWithIsland(unittest.TestCase):
+    def test_pocket_avoids_central_boss(self) -> None:
+        part = _base_part(
+            stock_z=25, stock_top_allowance=5,
+            features=[
+                {"id": "pk", "name": "带岛型腔", "type": "pocket", "x": 50, "y": 40,
+                 "length": 60, "width": 40, "depth": 5, "corner_radius": 8},
+                {"id": "b1", "name": "中央凸台", "type": "boss", "boss_shape": "circle",
+                 "x": 50, "y": 40, "diameter": 20, "depth": 5},
+            ],
+        )
+        res = _post(part)
+        pocket = next(o for o in res["operations"] if o["op_type"] == "pocket_adaptive")
+        segs = [s for s in res["toolpath_segments"] if s["op_id"] == pocket["id"] and s["kind"] == "cut"]
+        self.assertTrue(segs)
+        md = 1e9
+        for s in segs:
+            for t in range(11):
+                md = min(md, math.hypot(
+                    s["x1"] + (s["x2"] - s["x1"]) * t / 10,
+                    s["y1"] + (s["y2"] - s["y1"]) * t / 10,
+                ))
+        # 凸台半径 10 + 刀半径 5 + 0.3 安全间隙
+        self.assertGreaterEqual(md, 15.2)
+
+
+class TestShortBossFaceMill(unittest.TestCase):
+    def test_face_mill_blocks_boss_only_below_its_top(self) -> None:
+        part = _base_part(
+            stock_x=100, stock_y=100, stock_z=25, stock_top_allowance=5,
+            features=[
+                {"id": "f_top", "name": "顶面", "type": "top_face", "x": 50, "y": 50,
+                 "length": 100, "width": 100, "depth": 5},
+                {"id": "b1", "name": "矮凸台", "type": "boss", "boss_shape": "circle",
+                 "x": 50, "y": 50, "diameter": 30, "depth": 1},
+            ],
+        )
+        res = _post(part)
+        face = next(o for o in res["operations"] if o["op_type"] == "face_mill")
+        segs = [s for s in res["toolpath_segments"] if s["op_id"] == face["id"] and s["kind"] == "cut"]
+        by_z: dict[float, float] = {}
+        for s in segs:
+            z = round(s["z1"], 2)
+            d = math.hypot((s["x1"] + s["x2"]) / 2, (s["y1"] + s["y2"]) / 2)
+            by_z[z] = min(by_z.get(z, 1e9), d)
+        self.assertLess(min(d for z, d in by_z.items() if z >= 1.0), 20.0, "高于凸台顶的层应能飞过中心")
+        self.assertGreater(min(d for z, d in by_z.items() if z < 1.0), 20.0, "低于凸台顶的层必须绕开")
+
+
+if __name__ == "__main__":
+    unittest.main()

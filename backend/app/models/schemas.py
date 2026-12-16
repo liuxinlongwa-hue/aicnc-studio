@@ -563,6 +563,7 @@ class TextToCADRequest(BaseModel):
     chat_history: list[AIChatTurn] = Field(default_factory=list)
     recent_actions: list[str] = Field(default_factory=list)
     mentions: list[MentionRef] = Field(default_factory=list)
+    tools: list[ToolItem] = Field(default_factory=list)
 
 
 class ClarificationOption(BaseModel):

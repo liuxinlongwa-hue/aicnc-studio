@@ -1792,6 +1792,7 @@ async def build_part_from_prompt(
     chat_history: Optional[list[AIChatTurn]] = None,
     recent_actions: Optional[list[str]] = None,
     mentions: Optional[list[MentionRef]] = None,
+    tools: Optional[list[ToolItem]] = None,
 ) -> TextToCADResponse:
     """
     核心功能：用大白话直接 AI 精确建模（支持从零形容毛坯/飞面/钻孔/R角/螺旋镗孔/外轮廓/刻字，也支持多轮记忆、相对修改、歧义主动询问选项与撤销/重做）。
@@ -1870,6 +1871,18 @@ async def build_part_from_prompt(
             "}"
         )
 
+        _tool_catalog = [t for t in (tools or []) if t.enabled is not False]
+        if _tool_catalog:
+            system_prompt += (
+                "【可用刀具目录】"
+                + "；".join(
+                    f"T{t.t_number} {t.name} id={t.id} Ø{t.diameter}mm"
+                    for t in _tool_catalog[:40]
+                )
+                + "。即使没有用 @ 引用，只要用户在文字里点名「用 T5 刀 / 用 Ø6 刀 / 用 4mm 立铣刀」，"
+                "也可以给最相关的 feature 设 preferred_tool_id（必须从以上真实 id 原样复制，不能编造）；"
+                "仅当用户明确指名用哪把刀时才设，没说就不要设。"
+            )
         if mentions:
             _tool_mentions = [m for m in mentions if m.kind == "tool"]
             _feat_mentions = [m for m in mentions if m.kind == "feature"]
@@ -1890,6 +1903,10 @@ async def build_part_from_prompt(
             "recent_actions": (recent_actions or [])[-10:],
             "current_part": current_part.model_dump(exclude={"custom_mesh_positions"}) if current_part else None,
             "user_mentions": [m.model_dump() for m in (mentions or [])],
+            "available_tools": [
+                {"id": t.id, "t_number": t.t_number, "name": t.name, "diameter": t.diameter}
+                for t in _tool_catalog[:40]
+            ],
         }
         req_payload = {
             "model": model,

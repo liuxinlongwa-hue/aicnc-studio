@@ -316,6 +316,7 @@ async def ai_build_from_prompt(req: TextToCADRequest):
         chat_history=req.chat_history,
         recent_actions=req.recent_actions,
         mentions=req.mentions,
+        tools=req.tools,
     )
 
 

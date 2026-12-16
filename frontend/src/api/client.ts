@@ -197,6 +197,7 @@ export function buildPartFromPrompt(payload: {
   chat_history?: AIChatTurn[];
   recent_actions?: string[];
   mentions?: { kind: 'tool' | 'feature'; id: string; label?: string }[];
+  tools?: ToolItem[];
 }): Promise<TextToCADResponse> {
   return requestJson<TextToCADResponse>(`${API_BASE}/ai/build-from-prompt`, {
     method: 'POST',
