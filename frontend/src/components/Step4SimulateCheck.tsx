@@ -48,6 +48,19 @@ export const Step4SimulateCheck: React.FC<Step4SimulateCheckProps> = React.memo(
         </p>
       </div>
 
+
+      {/* 小白看图说明：解释“椭圆 → 矩形”、中心小圆与刀路的区别 */}
+      <details className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
+        <summary className="font-semibold text-slate-700 cursor-pointer">看不懂刀路？30 秒看懂仿真</summary>
+        <ul className="mt-1.5 space-y-1 pl-1 leading-relaxed">
+          <li>· 淡绿/青色细线是<b>刀路</b>，不是成品形状；成品看深色面和侧壁。</li>
+          <li>· 粗加工从中间向外一圈圈扩：每一圈是<b>临时形状</b>，前几圈可能圆圆的像椭圆，不算最终轮廓。</li>
+          <li>· <b>最后一遍精修</b>才沿最终轮廓走：矩形就是矩形，有 R 角就按 R 角。粗切圈与最后轮廓不一致时，四角会突然补切一大块——那是刀路有问题，别直接上机。</li>
+          <li>· 中间的小圆：如果你模型里没有圆形特征，它通常是<b>螺旋/斜坡下刀（ramp）</b>的入口轨迹，不是另一个成品圆孔。</li>
+          <li>· 底部数显旁会显示当前正走哪类刀路（如「全刃精修」「斜坡降速」）；可以拖进度条分段看。</li>
+        </ul>
+      </details>
+
       {/* 体检总状态横幅 */}
       <div
         className={`rounded-xl border p-3 flex items-start gap-2.5 ${
