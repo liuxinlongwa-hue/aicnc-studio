@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { clipPolygonToRect } from '../utils/clipPolygon';
 import {
   Box,
   CheckSquare,
@@ -1907,7 +1908,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       const coreInsetB = topTreatments?.anyActive ? (topTreatments.isUniform ? topTreatments.uniformSpec.size : topTreatments.back.size) : 0;
 
       for (const f of part.features) {
-        if (!f.enabled || (f.type !== 'pocket' && f.type !== 'slot') || !f.length || !f.width) continue;
+        if (!f.enabled || f.sketch_plane_is_side || (f.type !== 'pocket' && f.type !== 'slot') || !f.length || !f.width) continue;
         const hw = f.length / 2;
         const hh = f.width / 2;
         if (f.polygon_points && f.polygon_points.length >= 3) {
@@ -1937,7 +1938,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       // 2. 预先计算所有顶面圆孔的安全对称孔口倒角尺寸（防止相邻近孔的沉孔领圈互相碰撞，导致 Three.js 丢弃其中一个孔不掏透！）
       const topHoleCandidates: FeatureItem[] = [];
       for (const f of part.features) {
-        if (!f.enabled || f.type !== 'hole' || !f.diameter) continue;
+        if (!f.enabled || f.sketch_plane_is_side || f.type !== 'hole' || !f.diameter) continue;
         const r = f.diameter / 2;
         const parentPocket = carvedPockets.find(
           (pk) =>
@@ -2205,7 +2206,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
           // 5. 渲染拉伸凸台 (Boss)：在顶面 Z=0 上方生成真实 3D 金属凸台实体
           for (const bf of part.features) {
-            if (!bf.enabled || bf.type !== 'boss' || bf.depth <= 0.1) continue;
+            if (!bf.enabled || bf.sketch_plane_is_side || bf.type !== 'boss' || bf.depth <= 0.1) continue;
             const bh = bf.depth;
             let bossGeo: THREE.BufferGeometry | null = null;
             if (bf.boss_shape === 'circle' && (bf.diameter || bf.width)) {
@@ -2447,7 +2448,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     // 在实时切削毛坯模式下或实体已清空时，隐藏半透明特征色块以免遮挡或残留在空坐标系上
     if (!useDexelStock && part.has_body !== false) {
     for (const feat of part.features) {
-      if (!feat.enabled) continue;
+      if (!feat.enabled || feat.sketch_plane_is_side) continue;
       const isSelected = selectedFeatureIds.includes(feat.id);
       const isOpHighlight = highlightedOpFeatureId === feat.id;
       const accent = isSelected ? '#2563eb' : isOpHighlight ? '#d97706' : null;
@@ -2863,7 +2864,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
     // 型腔底面、型腔四壁面、圆孔内圆柱壁面/盲孔底面、凸台顶面/侧面（在「面」模式下全部独立可点选/右键建草图/交由 AI 修改！）
     for (const feat of part.features) {
-      if (!feat.enabled) continue;
+      if (!feat.enabled || feat.sketch_plane_is_side) continue;
       if (feat.type === 'hole' && feat.diameter) {
         const r = feat.diameter / 2;
         const dep = Math.min(lz, feat.depth);
@@ -3284,7 +3285,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
     // 8d. 孔口圆边 / 盲孔底边 / 型腔顶口边 / 型腔内圆角 / 凸台顶口边 / 圆形外圆边（全部支持单选 & 多选）
     for (const feat of part.features) {
-      if (!feat.enabled) continue;
+      if (!feat.enabled || feat.sketch_plane_is_side) continue;
       if (feat.type === 'hole' && feat.diameter) {
         const refId = `edge_hole_${feat.id}`;
         const isSel = selectedGeomIds.has(refId);
@@ -3697,6 +3698,64 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         group.add(sphere);
       }
     }
+    // ── 侧面草图特征：不按顶面渲染；在所选侧面画半透明切除/凸台体积，并裁剪到该面边界内 ──
+    for (const sf of part.features) {
+      if (!sf.enabled || !sf.sketch_plane_is_side) continue;
+      const planeId = sf.sketch_plane_id || '';
+      const isLR = planeId === 'face_left' || planeId === 'face_right';
+      const pw = isLR ? ly : lx;
+      const ph = lz;
+      let rawPts: Array<[number, number]> = [];
+      if ((sf.type === 'hole' || sf.type === 'boss') && sf.diameter) {
+        const rr = sf.diameter / 2;
+        for (let k = 0; k < 64; k++) {
+          const a = (Math.PI * 2 * k) / 64;
+          rawPts.push([sf.x + rr * Math.cos(a), sf.y + rr * Math.sin(a)]);
+        }
+      } else if (sf.polygon_points && sf.polygon_points.length >= 3) {
+        rawPts = sf.polygon_points.map(([a, b]) => [a, b] as [number, number]);
+      } else if (sf.length && sf.width) {
+        const r2 = sf.type === 'slot' ? Math.min(sf.length, sf.width) / 2 : (sf.corner_radius ?? 0);
+        const shp = createRoundedRectShape(sf.length, sf.width, r2);
+        rawPts = shp.getPoints(24).map((p2) => [p2.x + sf.x, p2.y + sf.y] as [number, number]);
+      }
+      if (rawPts.length < 3) continue;
+      const clippedPts = clipPolygonToRect(rawPts, 0, 0, pw, ph);
+      if (clippedPts.length < 3) continue;
+      const ssh = new THREE.Shape();
+      clippedPts.forEach((p2, i2) => (i2 === 0 ? ssh.moveTo(p2[0], p2[1]) : ssh.lineTo(p2[0], p2[1])));
+      ssh.closePath();
+      const isBoss = sf.type === 'boss';
+      const sd = Math.max(0.1, Math.min(isBoss ? 200 : lz * 2, Math.abs(sf.depth || 1)));
+      const sgeo = new THREE.ExtrudeGeometry(ssh, { depth: sd, bevelEnabled: false, curveSegments: 20 });
+      const sm = new THREE.Matrix4();
+      const xFaceL = toThree(0, 0, 0)[0];
+      const xFaceR = toThree(lx, 0, 0)[0];
+      const zFront = toThree(0, 0, 0)[2];
+      const zBack = toThree(0, ly, 0)[2];
+      if (planeId === 'face_back') {
+        sm.set(1, 0, 0, -ox, 0, 1, 0, -lz, 0, 0, isBoss ? -1 : 1, zBack, 0, 0, 0, 1);
+      } else if (planeId === 'face_left') {
+        sm.set(0, 0, isBoss ? -1 : 1, xFaceL, 0, 1, 0, -lz, -1, 0, 0, oy, 0, 0, 0, 1);
+      } else if (planeId === 'face_right') {
+        sm.set(0, 0, isBoss ? 1 : -1, xFaceR, 0, 1, 0, -lz, -1, 0, 0, oy, 0, 0, 0, 1);
+      } else {
+        sm.set(1, 0, 0, -ox, 0, 1, 0, -lz, 0, 0, isBoss ? 1 : -1, zFront, 0, 0, 0, 1);
+      }
+      sgeo.applyMatrix4(sm);
+      const smat = isBoss
+        ? new THREE.MeshStandardMaterial({ color: '#d97706', transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false, roughness: 0.5 })
+        : new THREE.MeshBasicMaterial({ color: '#2563eb', transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false });
+      const smesh = new THREE.Mesh(sgeo, smat);
+      smesh.renderOrder = 4;
+      smesh.userData.featureId = sf.id;
+      group.add(smesh);
+      const sedge = new THREE.LineSegments(
+        new THREE.EdgesGeometry(sgeo),
+        new THREE.LineBasicMaterial({ color: isBoss ? '#b45309' : '#1d4ed8', transparent: true, opacity: 0.85 }),
+      );
+      group.add(sedge);
+    }
   }, [part, currentStep, viewMode, selectedFeatureIds, selectedGeomRefs, pickFilter, showStock, showConsumedSketches, shadingMode, highlightedOpFeatureId, useDexelStock]);
 
   // 初始化 / 重建实时材料去除仿真引擎（仅当毛坯几何、原点或材料变化时重建）
@@ -3776,7 +3835,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     });
 
     for (const f of part.features) {
-      if (!f.enabled || f.type !== 'hole' || !f.diameter || f.diameter <= 0.5) continue;
+      if (!f.enabled || f.sketch_plane_is_side || f.type !== 'hole' || !f.diameter || f.diameter <= 0.5) continue;
       const r = f.diameter / 2;
       // 略微内收 0.22mm 以彻底遮蔽高度场方格网格向内凸出的离散锯齿，实现 100% 零穿透光滑正圆孔壁与孔底
       const rWall = Math.max(0.4, r - 0.22);
@@ -3844,7 +3903,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       polygonOffsetUnits: -2,
     });
     for (const f of part.features) {
-      if (!f.enabled || (f.type !== 'pocket' && f.type !== 'slot')) continue;
+      if (!f.enabled || f.sketch_plane_is_side || (f.type !== 'pocket' && f.type !== 'slot')) continue;
       let contourPts: Array<[number, number]> = [];
       if (f.polygon_points && f.polygon_points.length >= 3) {
         contourPts = f.polygon_points.map(([px, py]) => [px - ox, -(py - oy)]);
