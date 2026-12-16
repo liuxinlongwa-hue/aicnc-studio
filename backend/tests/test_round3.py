@@ -827,5 +827,96 @@ class TestCircularContourClearsStockCorners(unittest.TestCase):
             self.assertLessEqual(md, r + 0.1, f"方毛坯角点 {corner} 未被半径 {r} 的刀路覆盖：最近 {md:.2f}mm")
 
 
+class TestSkipUnmachinableTriangle(unittest.TestCase):
+    def _part(self) -> dict:
+        cx, cy, rad = 50.0, 40.0, 10.0
+        pts = [[round(cx + rad * math.cos(math.radians(a)), 2), round(cy + rad * math.sin(math.radians(a)), 2)] for a in (90, 210, 330)]
+        return {
+            "id": "p", "name": "三角形测试", "source": "preset", "length_x": 100, "width_y": 80,
+            "thickness_z": 20, "stock_x": 104, "stock_y": 84, "stock_z": 21.5,
+            "stock_top_allowance": 1, "origin_mode": "top_center", "material_id": "a3_steel",
+            "dimensions_verified": True,
+            "features": [{
+                "id": "f_tri", "name": "小三角形型腔", "type": "pocket", "x": cx, "y": cy,
+                "length": 20, "width": 17.32, "depth": 3, "corner_radius": 0,
+                "polygon_points": pts, "enabled": True,
+            }],
+        }
+
+    def test_small_triangle_is_skipped_marked_red_not_forced(self) -> None:
+        res = TestClient(app).post("/api/plan", json={
+            "part": self._part(), "machine_id": "mitsubishi_m70_manual", "include_flip_setup": False,
+        }).json()
+        tri = next(o for o in res["operations"] if o["feature_id"] == "f_tri")
+        self.assertTrue(tri["skipped"])
+        self.assertEqual(tri["status"], "error")
+        self.assertIn("内切空间不足", tri["messages"][0])
+        self.assertTrue(res["can_export"], res.get("safety_checks"))
+        self.assertTrue(any(c["id"] == "chk_skipped" and c["status"] == "warn" for c in res["safety_checks"]))
+        self.assertEqual(len(res["warning_paths"]), 3, "三角形三边应生成红色轮廓提示线")
+        self.assertTrue(all(s["op_id"] == tri["id"] for s in res["warning_paths"]))
+        self.assertEqual(sum(1 for s in res["toolpath_segments"] if s["op_id"] == tri["id"]), 0)
+        self.assertTrue(res["gcode_files"], "其余工序仍应可导出")
+        self.assertTrue(all("小三角形型腔" not in g["operations_summary"] for g in res["gcode_files"]))
+
+
+class TestFaceMillBossAvoidance(unittest.TestCase):
+    def test_face_mill_does_not_mow_down_centered_boss(self) -> None:
+        part = {
+            "id": "p", "name": "带凸台零件", "source": "preset", "length_x": 100, "width_y": 100,
+            "thickness_z": 20, "stock_x": 100, "stock_y": 100, "stock_z": 25,
+            "stock_top_allowance": 5, "origin_mode": "top_center",
+            "material_id": "a3_steel", "dimensions_verified": True,
+            "features": [
+                {"id": "f_top", "name": "顶面飞面", "type": "top_face", "x": 50, "y": 50,
+                 "length": 100, "width": 100, "depth": 5, "through": False},
+                {"id": "b1", "name": "中心圆形凸台", "type": "boss", "boss_shape": "circle",
+                 "x": 50, "y": 50, "diameter": 30, "depth": 5, "through": False},
+            ],
+        }
+        res = TestClient(app).post("/api/plan", json={
+            "part": part, "machine_id": "mitsubishi_m70_manual", "include_flip_setup": False,
+        }).json()
+        self.assertTrue(res["can_export"])
+        face = next(o for o in res["operations"] if o["op_type"] == "face_mill")
+        boss_r = 15.0
+        tool_r = face["tool_diameter"] / 2.0
+        cut_segs = [s for s in res["toolpath_segments"] if s["op_id"] == face["id"] and s["kind"] != "rapid"]
+        self.assertTrue(cut_segs)
+        # 所有飞面切削段到凸台中心的距离都必须 ≥ 凸台半径+刀半径，不能扫到凸台
+        for s in cut_segs:
+            x1, y1, x2, y2 = s["x1"], s["y1"], s["x2"], s["y2"]
+            dx, dy = x2 - x1, y2 - y1
+            L2 = dx * dx + dy * dy
+            t = 0.0 if L2 < 1e-9 else max(0.0, min(1.0, (-x1 * dx - y1 * dy) / L2))
+            self.assertGreaterEqual(math.hypot(x1 + t * dx, y1 + t * dy), boss_r + tool_r - 0.05)
+
+
+class TestRectRoundedOuterContour(unittest.TestCase):
+    def test_rect_edge_fillet_outer_contour_is_rounded(self) -> None:
+        part = {
+            "id": "p", "name": "圆角矩形", "source": "preset", "part_shape": "rectangular",
+            "length_x": 100, "width_y": 80, "thickness_z": 20,
+            "stock_x": 104, "stock_y": 84, "stock_z": 21.5, "stock_top_allowance": 1,
+            "origin_mode": "top_center", "material_id": "a3_steel", "dimensions_verified": True,
+            "edge_fillet": 5,
+            "features": [{"id": "f_top", "name": "顶面飞面", "type": "top_face",
+                          "x": 50, "y": 40, "length": 100, "width": 80, "depth": 1}],
+        }
+        res = TestClient(app).post("/api/plan", json={
+            "part": part, "machine_id": "mitsubishi_m70_manual", "include_flip_setup": False,
+        }).json()
+        self.assertTrue(res["can_export"])
+        contour = next(o for o in res["operations"] if o["op_type"] == "contour_finish")
+        fin = [s for s in res["toolpath_segments"] if s["op_id"] == contour["id"] and s["kind"] == "cut" and s.get("pass_role") == "finish"]
+        self.assertGreater(len(fin), 20, "带 R5 的矩形外轮廓应是多段圆弧逼近，不是 4 个尖角点")
+        corner_tx, corner_ty = 45.0, 35.0
+        r_off = 5.0 + contour["tool_diameter"] / 2.0
+        self.assertTrue(
+            any(abs(math.hypot(s["x1"] - corner_tx, s["y1"] - corner_ty) - r_off) < 0.4 for s in fin),
+            "外轮廓应沿 R5 + 刀半径的圆角路径走",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

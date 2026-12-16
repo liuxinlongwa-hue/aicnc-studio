@@ -364,6 +364,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   >([]);
   const toolpathGroupRef = useRef<THREE.Group | null>(null);
   const activeSegGroupRef = useRef<THREE.Group | null>(null);
+  const warningGroupRef = useRef<THREE.Group | null>(null);
   const dragGuidesGroupRef = useRef<THREE.Group | null>(null);
   const toolMeshRef = useRef<THREE.Group | null>(null);
   const toolSpinRef = useRef<THREE.Group | null>(null);
@@ -796,6 +797,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     const activeSegGroup = new THREE.Group();
     scene.add(activeSegGroup);
     activeSegGroupRef.current = activeSegGroup;
+
+    const warningGroup = new THREE.Group();
+    scene.add(warningGroup);
+    warningGroupRef.current = warningGroup;
 
     // 拖动组件时的实时 3D 距离标尺与虚影容器
     const dragGuidesGroup = new THREE.Group();
@@ -3901,6 +3906,35 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     needsRenderRef.current = true;
   }, [useDexelStock, shadingMode]);
 
+  // 被跳过（无法加工）的特征：红色轮廓提示（独立图层，不参与仿真切削与 G 代码）
+  useEffect(() => {
+    const grp = warningGroupRef.current;
+    if (!grp) return;
+    while (grp.children.length > 0) {
+      const ch = grp.children[0] as THREE.LineSegments;
+      if (ch.geometry) ch.geometry.dispose();
+      if (ch.material && !Array.isArray(ch.material)) ch.material.dispose();
+      grp.remove(ch);
+    }
+    const wps = plan?.warning_paths ?? [];
+    if (!showToolpaths || wps.length === 0) {
+      needsRenderRef.current = true;
+      return;
+    }
+    const coords: number[] = [];
+    for (const s of wps) {
+      coords.push(s.x1, s.z1 + 0.25, -s.y1, s.x2, s.z2 + 0.25, -s.y2);
+    }
+    if (coords.length === 0) return;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(coords, 3));
+    const mat = new THREE.LineBasicMaterial({ color: '#dc2626', transparent: true, opacity: 0.95, depthTest: false });
+    const line = new THREE.LineSegments(geo, mat);
+    line.renderOrder = 999;
+    grp.add(line);
+    needsRenderRef.current = true;
+  }, [plan?.warning_paths, showToolpaths]);
+
   // 当刀路方案、视图模式或未切预览开关变化时重置缓存
   useEffect(() => {
     lastTpLimitRef.current = -1;
@@ -4519,6 +4553,9 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
               <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-violet-600 inline-block" />雕刻</span>
             )}
             <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-red-500 inline-block" />快移</span>
+            {!!(plan?.warning_paths && plan.warning_paths.length > 0) && (
+              <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-red-600 inline-block" />已跳过(红)</span>
+            )}
           </div>
         )}
         {useDexelStock && (

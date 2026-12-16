@@ -342,6 +342,8 @@ export interface OperationPlan {
   torque_nm?: number;
   param_recommendation?: string;
   status: Severity;
+  skipped?: boolean;
+  skip_reason?: string;
   messages: string[];
   tool_change_before: boolean;
   tool_change_note: string;
@@ -399,6 +401,7 @@ export interface PlanResponse {
   tool_changes_count: intLike;
   gcode_files: GCodeFileOutput[];
   setup_sheet: SetupSheet;
+  warning_paths?: ToolpathSegment[];
 }
 
 type intLike = number;

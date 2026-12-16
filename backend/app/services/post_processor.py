@@ -608,7 +608,7 @@ def generate_gcode_files(
     for seg in eff_segments:
         seg_by_op.setdefault(seg.op_id, []).append(seg)
 
-    valid_ops = [op for op in operations if op.tool_number > 0]
+    valid_ops = [op for op in operations if op.tool_number > 0 and not op.skipped]
     if not valid_ops:
         return []
 

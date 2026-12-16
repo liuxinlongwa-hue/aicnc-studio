@@ -393,6 +393,8 @@ class OperationPlan(BaseModel):
     thread_pitch: float = 0.0
     param_recommendation: str = ""
     status: Severity = "ok"
+    skipped: bool = False
+    skip_reason: str = ""
     messages: list[str] = Field(default_factory=list)
     tool_change_before: bool = False
     tool_change_note: str = ""
@@ -464,6 +466,7 @@ class PlanResponse(BaseModel):
     tool_changes_count: int
     gcode_files: list[GCodeFileOutput]
     setup_sheet: SetupSheet
+    warning_paths: list[ToolpathSegment] = Field(default_factory=list)
 
 
 GeomRefKind = Literal["face", "edge", "corner"]

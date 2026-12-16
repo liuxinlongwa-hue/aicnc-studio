@@ -813,6 +813,27 @@ def _validate_tool_against_feature(
         if r_corner > 0 and tool.diameter / 2.0 > r_corner + 0.01:
             status = "error"
             msgs.append(f"刀具半径 {tool.diameter/2:g}mm 大于内圆角 R{r_corner:g}，无法清根！")
+        # 多边形（三角形/六边形/异形草图）型腔：先检查向内偏置刀半径后是否还有可加工空间。
+        # 内切空间不足时硬切会把轮廓切得比建模大（过切）——标记「内切空间不足」让主循环跳过并用红线提示。
+        if (
+            op_type == "pocket_adaptive"
+            and feature.polygon_points
+            and len(feature.polygon_points) >= 3
+            and HAS_SHAPELY
+        ):
+            try:
+                _poly_geom = ShapelyPolygon([(float(p[0]), float(p[1])) for p in feature.polygon_points])
+                if not _poly_geom.is_valid:
+                    _poly_geom = _poly_geom.buffer(0)
+                _eroded = _poly_geom.buffer(-(tool.diameter / 2.0))
+                if _eroded.is_empty or _eroded.area < 0.05:
+                    status = "error"
+                    msgs.append(
+                        f"内切空间不足：该多边形型腔最窄处放不下 Ø{tool.diameter:g} 刀，"
+                        f"强行加工会把轮廓切得比建模大 → 已跳过该工序；请换更小直径刀。"
+                    )
+            except Exception:
+                pass
 
     if tool.corner_radius >= 0.75:
         if machine.category == "desktop" or machine.spindle_kw < 2.5:
@@ -1294,6 +1315,73 @@ def _build_operation_toolpath(
 
         cur = (start_xy[0], start_xy[1], safe_z)
         r_plane = round(z_top + 2.0, 3)
+
+        # 凸台避让：顶面飞面遇到凸台（岛）必须断开、抬刀跨过，不能直接从凸台顶扫过去把它整平
+        boss_obstacles: list[tuple[str, float, float, float, float]] = []
+        for bf in part.features:
+            if not bf.enabled or bf.type != "boss" or (bf.depth or 0.0) <= 0.1:
+                continue
+            if bf.boss_shape == "circle" and (bf.diameter or bf.width or bf.length):
+                boss_obstacles.append(("circle", float(bf.x) - ox, float(bf.y) - oy, float(bf.diameter or bf.width or bf.length) / 2.0, 0.0))
+            elif bf.polygon_points and len(bf.polygon_points) >= 3:
+                _xs = [float(p[0]) - ox for p in bf.polygon_points]
+                _ys = [float(p[1]) - oy for p in bf.polygon_points]
+                boss_obstacles.append(("rect", (min(_xs) + max(_xs)) / 2.0, (min(_ys) + max(_ys)) / 2.0, (max(_xs) - min(_xs)) / 2.0, (max(_ys) - min(_ys)) / 2.0))
+            elif bf.length and bf.width:
+                boss_obstacles.append(("rect", float(bf.x) - ox, float(bf.y) - oy, float(bf.length) / 2.0, float(bf.width) / 2.0))
+
+        if boss_obstacles:
+            cur_xy = (start_xy[0], start_xy[1], safe_z)
+            for z_val, is_fin_layer in z_levels:
+                l_feed = feed_finish if is_fin_layer else feed_rough
+                l_role = "finish" if is_fin_layer else "rough"
+                for ri, y in enumerate(y_rows):
+                    row_blocks: list[tuple[float, float]] = []
+                    for _kind, _bx, _by, _rx, _ry in boss_obstacles:
+                        if _kind == "circle":
+                            reach = _rx + r + 0.02
+                            _dy = y - _by
+                            if abs(_dy) < reach:
+                                _half = math.sqrt(max(0.0, reach * reach - _dy * _dy))
+                                row_blocks.append((_bx - _half, _bx + _half))
+                        elif abs(y - _by) < _ry + r + 0.02:
+                            row_blocks.append((_bx - _rx - r - 0.02, _bx + _rx + r + 0.02))
+                    row_blocks.sort()
+                    merged: list[list[float]] = []
+                    for a, b in row_blocks:
+                        a = max(a, x_left)
+                        b = min(b, x_right)
+                        if b <= a:
+                            continue
+                        if merged and a <= merged[-1][1]:
+                            merged[-1][1] = max(merged[-1][1], b)
+                        else:
+                            merged.append([a, b])
+                    spans: list[tuple[float, float]] = []
+                    cursor = x_left
+                    for a, b in merged:
+                        if a > cursor + 0.01:
+                            spans.append((cursor, a))
+                        cursor = max(cursor, b)
+                    if cursor < x_right - 0.01:
+                        spans.append((cursor, x_right))
+                    if ri % 2 == 1:
+                        spans = [(b, a) for a, b in reversed(spans)]
+                    for a, b in spans:
+                        if abs(cur_xy[2] - safe_z) > 0.05:
+                            add_seg("rapid", cur_xy, (cur_xy[0], cur_xy[1], safe_z))
+                            cur_xy = (cur_xy[0], cur_xy[1], safe_z)
+                        if math.hypot(cur_xy[0] - a, cur_xy[1] - y) > 0.05:
+                            add_seg("rapid", cur_xy, (a, y, safe_z))
+                            cur_xy = (a, y, safe_z)
+                        add_seg("rapid", cur_xy, (a, y, r_plane))
+                        add_seg("plunge", (a, y, r_plane), (a, y, z_val), feed=op.feed_z, pass_role="lead_in")
+                        add_seg("cut", (a, y, z_val), (b, y, z_val), feed=l_feed, pass_role=l_role)
+                        cur_xy = (b, y, z_val)
+                if abs(cur_xy[2] - safe_z) > 0.05:
+                    add_seg("rapid", cur_xy, (cur_xy[0], cur_xy[1], safe_z))
+                    cur_xy = (cur_xy[0], cur_xy[1], safe_z)
+            return segs
 
         for z_val, is_fin_layer in z_levels:
             l_feed = feed_finish if is_fin_layer else feed_rough
@@ -2332,11 +2420,36 @@ def _build_operation_toolpath(
                 add_seg("rapid", (exit_pt[0] + 3.0, exit_pt[1], z_bottom), (exit_pt[0] + 3.0, exit_pt[1], safe_z))
         return segs
 
-    if part.part_shape in ("freeform", "clamp_profile") and HAS_SHAPELY:
-        # 任意歪歪扭扭的自由异形外轮廓（机械手弯钩夹爪、抱箍、任意复杂 STEP 提取外环）：
-        # 使用 Shapely 工业级 2D 等距偏置（buffer）生成真正贴合曲线的多道开粗 + 全刃侧铣去接刀纹精修！
+    # 矩形件四角 R（edge_fillet / corner_fillets）也要进外轮廓：否则 3D/2D 有 R、刀路却切尖角
+    _rect_round = min(part.edge_fillet or 0.0, part.length_x * 0.25, part.width_y * 0.25)
+    if _rect_round <= 0.05 and part.part_shape == "rectangular":
+        _rect_round = min(feature.corner_radius or 0.0, part.length_x * 0.25, part.width_y * 0.25)
+    _rect_cf = part.corner_fillets or {}
+    _has_rect_fillets = part.part_shape == "rectangular" and (
+        _rect_round > 0.05 or any(float(v or 0.0) > 0.05 for v in _rect_cf.values())
+    )
+
+    if (part.part_shape in ("freeform", "clamp_profile") or _has_rect_fillets) and HAS_SHAPELY:
+        # 任意歪歪扭扭的自由异形外轮廓（机械手弯钩夹爪、抱箍、任意复杂 STEP 提取外环）、
+        # 以及带四角 R 的矩形：用 Shapely 2D 等距偏置生成贴合真实曲线的多道开粗 + 全刃侧铣精修！
         if part.part_shape == "freeform" and len(part.outline_points) >= 3:
             raw_poly_pts = [(float(p[0]), float(p[1])) for p in part.outline_points]
+        elif part.part_shape == "rectangular":
+            lx, ly = part.length_x, part.width_y
+            _r_fl = max(0.0, float(_rect_cf.get("fl", _rect_round)))
+            _r_fr = max(0.0, float(_rect_cf.get("fr", _rect_round)))
+            _r_br = max(0.0, float(_rect_cf.get("br", _rect_round)))
+            _r_bl = max(0.0, float(_rect_cf.get("bl", _rect_round)))
+            raw_poly_pts = []
+            for _ccx, _ccy, _rr, _a0 in (
+                (_r_fl, _r_fl, _r_fl, math.pi),
+                (lx - _r_fr, _r_fr, _r_fr, 1.5 * math.pi),
+                (lx - _r_br, ly - _r_br, _r_br, 0.0),
+                (_r_bl, ly - _r_bl, _r_bl, 0.5 * math.pi),
+            ):
+                for _j in range(6):
+                    _ang = _a0 + (math.pi / 2.0) * (_j / 5.0)
+                    raw_poly_pts.append((_ccx + _rr * math.cos(_ang), _ccy + _rr * math.sin(_ang)))
         else:
             # clamp_profile 抱箍异形轮廓离散化
             lx, ly = part.length_x, part.width_y
@@ -2549,6 +2662,69 @@ def _build_operation_toolpath(
                 add_seg("cut", exit_arc_end, (exit_arc_end[0] - 3.0, exit_arc_end[1], z_bottom), comp=comp_off, feed=feed_lead_in, pass_role="lead_in")
                 add_seg("rapid", (exit_arc_end[0] - 3.0, exit_arc_end[1], z_bottom), (exit_arc_end[0] - 3.0, exit_arc_end[1], safe_z))
     return segs
+
+
+def _skip_outline_points(feature: FeatureItem) -> list[tuple[float, float]]:
+    """为被跳过的特征画一条红色轮廓提示；只用于显示，绝不出现在 G 代码/仿真切削里。"""
+    pts = [(float(p[0]), float(p[1])) for p in (feature.polygon_points or []) if len(p) >= 2]
+    if len(pts) >= 3:
+        return pts
+    if feature.type == "hole" and feature.diameter:
+        cxx, cyy, rr = feature.x, feature.y, feature.diameter / 2.0
+        return [(cxx + rr * math.cos(2 * math.pi * i / 32), cyy + rr * math.sin(2 * math.pi * i / 32)) for i in range(32)]
+    if feature.type == "boss" and feature.boss_shape == "circle":
+        rr = (feature.diameter or feature.width or feature.length or 0.0) / 2.0
+        if rr > 0:
+            return [(feature.x + rr * math.cos(2 * math.pi * i / 32), feature.y + rr * math.sin(2 * math.pi * i / 32)) for i in range(32)]
+    w = feature.length or 0.0
+    h = feature.width or 0.0
+    if w > 0 and h > 0:
+        hw, hh = w / 2.0, h / 2.0
+        rr = max(0.0, min(feature.corner_radius or 0.0, hw, hh))
+        if rr <= 0.05:
+            return [(feature.x - hw, feature.y - hh), (feature.x + hw, feature.y - hh), (feature.x + hw, feature.y + hh), (feature.x - hw, feature.y + hh)]
+        loop: list[tuple[float, float]] = []
+        for ccx, ccy, a0 in (
+            (feature.x + hw - rr, feature.y + hh - rr, 0.0),
+            (feature.x - hw + rr, feature.y + hh - rr, math.pi / 2.0),
+            (feature.x - hw + rr, feature.y - hh + rr, math.pi),
+            (feature.x + hw - rr, feature.y - hh + rr, 3 * math.pi / 2.0),
+        ):
+            for j in range(7):
+                ang = a0 + (math.pi / 2.0) * (j / 6.0)
+                loop.append((ccx + rr * math.cos(ang), ccy + rr * math.sin(ang)))
+        return loop
+    return []
+
+
+def build_skipped_warning_paths(part: PartModel, operations: list[OperationPlan]) -> list[ToolpathSegment]:
+    """为被跳过的工序生成红色轮廓提示线（独立于 toolpath_segments，不参与 G 代码和仿真切削）。"""
+    ox, oy = compute_origin_offset(part)
+    out: list[ToolpathSegment] = []
+    feat_map = {f.id: f for f in part.features}
+    for op in operations:
+        if not op.skipped:
+            continue
+        feat = feat_map.get(op.feature_id)
+        if feat is None:
+            continue
+        pts = _skip_outline_points(feat)
+        if len(pts) < 3:
+            continue
+        loop = [(round(x - ox, 3), round(y - oy, 3)) for x, y in pts]
+        loop.append(loop[0])
+        for i in range(len(loop) - 1):
+            out.append(
+                ToolpathSegment(
+                    kind="cut",
+                    x1=loop[i][0], y1=loop[i][1], z1=0.0,
+                    x2=loop[i + 1][0], y2=loop[i + 1][1], z2=0.0,
+                    feed=0,
+                    op_id=op.id,
+                    tool_number=op.tool_number if op.tool_number > 0 else 99,
+                )
+            )
+    return out
 
 
 def generate_operations_and_toolpaths(
@@ -3035,6 +3211,18 @@ def generate_operations_and_toolpaths(
             messages=msgs,
         )
 
+        # 内切空间不足（如小三角形放不下当前刀）：不能硬着头皮切（会把轮廓切得比建模大）。
+        # 跳过该工序，不生成 G 代码；保留 op 让前端画红色轮廓提示并提示用户换小刀/改形状。
+        if status == "error" and any("内切空间不足" in m for m in msgs):
+            op.skipped = True
+            op.skip_reason = next((m for m in msgs if "内切空间不足" in m), "内切空间不足")
+            op.estimated_seconds = 0.0
+            op.messages = list(msgs) + [
+                "⛔ 已跳过该工序（不生成 G 代码）；红色轮廓标出无法加工的特征位置，请换小刀或修改形状。"
+            ]
+            operations.append(op)
+            continue
+
         segs = _build_operation_toolpath(op, feat, part, ox, oy, use_arcs=use_arcs, start_xy=cur_tool_xy)
         if not part.fixtures and effective_safe_z > clear_plane_z + 0.5:
             _lower_intra_op_retracts(segs, effective_safe_z, clear_plane_z)
@@ -3205,7 +3393,7 @@ def generate_operations_and_toolpaths(
     tool_changes = 0
     prev_tool_num: Optional[int] = None
     for op in operations:
-        if op.tool_number == 0:
+        if op.tool_number == 0 or op.skipped:
             continue
         if prev_tool_num is None:
             op.tool_change_before = True

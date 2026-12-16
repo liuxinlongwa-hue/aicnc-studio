@@ -48,6 +48,7 @@ from app.services.agent_service import run_process_agent
 from app.services.global_assistant import run_global_assistant
 from app.services.cam_engine import (
     apply_machine_override,
+    build_skipped_warning_paths,
     describe_origin,
     generate_operations_and_toolpaths,
 )
@@ -133,6 +134,7 @@ def build_plan(req: PlanRequest):
         minimize_tool_changes=req.minimize_tool_changes,
         feed_scale=feed_scale,
     )
+    warning_paths = build_skipped_warning_paths(req.part, operations)
     gcode_files = generate_gcode_files(
         part=req.part,
         machine=machine,
@@ -248,6 +250,7 @@ def build_plan(req: PlanRequest):
         tool_changes_count=tool_changes,
         gcode_files=gcode_files,
         setup_sheet=setup_sheet,
+        warning_paths=warning_paths,
     )
 
 
