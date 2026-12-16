@@ -16,6 +16,8 @@ FeatureType = Literal[
     "engrave_text",
     "engrave_image",
     "surface_finish",
+    "surface_waterline",
+    "surface_rough",
 ]
 SketchEntityKind = Literal["centerline", "line", "arc", "rect", "circle", "slot", "polygon"]
 HoleStrategy = Literal["auto", "peck_drill", "helical_bore"]
@@ -345,6 +347,8 @@ class OperationPlan(BaseModel):
         "engrave_text",
         "engrave_image",
         "surface_finish",
+        "surface_waterline",
+        "surface_rough",
     ]
     op_label: str
     strategy_desc: str

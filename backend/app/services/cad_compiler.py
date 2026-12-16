@@ -432,19 +432,35 @@ def compile_parametric_spec(
     top_fillet = max(0.0, float(spec.get("top_fillet", 0.0)))
     notes = str(spec.get("notes") or "由参数化 CAD 几何内核精确编译")
 
-    if shape in ("surface", "surface_finish", "3d_surface"):
+    if shape in (
+        "surface", "surface_finish", "3d_surface",
+        "surface_waterline", "waterline", "3d_waterline",
+        "surface_rough", "rough_surface", "3d_rough",
+    ):
+        if shape in ("surface_waterline", "waterline", "3d_waterline"):
+            surf_type = "surface_waterline"
+            surf_name = "3D 等高（水线）精加工"
+            surf_notes = "对导入的 STL/STEP 三角网格做等高（水线）轮廓精加工（Beta）"
+        elif shape in ("surface_rough", "rough_surface", "3d_rough"):
+            surf_type = "surface_rough"
+            surf_name = "3D 曲面等高开粗"
+            surf_notes = "对导入的 STL/STEP 三角网格做等高分层开粗，留精修余量（Beta）"
+        else:
+            surf_type = "surface_finish"
+            surf_name = "3D 自由曲面精加工"
+            surf_notes = "对导入的 STL/STEP 三角网格做高度场平行行切（3D 曲面精修 Beta）"
         return [
             FeatureItem(
                 id=f"{id_prefix}_surf_1",
-                name=base_name or "3D 自由曲面精加工",
-                type="surface_finish",
+                name=base_name or surf_name,
+                type=surf_type,
                 x=round(lx / 2.0, 2),
                 y=round(ly / 2.0, 2),
                 length=round(lx, 2),
                 width=round(ly, 2),
                 depth=round(lz, 2),
                 enabled=True,
-                notes=notes or "对导入的 STL/STEP 三角网格做高度场平行行切（3D 曲面精修 Beta）",
+                notes=notes or surf_notes,
             )
         ]
 

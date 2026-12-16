@@ -134,7 +134,11 @@ export const Step5Export: React.FC<Step5ExportProps> = ({
             {useArcs
               ? '已开启 G02/G03 圆弧插补：走圆更顺滑，程序更短。'
               : '已关闭圆弧插补：全部用 G01 直线逼近，程序更长但老控制器兼容性最好。'}
-            {useHsmSmoothing ? ' 已开启高速前瞻平滑（G05.1 Q1）：减少圆角震纹。' : ''}
+            {useHsmSmoothing
+              ? plan.machine.controller === 'haas'
+                ? ' 已开启 Haas 高速平滑（G187 P3 E0.02）：减少圆角震纹。'
+                : ' 已开启高速前瞻平滑（G05.1 Q1）：减少圆角震纹。'
+              : ''}
           </div>
           <div className="text-sky-800/80">
             上机 6 步：装夹 → 对刀/对 Z0 → 分中 → 传入 .nc（DNC/CF 卡/U盘）→ 空跑手放急停旁 →
@@ -179,11 +183,11 @@ export const Step5Export: React.FC<Step5ExportProps> = ({
             <span>生成第二序翻面程序（99_OP2_FLIP 飞平底面余量）</span>
           </label>
 
-          {(plan.machine.controller === 'mitsubishi_m60_m70' || plan.machine.controller === 'mitsubishi_atc' || plan.machine.controller === 'fanuc') && (
+          {(plan.machine.controller === 'mitsubishi_m60_m70' || plan.machine.controller === 'mitsubishi_atc' || plan.machine.controller === 'fanuc' || plan.machine.controller === 'haas') && (
             <>
               <label
                 className="flex items-start gap-2 cursor-pointer text-[11px] text-slate-700"
-                title="仅三菱 M70/M80 支持 G05.1 Q1 高速高精度前瞻平滑，可大幅减少曲线与圆角震纹；老款 M60 若报错请取消勾选"
+                title={plan.machine.controller === 'haas' ? 'Haas G187：P3 精加工档 + E0.02mm 轮廓公差，可减小圆角震纹；结尾用 G187 P1 恢复默认' : '三菱 M70/M80 与 FANUC 支持 G05.1 Q1 高速高精度前瞻平滑，可大幅减少曲线与圆角震纹；老款 M60 若报错请取消勾选'}
               >
                 <input
                   type="checkbox"
@@ -192,7 +196,11 @@ export const Step5Export: React.FC<Step5ExportProps> = ({
                   className="mt-0.5"
                 />
                 <span>
-                  三菱 M70/M80 高速前瞻平滑控制（<span className="num-mono font-semibold">G05.1 Q1/Q0</span>，老款 M60 建议关闭）
+                  {plan.machine.controller === 'haas' ? (
+                    <>Haas 高速高光平滑（<span className="num-mono font-semibold">G187 P3 E0.02</span>，结尾 G187 P1 恢复）</>
+                  ) : (
+                    <>三菱 M70/M80 · FANUC 高速前瞻平滑控制（<span className="num-mono font-semibold">G05.1 Q1/Q0</span>，老款 M60 建议关闭）</>
+                  )}
                 </span>
               </label>
               <label className="flex items-center gap-2 cursor-pointer text-[11px] text-slate-700">

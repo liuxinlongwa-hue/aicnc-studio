@@ -89,6 +89,26 @@ export const GLOSSARY: Record<string, GlossaryEntry> = {
     recommend: '系统默认已按内 R 角与刀半径自动算出安全值，一般不需要手动改。',
     diagram: 'corner_r',
   },
+  surface_waterline: {
+    key: 'surface_waterline',
+    title: '等高（水线）精加工',
+    plain: '把曲面切成一层一层，在每一层高度沿着轮廓描一圈。像地图上的等高线，一圈一圈把陡峭的侧壁刮光。',
+    effectUp: '层距越小越光滑，但加工时间更长。',
+    recommend: '适合侧壁比较陡的 3D 曲面；先用「3D 曲面开粗」去掉大块余料，再做等高精加工。',
+  },
+  surface_rough: {
+    key: 'surface_rough',
+    title: '3D 曲面开粗',
+    plain: '先把毛坯上多余的大块料一层层挖掉，只留一点点余量给精加工。',
+    effectDown: '层距/行距小会慢但更接近成品；本系统开粗默认已留 0.1~0.15mm 精修余量。',
+    recommend: '新手直接点「一键推荐」：先开粗，再等高精加工。',
+  },
+  tap_chamfer: {
+    key: 'tap_chamfer',
+    title: '攻丝前倒角',
+    plain: '攻丝前先在螺纹孔口倒一个小斜角，丝锥进去时不容易崩牙。',
+    recommend: '系统已对带螺纹的孔自动倒 C 角，不用手动设置。',
+  },
   rapid_z: {
     key: 'rapid_z',
     title: '安全抬刀高度（Safe Z）',

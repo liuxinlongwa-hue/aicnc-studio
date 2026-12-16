@@ -72,6 +72,35 @@ const PROMPT_HINTS = [
   },
 ];
 
+type SurfaceKind = 'surface_rough' | 'surface_waterline' | 'surface_finish';
+
+function makeSurfaceFeature(part: PartModel, kind: SurfaceKind): FeatureItem {
+  const meta: Record<SurfaceKind, { name: string; notes: string; allowWall: number; allowFloor: number }> = {
+    surface_rough: { name: '3D 曲面等高开粗', notes: '把毛坯大块料分层挖掉，留 0.1~0.15mm 给精加工', allowWall: 0.15, allowFloor: 0.1 },
+    surface_waterline: { name: '3D 等高（水线）精加工', notes: '沿每一层高度走等高线，适合陡壁', allowWall: 0, allowFloor: 0 },
+    surface_finish: { name: '3D 自由曲面平行精加工', notes: '来回横扫曲面，适合缓坡/顶面', allowWall: 0, allowFloor: 0 },
+  };
+  const m = meta[kind];
+  return {
+    id: `f_${kind}_${Date.now().toString().slice(-5)}`,
+    name: m.name,
+    type: kind,
+    x: part.length_x / 2,
+    y: part.width_y / 2,
+    length: part.length_x,
+    width: part.width_y,
+    depth: part.thickness_z,
+    through: false,
+    corner_radius: 0,
+    hole_strategy: 'auto',
+    wall_finish_allowance: m.allowWall,
+    floor_finish_allowance: m.allowFloor,
+    chamfer: 0,
+    enabled: true,
+    notes: m.notes,
+  };
+}
+
 export const Step1Import: React.FC<Step1ImportProps> = ({
   part,
   aiConfig,
@@ -1271,37 +1300,62 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
               ))}
             </div>
           )}
-          {part.custom_mesh_positions && part.custom_mesh_positions.length >= 9 &&
-            !part.features.some((f) => f.type === 'surface_finish') && (
+          {part.custom_mesh_positions && part.custom_mesh_positions.length >= 9 && (
+            <div className="rounded-md border border-violet-200 bg-violet-50/60 p-2.5 space-y-2">
+              <div className="text-[11px] font-semibold text-violet-900">3D 曲面加工（Beta）— 不知道选哪个？</div>
+              <div className="text-[10.5px] leading-relaxed text-violet-900/80">
+                导入的曲面零件可以按下面 3 种方式加工。新手直接点 <b>「一键推荐」</b>：
+                先 <b>开粗</b>（把大块余料挖掉）→ 再 <b>等高精加工</b>（沿每层轮廓把侧壁刮光）。
+              </div>
+              <div className="grid gap-1">
+                {([
+                  { t: 'surface_rough' as const, title: '① 3D 曲面开粗', desc: '分层挖掉毛坯余料，留 0.1~0.15mm 给精加工' },
+                  { t: 'surface_waterline' as const, title: '② 等高（水线）精加工', desc: '沿每层高度画等高轮廓线走刀，适合陡壁' },
+                  { t: 'surface_finish' as const, title: '③ 平行精加工', desc: '像割草机一样来回横扫曲面，适合缓坡/顶面' },
+                ]).map((o) => {
+                  const done = part.features.some((f) => f.type === o.t);
+                  return (
+                    <button
+                      key={o.t}
+                      type="button"
+                      disabled={done}
+                      onClick={() => {
+                        const sf = makeSurfaceFeature(part, o.t);
+                        onChangePart({ ...part, features: [...part.features, sf] }, o.title);
+                        onSelectFeature(sf.id);
+                      }}
+                      className={`text-left rounded-md border px-2 py-1.5 transition-colors ${
+                        done
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700 cursor-default'
+                          : 'border-violet-300 bg-white hover:bg-violet-100 text-violet-900 cursor-pointer'
+                      }`}
+                    >
+                      <span className="text-[11px] font-medium">{o.title}{done ? '（已添加）' : ''}</span>
+                      <span className="block text-[10px] text-slate-500 mt-0.5">{o.desc}</span>
+                    </button>
+                  );
+                })}
+              </div>
               <button
                 type="button"
                 onClick={() => {
-                  const sf: FeatureItem = {
-                    id: 'f_surface_finish_' + Date.now().toString().slice(-4),
-                    name: '3D 自由曲面精加工（平行行切 Beta）',
-                    type: 'surface_finish',
-                    x: part.length_x / 2,
-                    y: part.width_y / 2,
-                    length: part.length_x,
-                    width: part.width_y,
-                    depth: part.thickness_z,
-                    through: false,
-                    corner_radius: 0,
-                    hole_strategy: 'auto',
-                    wall_finish_allowance: 0,
-                    floor_finish_allowance: 0,
-                    chamfer: 0,
-                    enabled: true,
-                    notes: '基于导入的 STL/STEP 三角网格高度场做平行行切；球头刀尖贴面近似，仅适合单值顶面',
-                  };
-                  onChangePart({ ...part, features: [...part.features, sf] }, '添加 3D 自由曲面精加工（Beta）');
-                  onSelectFeature(sf.id);
+                  const add: FeatureItem[] = [];
+                  if (!part.features.some((f) => f.type === 'surface_rough')) {
+                    add.push(makeSurfaceFeature(part, 'surface_rough'));
+                  }
+                  if (!part.features.some((f) => f.type === 'surface_waterline')) {
+                    add.push(makeSurfaceFeature(part, 'surface_waterline'));
+                  }
+                  if (add.length > 0) {
+                    onChangePart({ ...part, features: [...part.features, ...add] }, '添加 3D 曲面推荐流程（开粗 + 等高精加工）');
+                  }
                 }}
-                className="w-full h-7 rounded-md border border-violet-300 bg-violet-50 hover:bg-violet-100 text-violet-800 text-[11px] font-medium"
+                className="w-full h-7 rounded-md border border-violet-300 bg-violet-100 hover:bg-violet-200 text-violet-900 text-[11px] font-medium"
               >
-                + 添加 3D 自由曲面精加工（Beta · 球头平行行切）
+                新手推荐：一键添加「开粗 → 等高精加工」流程
               </button>
-            )}
+            </div>
+          )}
 
         </div>
       )}

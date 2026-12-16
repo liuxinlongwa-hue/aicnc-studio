@@ -360,7 +360,10 @@ def _build_header(
     if abs(work_rotation_deg) > 1e-4:
         lines.append(f"G68 X0. Y0. R{_fmt(work_rotation_deg, True)} ( 异形毛坯夹歪角度补偿 )")
     if use_hsm_smoothing:
-        lines.append("G05.1 Q1 ( MITSUBISHI M70/M80 高速高精度平滑前瞻开启 - 老款M60若报警请关闭此项 )")
+        if machine.controller == "haas":
+            lines.append("G187 P3 E0.02 ( HAAS 高速高光平滑：P3 精加工档，E0.02mm 轮廓公差 )")
+        else:
+            lines.append("G05.1 Q1 ( MITSUBISHI/FANUC 高速高精度平滑前瞻开启 - 老款M60若报警请关闭此项 )")
     return lines
 
 
@@ -383,7 +386,10 @@ def _build_footer(
         return lines
     lines = ["G40"]
     if use_hsm_smoothing:
-        lines.append("G05.1 Q0 ( 高速高精度平滑前瞻关闭 )")
+        if machine.controller == "haas":
+            lines.append("G187 P1 E0.05 ( 恢复 HAAS 默认平滑档 )")
+        else:
+            lines.append("G05.1 Q0 ( 高速高精度平滑前瞻关闭 )")
     if abs(work_rotation_deg) > 1e-4:
         lines.append("G69 ( 取消坐标系旋转 )")
     lines.extend([

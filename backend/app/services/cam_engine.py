@@ -525,16 +525,21 @@ def _select_tool_for_feature(
             return chosen, "face_mill", status, msgs
         return None, "face_mill", "error", ["刀库缺少已启用的涂层立铣刀或面铣刀盘。"]
 
-    if feature.type == "surface_finish":
+    if feature.type in ("surface_finish", "surface_waterline", "surface_rough"):
         balls = [t for t in steel_tools if t.type == "ball_mill"]
         if not balls:
             balls = [t for t in steel_tools if t.type == "end_mill" and t.diameter <= 6.0]
         if not balls:
-            return None, "surface_finish", "error", ["3D 曲面精加工需要一把已启用的球头刀（T7 / T9）或 ≤Ø6 小球铣刀。"]
+            return None, feature.type, "error", ["3D 曲面加工需要一把已启用的球头刀（T7 / T9）或 ≤Ø6 小球铣刀。"]
         chosen = min(balls, key=lambda t: t.diameter)
         if chosen.type != "ball_mill":
             msgs.append("刀库无球头刀，已改用小球铣刀近似；自由曲面质量会受限，建议启用 T7/T9。")
-        return chosen, "surface_finish", "ok", msgs + [f"3D 自由曲面精加工：球头刀 Ø{chosen.diameter:g} 按网格高度场做平行行切。"]
+        surf_label = {
+            "surface_finish": "3D 自由曲面平行精加工",
+            "surface_waterline": "3D 等高（水线）精加工",
+            "surface_rough": "3D 曲面等高开粗",
+        }[feature.type]
+        return chosen, feature.type, "ok", msgs + [f"{surf_label}：球头刀 Ø{chosen.diameter:g} 按网格高度场生成刀路。"]
 
     if feature.type == "hole":
         hole_d = feature.diameter or 8.0
@@ -936,6 +941,75 @@ def _surface_heightfield(part: PartModel, step: float):
     return xs, ys, h
 
 
+def _marching_squares_contours(xs, ys, h, z):
+    """高度场在指定 Z 平面上的等高线（折线集合）。用于 surface_waterline 等高精加工。"""
+    ny, nx = h.shape
+    segs = []
+    for j in range(ny - 1):
+        for i in range(nx - 1):
+            v00 = float(h[j, i])
+            v10 = float(h[j, i + 1])
+            v11 = float(h[j + 1, i + 1])
+            v01 = float(h[j + 1, i])
+            if min(v00, v10, v11, v01) < -1e8:
+                continue
+            pts = []
+            edges = (
+                (v00, v10, xs[i], ys[j], xs[i + 1], ys[j]),
+                (v10, v11, xs[i + 1], ys[j], xs[i + 1], ys[j + 1]),
+                (v01, v11, xs[i], ys[j + 1], xs[i + 1], ys[j + 1]),
+                (v00, v01, xs[i], ys[j], xs[i], ys[j + 1]),
+            )
+            for va, vb, ax, ay, bx, by in edges:
+                if (va >= z) != (vb >= z):
+                    t = (z - va) / (vb - va) if vb != va else 0.5
+                    pts.append((round(float(ax + t * (bx - ax)), 3), round(float(ay + t * (by - ay)), 3)))
+            if len(pts) == 2:
+                segs.append((pts[0], pts[1]))
+            elif len(pts) == 4:
+                segs.append((pts[0], pts[1]))
+                segs.append((pts[2], pts[3]))
+    if not segs:
+        return []
+    from collections import defaultdict
+
+    adj = defaultdict(list)
+    for idx, (a, b) in enumerate(segs):
+        adj[a].append((idx, b))
+        adj[b].append((idx, a))
+    used = [False] * len(segs)
+    polylines = []
+    for i in range(len(segs)):
+        if used[i]:
+            continue
+        used[i] = True
+        a, b = segs[i]
+        chain = [a, b]
+        while True:
+            nxt = None
+            for j2, other in adj.get(chain[-1], []):
+                if not used[j2]:
+                    nxt = (j2, other)
+                    break
+            if nxt is None:
+                break
+            used[nxt[0]] = True
+            chain.append(nxt[1])
+        while True:
+            nxt = None
+            for j2, other in adj.get(chain[0], []):
+                if not used[j2]:
+                    nxt = (j2, other)
+                    break
+            if nxt is None:
+                break
+            used[nxt[0]] = True
+            chain.insert(0, nxt[1])
+        if len(chain) >= 2:
+            polylines.append(chain)
+    return polylines
+
+
 def _build_operation_toolpath(
     op: OperationPlan,
     feature: FeatureItem,
@@ -1055,6 +1129,99 @@ def _build_operation_toolpath(
                     prev = cur
                 add_seg("rapid", prev, (prev[0], prev[1], safe_z))
                 prev = (prev[0], prev[1], safe_z)
+        return segs
+
+    if op.op_type == "surface_waterline":
+        # 3D 等高（水线）精加工：沿高度场每个层高的等高轮廓走刀，适合陡壁/侧壁光顺。
+        if not part.custom_mesh_positions or len(part.custom_mesh_positions) < 9:
+            return segs
+        import numpy as np
+        step = max(0.25, min(0.8, op.step_over if op.step_over > 0 else d * 0.35))
+        hf = _surface_heightfield(part, step)
+        if hf is None:
+            return segs
+        xs, ys, h = hf
+        valid = h > -1e8
+        if not valid.any():
+            return segs
+        zmin = float(h[valid].min())
+        zmax = float(h[valid].max())
+        if zmax - zmin < 1e-4:
+            return segs
+        level_step = max(0.15, float(op.step_down or 0.5))
+        nlevels = int(np.ceil((zmax - zmin) / level_step))
+        if nlevels > 240:
+            level_step = (zmax - zmin) / 240.0
+            nlevels = 240
+        prev = (start_xy[0], start_xy[1], safe_z)
+        for k in range(1, nlevels + 1):
+            z = zmax - level_step * k
+            if z < zmin + 0.01:
+                break
+            polylines = _marching_squares_contours(xs, ys, h, z)
+            for chain in polylines:
+                if len(chain) < 2:
+                    continue
+                x0, y0 = chain[0]
+                add_seg("rapid", (prev[0], prev[1], safe_z), (x0, y0, safe_z))
+                add_seg("plunge", (x0, y0, safe_z), (x0, y0, z), feed=op.feed_z, pass_role="lead_in")
+                for a, b in zip(chain, chain[1:]):
+                    add_seg("cut", (a[0], a[1], z), (b[0], b[1], z), feed=feed_finish, pass_role="finish")
+                add_seg("rapid", (chain[-1][0], chain[-1][1], z), (chain[-1][0], chain[-1][1], safe_z))
+                prev = (chain[-1][0], chain[-1][1], safe_z)
+        return segs
+
+    if op.op_type == "surface_rough":
+        # 3D 曲面等高开粗：按层高把毛坯上高于目标曲面的材料用平行行切扫掉，留精修余量。
+        if not part.custom_mesh_positions or len(part.custom_mesh_positions) < 9:
+            return segs
+        step = max(0.4, min(1.5, op.step_over if op.step_over > 0 else d * 0.45))
+        hf = _surface_heightfield(part, step)
+        if hf is None:
+            return segs
+        xs, ys, h = hf
+        valid = h > -1e8
+        if not valid.any():
+            return segs
+        zmin = float(h[valid].min())
+        zmax = float(h[valid].max())
+        allow = max(0.0, float(feature.floor_finish_allowance or 0.0), float(feature.wall_finish_allowance or 0.0))
+        top = zmax + float(part.stock_top_allowance or 0.0)
+        ap = max(0.2, float(op.step_down or 0.5))
+        levels = []
+        z = top - ap
+        while z > zmin + allow + 0.05:
+            levels.append(z)
+            z -= ap
+        if not levels:
+            return segs
+        prev = (start_xy[0], start_xy[1], safe_z)
+        for z in levels:
+            for j in range(len(ys)):
+                row = h[j]
+                good = valid[j] & (row < z - allow)
+                i = 0
+                while i < len(xs):
+                    if not good[i]:
+                        i += 1
+                        continue
+                    i0 = i
+                    while i < len(xs) and good[i]:
+                        i += 1
+                    i1 = i - 1
+                    if i1 - i0 < 1:
+                        continue
+                    rng = range(i0, i1 + 1) if j % 2 == 0 else range(i1, i0 - 1, -1)
+                    p0 = (float(xs[rng[0]]), float(ys[j]), z)
+                    add_seg("rapid", (prev[0], prev[1], safe_z), (p0[0], p0[1], safe_z))
+                    add_seg("plunge", (p0[0], p0[1], safe_z), p0, feed=op.feed_z, pass_role="lead_in")
+                    prev = p0
+                    for kk in rng[1:]:
+                        cur = (float(xs[kk]), float(ys[j]), z)
+                        add_seg("cut", prev, cur, feed=op.feed_xy, pass_role="rough")
+                        prev = cur
+                    add_seg("rapid", prev, (prev[0], prev[1], safe_z))
+                    prev = (prev[0], prev[1], safe_z)
         return segs
 
     if op.op_type == "face_mill":
@@ -2344,12 +2511,48 @@ def generate_operations_and_toolpaths(
         "fillet_edge": 8,
         "engrave_text": 9,
         "engrave_image": 10,
-        "surface_finish": 11,
+        "surface_rough": 11,
+        "surface_waterline": 12,
+        "surface_finish": 13,
     }
     # 工艺工序最优排序：先按工艺优先级分组（飞面→孔→型腔→槽→外轮廓→倒角/倒圆→雕刻），
     # 并自动为带 chamfer / top_fillet 的孔与外边派生 90° 倒斜角 / 球头 3D 倒圆角工序！
+    # 国标公制粗牙螺纹表：规格 -> (大径 major_mm, 底孔径 drill_mm, 螺距 pitch_mm)
+    metric_thread_table: dict[str, tuple[float, float, float]] = {
+        "M3": (3.0, 2.5, 0.5),
+        "M4": (4.0, 3.3, 0.7),
+        "M5": (5.0, 4.2, 0.8),
+        "M6": (6.0, 5.0, 1.0),
+        "M8": (8.0, 6.8, 1.25),
+        "M10": (10.0, 8.5, 1.5),
+        "M12": (12.0, 10.2, 1.75),
+    }
+
     raw_active = [f for f in part.features if f.enabled]
     derived_edges: list[FeatureItem] = []
+    # 攻丝前自动倒角：给螺纹孔加一圈 C0.2~0.6 倒角（防止丝锥入口崩牙），已手工设 chamfer 的不重复加。
+    for f in raw_active:
+        if (
+            f.type == "hole"
+            and f.thread_spec
+            and f.thread_spec.upper().strip() in metric_thread_table
+            and (f.chamfer or 0.0) < 0.15
+        ):
+            _maj, _drill, _pitch = metric_thread_table[f.thread_spec.upper().strip()]
+            c_tap = round(max(0.2, min(0.6, _pitch * 0.3)), 2)
+            derived_edges.append(
+                FeatureItem(
+                    id=f"{f.id}__ch",
+                    name=f"{f.name} 攻丝前倒角 C{c_tap:g}",
+                    type="chamfer_edge",
+                    x=f.x,
+                    y=f.y,
+                    diameter=f.diameter or _drill,
+                    depth=c_tap,
+                    chamfer=c_tap,
+                )
+            )
+
     for f in raw_active:
         if f.type in ("hole", "pocket", "slot", "boss"):
             if (f.chamfer or 0.0) >= 0.15:
@@ -2432,6 +2635,8 @@ def generate_operations_and_toolpaths(
         "engrave_text": 6,
         "engrave_image": 6,
         "surface_finish": 5.5,
+        "surface_waterline": 5.5,
+        "surface_rough": 5.5,
     }
     shared_end_mill = (
         _choose_shared_end_mill(raw_active, tools, machine, material)
@@ -2493,17 +2698,8 @@ def generate_operations_and_toolpaths(
         "engrave_text": "顶面矢量刻字雕刻",
         "engrave_image": "图片线稿 / 3D浮雕雕刻",
         "surface_finish": "3D 自由曲面精加工（平行行切）",
-    }
-
-    # 国标公制粗牙螺纹表：规格 -> (大径 major_mm, 底孔径 drill_mm, 螺距 pitch_mm)
-    metric_thread_table: dict[str, tuple[float, float, float]] = {
-        "M3": (3.0, 2.5, 0.5),
-        "M4": (4.0, 3.3, 0.7),
-        "M5": (5.0, 4.2, 0.8),
-        "M6": (6.0, 5.0, 1.0),
-        "M8": (8.0, 6.8, 1.25),
-        "M10": (10.0, 8.5, 1.5),
-        "M12": (12.0, 10.2, 1.75),
+        "surface_waterline": "3D 曲面等高（水线）精加工",
+        "surface_rough": "3D 曲面等高开粗",
     }
 
     # 工序内部移动用的净空平面：高于毛坯顶面/凸台顶面 5mm（有压板时不启用）
@@ -2585,6 +2781,11 @@ def generate_operations_and_toolpaths(
         )
         if op_type == "surface_finish":
             step_over = round(min(step_over, max(0.25, tool.diameter * 0.35)), 2)
+        elif op_type == "surface_waterline":
+            step_down = round(max(0.2, min(step_down, tool.diameter * 0.25)), 2)
+        elif op_type == "surface_rough":
+            step_down = round(max(step_down, min(3.0, tool.diameter * 0.5)), 2)
+            step_over = round(max(step_over, tool.diameter * 0.45), 2)
         drill_mode, peck_q = "", 0.0
         if is_drill:
             drill_depth = (feat.depth or 0.0) + (1.2 if feat.through else 0.0)
@@ -2669,6 +2870,8 @@ def generate_operations_and_toolpaths(
             "engrave_text": f"高转速 S{rpm} / 单层刻深 {step_down}mm 雕刻「{feat.engrave_text}」",
             "engrave_image": f"高转速 S{rpm} {'3D灰度浮雕扫描' if feat.engrave_mode == 'relief_raster' else '线稿阴刻轮廓'}（总深 {feat.depth:g}mm）",
             "surface_finish": f"3D 自由曲面平行行切（球头刀 Ø{tool.diameter:g}，行距 ≤{step_over:g}mm，高度场跟随）",
+            "surface_waterline": f"3D 等高（水线）精加工（球头刀 Ø{tool.diameter:g}，每层 {step_down:g}mm，等高轮廓）",
+            "surface_rough": f"3D 曲面等高开粗（球头刀 Ø{tool.diameter:g}，每层 {step_down:g}mm，行距 {step_over:g}mm，留精修余量）",
         }.get(op_type, "")
 
         op = OperationPlan(
@@ -2792,7 +2995,7 @@ def generate_operations_and_toolpaths(
                 thread_pitch=pitch,
                 status="ok",
                 messages=[
-                    f"国标 {spec} 螺纹（螺距 {pitch:g}mm，底孔 Ø{drill_d:g}）：使用三菱 M29+G84 刚性攻丝，攻丝务必加足切削油/攻丝油防断丝锥。"
+                    f"国标 {spec} 螺纹（螺距 {pitch:g}mm，底孔 Ø{drill_d:g}）：使用三菱 M29+G84 刚性攻丝；攻丝前已自动倒角防崩牙，务必加足攻丝油。"
                 ],
             )
             t_segs = [
@@ -2837,7 +3040,7 @@ def generate_operations_and_toolpaths(
                 thread_pitch=pitch,
                 status="ok",
                 messages=[
-                    f"桌面机无刚性攻丝编码器，已自动将 {spec}×{pitch:g} 螺纹孔转为单牙螺纹铣刀 G03 螺旋铣削（底孔 Ø{drill_d:g}）。"
+                    f"桌面机无刚性攻丝编码器，已自动将 {spec}×{pitch:g} 螺纹孔转为单牙螺纹铣刀 G03 螺旋铣削（底孔 Ø{drill_d:g}）；攻丝前已自动倒角防崩牙。"
                 ],
             )
             t_segs = [

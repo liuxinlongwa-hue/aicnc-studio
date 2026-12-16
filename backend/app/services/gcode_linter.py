@@ -72,6 +72,8 @@ def lint_gcode_and_plan(
         holder_hits: list[str] = []
         for op in operations:
             depth = abs(op_zmin.get(op.id, 0.0))
+            if depth < 0.05:
+                continue
             stickout = op.stickout if (op.stickout and op.stickout > 0) else (op.flute_length or op.tool_diameter * 5)
             if depth > stickout - 0.3:
                 holder_hits.append(

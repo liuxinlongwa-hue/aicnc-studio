@@ -273,5 +273,93 @@ class TestHolderCollision(unittest.TestCase):
         self.assertIn("悬伸", holder["detail"])
 
 
+class TestSurface3DNewStrategies(unittest.TestCase):
+    def _sloped_part(self, ftype: str) -> dict:
+        mesh = [[0, 0, 0], [20, 0, 0], [20, 20, -5], [0, 0, 0], [20, 20, -5], [0, 20, -5]]
+        return {
+            "id": "p_s", "name": "斜面", "source": "preset", "length_x": 20, "width_y": 20,
+            "thickness_z": 5, "stock_x": 24, "stock_y": 24, "stock_z": 6.5,
+            "stock_top_allowance": 1.0, "origin_mode": "top_center", "material_id": "a3_steel",
+            "dimensions_verified": True,
+            "custom_mesh_positions": [v for t in mesh for v in t],
+            "features": [{"id": "f1", "name": "曲面", "type": ftype, "x": 10, "y": 10,
+                          "length": 20, "width": 20, "depth": 5,
+                          "wall_finish_allowance": 0.15, "floor_finish_allowance": 0.1}],
+        }
+
+    def test_waterline_has_multiple_z_levels(self) -> None:
+        res = TestClient(app).post("/api/plan", json={
+            "part": self._sloped_part("surface_waterline"), "machine_id": "mitsubishi_m70_manual",
+            "tool_change_mode": "split_by_tool", "include_flip_setup": False,
+        }).json()
+        self.assertTrue(res["can_export"])
+        self.assertEqual(res["operations"][0]["op_type"], "surface_waterline")
+        cuts = [s for s in res["toolpath_segments"] if s["kind"] == "cut"]
+        self.assertGreater(len(cuts), 20)
+        zs = {round(s["z1"], 1) for s in cuts}
+        self.assertGreaterEqual(len(zs), 3, "等高精加工应有多层 Z 轮廓")
+
+    def test_rough_removes_layers_above_surface(self) -> None:
+        res = TestClient(app).post("/api/plan", json={
+            "part": self._sloped_part("surface_rough"), "machine_id": "mitsubishi_m70_manual",
+            "tool_change_mode": "split_by_tool", "include_flip_setup": False,
+        }).json()
+        self.assertTrue(res["can_export"])
+        self.assertEqual(res["operations"][0]["op_type"], "surface_rough")
+        cuts = [s for s in res["toolpath_segments"] if s["kind"] == "cut"]
+        self.assertGreater(len(cuts), 20)
+        self.assertGreaterEqual(max(s["z1"] for s in cuts), -0.01, "开粗应从毛坯顶面附近开始分层")
+        self.assertGreaterEqual(len({round(s["z1"], 1) for s in cuts}), 2, "开粗应分多层")
+
+
+class TestHaasG187(unittest.TestCase):
+    def _part(self) -> dict:
+        return {"id": "p", "name": "p", "source": "preset", "length_x": 50, "width_y": 40,
+                "thickness_z": 10, "stock_x": 54, "stock_y": 44, "stock_z": 11.5,
+                "stock_top_allowance": 1, "origin_mode": "top_center", "material_id": "a3_steel",
+                "dimensions_verified": True,
+                "features": [{"id": "pk", "name": "型腔", "type": "pocket", "x": 25, "y": 20,
+                              "length": 20, "width": 12, "depth": 3, "corner_radius": 3}]}
+
+    def test_haas_emits_g187_instead_of_g05_1(self) -> None:
+        res = TestClient(app).post("/api/plan", json={
+            "part": self._part(), "machine_id": "haas_vf2",
+            "use_hsm_smoothing": True, "include_flip_setup": False,
+        }).json()
+        nc = "\n".join(f["content"] for f in res.get("gcode_files", []))
+        self.assertIn("G187 P3 E0.02", nc)
+        self.assertIn("G187 P1", nc)
+        self.assertNotIn("G05.1", nc)
+
+    def test_mitsubishi_still_uses_g05_1(self) -> None:
+        res = TestClient(app).post("/api/plan", json={
+            "part": self._part(), "machine_id": "mitsubishi_m70_manual",
+            "use_hsm_smoothing": True, "include_flip_setup": False,
+        }).json()
+        nc = "\n".join(f["content"] for f in res.get("gcode_files", []))
+        self.assertIn("G05.1 Q1", nc)
+        self.assertNotIn("G187", nc)
+
+
+class TestTapPreChamfer(unittest.TestCase):
+    def test_m6_thread_gets_chamfer_before_tap(self) -> None:
+        part = {"id": "p", "name": "p", "source": "preset", "length_x": 50, "width_y": 40,
+                "thickness_z": 10, "stock_x": 54, "stock_y": 44, "stock_z": 11.5,
+                "stock_top_allowance": 1, "origin_mode": "top_center", "material_id": "a3_steel",
+                "dimensions_verified": True,
+                "features": [{"id": "h", "name": "螺纹孔", "type": "hole", "x": 25, "y": 20,
+                              "diameter": 5.0, "depth": 10, "through": True, "thread_spec": "M6"}]}
+        res = TestClient(app).post("/api/plan", json={
+            "part": part, "machine_id": "mitsubishi_m70_manual", "include_flip_setup": False,
+        }).json()
+        self.assertTrue(res["can_export"])
+        kinds = [o["op_type"] for o in res["operations"]]
+        self.assertIn("chamfer_mill", kinds)
+        self.assertIn("rigid_tap", kinds)
+        self.assertLess(kinds.index("chamfer_mill"), kinds.index("rigid_tap"))
+        ch = next(o for o in res["operations"] if o["op_type"] == "chamfer_mill")
+        self.assertTrue(ch["feature_id"].endswith("__ch"))
+
+
 if __name__ == "__main__":
     unittest.main()

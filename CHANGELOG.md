@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.4.0 — 2026-12-17
+
+### 3D 曲面加工（Beta）
+- 新增 3D 曲面等高开粗 surface_rough（分层扫掉毛坯余料，留精修余量）
+- 新增 waterline 等高（水线）精加工 surface_waterline（marching-squares 等高轮廓）
+- 导入 STL/STEP 后提供 3 种曲面策略的白话选择器 + 「一键推荐：开粗 → 等高精加工」
+- AI 建模也支持 surface_rough / surface_waterline 的 shape 参数
+
+### 后处理与攻丝
+- Haas 开启高速平滑时输出 G187 P3 E0.02（结尾 G187 P1 恢复），不再误用 G05.1
+- 螺纹孔自动在攻丝前加 C 角（防崩牙）
+- 默认刀库补 M4~M12 标准底孔钻头，螺纹流程开箱可用
+
 ## v0.3.3 — 2026-12-17
 
 ### 安全与智能
