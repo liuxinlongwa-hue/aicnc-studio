@@ -1816,6 +1816,7 @@ async def build_part_from_prompt(
             "7.6 贯通槽：用户说「从最左到最右 / 从左边贯通到右边 / 左右通槽」→ slot 的 spec 写 span_axis=\"x\"；「从前边贯通到后边 / 上下通槽」→ span_axis=\"y\"。此时只写 width / depth / span_axis，绝对不要自己填 x、y、length（编译器会自动 x=length_x/2、length=length_x，生成两端开口的完整贯槽多边形 + 贯穿中心线）。普通封闭槽才手填 x,y,length。\n"
             "7.7 多个槽要用 pattern 等距铺开，禁止多个槽同心中：3 条 X 轴贯槽 → pattern={\"kind\":\"linear\",\"count\":3,\"angle_deg\":90,\"spread\":true,\"margin\":8}（沿 Y 方向均布 3 条）；2 条 Y 轴贯槽 → angle_deg:0。span_axis 为 x 时 pattern 的 x 定位自动取工件中心；槽宽没指定可用 6~8mm，深度必须按原话填 depth（「2 毫米深」→ depth:2）。\n"
             "7.8 对已有特征改尺寸/深度一律用 operations 的 update_feature；绝不能整份重吐 part 把既有夹具、毛坯模式、局部圆角或其它特征覆盖丢失（那会让用户觉得模型被复原了）。\n"
+            "7.9 若 part.custom_mesh_positions 存在（已导入 STL/STEP）且用户要求「3D 曲面精加工 / 自由曲面 / 曲面光面」，用 add_parametric 的 spec 增加 {\"shape\":\"surface\"}（生成 surface_finish 特征，球头刀按网格高度场平行行切）。普通平面零件不要添加。\n"
             "8. 正多边形、圆弧槽、S形弯曲槽与阵列【强参数化编译协议，严禁手算坐标】！\n"
             "   - 当需要在现有零件（current_part != null）上新增/修改/删除特征、加阵列、加圆弧槽/弯曲槽、加六角形/星形、改倒角或尺寸时，【优先】在 JSON 顶层返回 `\"operations\": [...]` 原子操作列表（无需重吐整份 `part`，这样绝对不会意外丢掉用户已有圆角、毛坯模式或其他特征！）。\n"
             "   - 支持的原子操作 `op`：\n"

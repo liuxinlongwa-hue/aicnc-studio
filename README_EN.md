@@ -46,6 +46,11 @@ with **A3 / Q235 steel** as the default material.
   - **clarifying questions** when the request is ambiguous
   - **regression guard**: a full-part reply cannot silently drop fixtures, stock mode, local fillets, sketches or features the user did not ask to delete
   - **reasoning effort defaults to high** for DeepSeek (configurable in AI settings)
+  - **AI safety gate**: AI edits are not auto-applied by default; deletes, out-of-range RPM and large parameter jumps require confirmation
+  - **Multi-step Agent (Beta)**: plan → edit → deterministic CAM/safety re-check → fix again, up to 5 rounds; proposals only, apply manually
+- **More controller dialects**: Mitsubishi M60/M70, Mitsubishi ATC, FluidNC, **FANUC 0i-MF, GRBL 1.1**; GRBL expands canned cycles and blocks G41/G43/M06
+- **3D freeform surface finishing (Beta)**: ball-nose parallel finishing from imported STL/STEP height fields
+- **Plain-language G-code guide**: a beginner panel explaining G54/G90/S/F/M03 and tool-change modes
 - **3D solid modeling**: holes, pockets, slots, bosses, contours, chamfers, fillets, text and image engraving, plus a 2D parametric sketch canvas.
 - **Complete CAM**: tool selection, speeds & feeds, helical boring, peck drilling, trochoidal slotting, pocket clearing, arc lead-in/out, anti-witness-mark finishing, G41/G42 cutter compensation.
 - **Line-by-line G-code safety lint**: travel limits, unsafe G00 moves inside the part, spindle on/off, Mitsubishi decimal-point rule, G41/G42 pairing, fixture exclusion zones, controller-specific syntax.
@@ -121,6 +126,8 @@ docs/                           review report, screenshots, architecture notes
 
 - [Review report (Chinese, with fix log)](docs/接手审阅报告.md)
 - [AI control architecture & framework selection](docs/AI_ARCHITECTURE.md)
+- [Structure review](docs/STRUCTURE_REVIEW.md)
+- [Maturity roadmap](docs/MATURITY_ROADMAP.md)
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Code of Conduct](CODE_OF_CONDUCT.md)
 
 ## License

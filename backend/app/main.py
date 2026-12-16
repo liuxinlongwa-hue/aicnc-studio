@@ -13,6 +13,8 @@ from pydantic import BaseModel
 
 from app.data.presets import DEFAULT_BLANK_PART, DEFAULT_TOOLS, MACHINES, MATERIALS
 from app.models.schemas import (
+    AgentPlanRequest,
+    AgentPlanResponse,
     AIOptimizeParamsRequest,
     AIOptimizeParamsResponse,
     AIProviderConfig,
@@ -40,6 +42,7 @@ from app.services.ai_service import (
     review_and_modify_features,
     test_ai_connection,
 )
+from app.services.agent_service import run_process_agent
 from app.services.cam_engine import (
     apply_machine_override,
     describe_origin,
@@ -385,6 +388,30 @@ async def ai_review_features(req: FeatureReviewRequest):
 @app.get("/api/ai/status")
 def ai_status():
     return get_ai_status_summary()
+
+
+@app.post("/api/ai/agent-plan", response_model=AgentPlanResponse)
+async def ai_agent_plan(req: AgentPlanRequest):
+    """多步自主工艺 Agent：计划→执行→CAM 安检复核→再修，返回候选方案（需用户确认后应用）。"""
+    base_machine = (
+        req.custom_machine
+        if req.custom_machine is not None
+        else MACHINES.get(req.machine_id, MACHINES["mitsubishi_m70_manual"])
+    )
+    machine = apply_machine_override(base_machine, req.machine_override)
+    material = MATERIALS.get(req.part.material_id, MATERIALS["a3_steel"])
+    tools = req.tools if req.tools else DEFAULT_TOOLS
+    return await run_process_agent(
+        goal=req.goal,
+        part=req.part,
+        machine=machine,
+        material=material,
+        tools=tools,
+        overrides=req.overrides,
+        cut_aggressiveness=req.cut_aggressiveness,
+        ai_config=req.ai_config,
+        max_rounds=req.max_rounds,
+    )
 
 
 @app.post("/api/ai/test", response_model=AITestResponse)

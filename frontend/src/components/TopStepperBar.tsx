@@ -1,5 +1,6 @@
 import React, { useRef } from 'react';
 import {
+  Bot,
   Box,
   Cpu,
   Download,
@@ -59,6 +60,7 @@ interface TopStepperBarProps {
   onRedo?: () => void;
   onOpenTools: () => void;
   onOpenAI: () => void;
+  onOpenAgent?: () => void;
   onStartTour: () => void;
 }
 
@@ -86,6 +88,7 @@ export const TopStepperBar: React.FC<TopStepperBarProps> = React.memo(({
   onRedo,
   onOpenTools,
   onOpenAI,
+  onOpenAgent,
   onStartTour,
 }) => {
   const projectFileRef = useRef<HTMLInputElement | null>(null);
@@ -277,6 +280,18 @@ export const TopStepperBar: React.FC<TopStepperBarProps> = React.memo(({
             }`}
           />
         </button>
+
+        {onOpenAgent && (
+          <button
+            type="button"
+            onClick={onOpenAgent}
+            title="AI 多步工艺 Agent：计划→执行→CAM 安检复核→再修正；结果必须你手动应用"
+            className="h-7 px-2.5 rounded bg-[#232832] hover:bg-[#2c3340] border border-[#323947] text-[11px] font-medium text-slate-200 inline-flex items-center gap-1.5 transition-colors"
+          >
+            <Bot className="w-3 h-3 text-emerald-400" />
+            <span className="hidden lg:inline">AI Agent</span>
+          </button>
+        )}
 
         <button
           type="button"

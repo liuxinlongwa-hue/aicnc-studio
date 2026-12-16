@@ -78,7 +78,7 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
   onReviewOrModify,
   reviewResult,
   applied = false,
-  autoApplyAI = true,
+  autoApplyAI = false,
   onToggleAutoApplyAI,
   loading,
   onApplyPatches,

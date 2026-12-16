@@ -15,6 +15,7 @@ FeatureType = Literal[
     "fillet_edge",
     "engrave_text",
     "engrave_image",
+    "surface_finish",
 ]
 SketchEntityKind = Literal["centerline", "line", "arc", "rect", "circle", "slot", "polygon"]
 HoleStrategy = Literal["auto", "peck_drill", "helical_bore"]
@@ -24,7 +25,7 @@ EngraveMode = Literal["line_trace", "relief_raster"]
 StockShape = Literal["rectangular", "cylindrical", "l_shaped", "irregular_cast"]
 PartShape = Literal["rectangular", "circular", "l_shaped", "clamp_profile", "freeform"]
 ToolType = Literal["face_mill", "end_mill", "drill", "center_drill", "chamfer_mill", "v_bit", "ball_mill"]
-ControllerType = Literal["mitsubishi_m60_m70", "fluidnc", "mitsubishi_atc"]
+ControllerType = Literal["mitsubishi_m60_m70", "fluidnc", "mitsubishi_atc", "fanuc", "grbl"]
 SpindleType = Literal["industrial_bt", "servo_spindle", "high_speed_router"]
 CoolantMode = Literal["flood", "mql_mist", "dry_air"]
 SpindleDirection = Literal["M03", "M04"]
@@ -330,6 +331,7 @@ class OperationPlan(BaseModel):
         "thread_mill",
         "engrave_text",
         "engrave_image",
+        "surface_finish",
     ]
     op_label: str
     strategy_desc: str
@@ -608,3 +610,41 @@ class AISketchAssistResponse(BaseModel):
     part: PartModel
     undo_steps: int = 0
     redo_steps: int = 0
+
+
+class AgentStep(BaseModel):
+    """多步自主 Agent 的一轮记录。"""
+
+    index: int
+    title: str
+    detail: str = ""
+    actions: int = 0
+    can_export: Optional[bool] = None
+    status: Severity = "ok"
+
+
+class AgentPlanRequest(BaseModel):
+    goal: str
+    part: PartModel
+    machine_id: str = "mitsubishi_m70_manual"
+    custom_machine: Optional[MachineProfile] = None
+    machine_override: Optional[MachineOverride] = None
+    tools: list[ToolItem] = Field(default_factory=list)
+    overrides: list[OperationOverride] = Field(default_factory=list)
+    cut_aggressiveness: CutAggressiveness = "conservative"
+    ai_config: Optional[AIProviderConfig] = None
+    max_rounds: int = 3
+
+
+class AgentPlanResponse(BaseModel):
+    used_live_ai: bool
+    provider_label: str
+    summary: str
+    goal: str = ""
+    steps: list[AgentStep] = Field(default_factory=list)
+    part: PartModel
+    overrides: list[OperationOverride] = Field(default_factory=list)
+    can_export: bool = False
+    remaining_errors: list[str] = Field(default_factory=list)
+    question: str = ""
+    rounds: int = 0

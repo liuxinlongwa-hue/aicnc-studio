@@ -1271,6 +1271,38 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
               ))}
             </div>
           )}
+          {part.custom_mesh_positions && part.custom_mesh_positions.length >= 9 &&
+            !part.features.some((f) => f.type === 'surface_finish') && (
+              <button
+                type="button"
+                onClick={() => {
+                  const sf: FeatureItem = {
+                    id: 'f_surface_finish_' + Date.now().toString().slice(-4),
+                    name: '3D 自由曲面精加工（平行行切 Beta）',
+                    type: 'surface_finish',
+                    x: part.length_x / 2,
+                    y: part.width_y / 2,
+                    length: part.length_x,
+                    width: part.width_y,
+                    depth: part.thickness_z,
+                    through: false,
+                    corner_radius: 0,
+                    hole_strategy: 'auto',
+                    wall_finish_allowance: 0,
+                    floor_finish_allowance: 0,
+                    chamfer: 0,
+                    enabled: true,
+                    notes: '基于导入的 STL/STEP 三角网格高度场做平行行切；球头刀尖贴面近似，仅适合单值顶面',
+                  };
+                  onChangePart({ ...part, features: [...part.features, sf] }, '添加 3D 自由曲面精加工（Beta）');
+                  onSelectFeature(sf.id);
+                }}
+                className="w-full h-7 rounded-md border border-violet-300 bg-violet-50 hover:bg-violet-100 text-violet-800 text-[11px] font-medium"
+              >
+                + 添加 3D 自由曲面精加工（Beta · 球头平行行切）
+              </button>
+            )}
+
         </div>
       )}
 

@@ -11,6 +11,7 @@ import {
   reviewFeaturesWithAI,
 } from './api/client';
 import type {
+  AgentPlanResponse,
   AIChatMessage,
   AIChatTurn,
   AIOptimizeParamsResponse,
@@ -44,9 +45,11 @@ import { Step3ProcessTools } from './components/Step3ProcessTools';
 import { Step4SimulateCheck } from './components/Step4SimulateCheck';
 import { Step5Export } from './components/Step5Export';
 import { AISettingsDialog } from './components/AISettingsDialog';
+import { AIAgentDialog } from './components/AIAgentDialog';
 import { ToolLibraryDialog } from './components/ToolLibraryDialog';
 import { startOnboardingTour } from './components/OnboardingTour';
 import { syncSketchesWithFeatures } from './utils/sketchGeometry';
+import { assessPatchRisk } from './utils/aiGuard';
 
 const DEFAULT_AI_CONFIG: AIProviderConfig = {
   provider: 'deepseek',
@@ -287,7 +290,15 @@ function loadSavedWorkspace(): SavedWorkspace | null {
     const raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as SavedWorkspace;
-    if (parsed && typeof parsed === 'object') return parsed;
+    if (parsed && typeof parsed === 'object') {
+      // 一次性迁移：旧版默认 autoApplyAI=true，现在必须默认关闭（需要用户明确同意）
+      const gateKey = 'aicnc_ai_gate_v1';
+      if (localStorage.getItem(gateKey) !== '1') {
+        parsed.autoApplyAI = false;
+        localStorage.setItem(gateKey, '1');
+      }
+      return parsed;
+    }
   } catch {
     // ignore storage errors
   }
@@ -336,7 +347,7 @@ export default function App() {
 
   const [aiMessages, setAiMessages] = useState<AIChatMessage[]>(() => initialSaved?.aiMessages ?? []);
   const [recentActions, setRecentActions] = useState<string[]>(() => initialSaved?.recentActions ?? []);
-  const [autoApplyAI, setAutoApplyAI] = useState<boolean>(() => initialSaved?.autoApplyAI ?? true);
+  const [autoApplyAI, setAutoApplyAI] = useState<boolean>(() => initialSaved?.autoApplyAI ?? false);
   const aiMessagesRef = useRef<AIChatMessage[]>(aiMessages);
   aiMessagesRef.current = aiMessages;
   const recentActionsRef = useRef<string[]>(recentActions);
@@ -441,6 +452,7 @@ export default function App() {
   const [aiParamResult, setAiParamResult] = useState<AIOptimizeParamsResponse | null>(null);
 
   const [aiDialogOpen, setAiDialogOpen] = useState(false);
+  const [agentDialogOpen, setAgentDialogOpen] = useState(false);
   const [toolDialogOpen, setToolDialogOpen] = useState(false);
   const [safetyPopoverOpen, setSafetyPopoverOpen] = useState(false);
   const [sketchMode, setSketchMode] = useState(false);
@@ -1254,7 +1266,8 @@ export default function App() {
         return;
       }
 
-      if (mode === 'modify' && autoApplyAI && res.patches.length > 0) {
+      const patchRisk = assessPatchRisk(res.patches, part, plan);
+      if (mode === 'modify' && autoApplyAI && res.patches.length > 0 && patchRisk.level !== 'high') {
         const compact = res.patches.slice(0, 2).map(formatPatchCompact).join(' · ');
         const deletedIds = new Set(
           res.patches.filter((p) => p.target_scope === 'delete_feature').map((p) => p.feature_id),
@@ -1287,7 +1300,10 @@ export default function App() {
         setAiReviewApplied(false);
         appendAIMessage({
           role: 'assistant',
-          text: res.summary,
+          text:
+            patchRisk.level === 'high'
+              ? `${res.summary}（高风险：已暂停自动应用，请确认）`
+              : res.summary,
           provider: res.provider_label,
           channel: 'selection',
         });
@@ -1315,6 +1331,17 @@ export default function App() {
 
   const handleApplyPatches = (patches: FeaturePatch[]) => {
     if (!part || patches.length === 0) return;
+    const risk = assessPatchRisk(patches, part, plan);
+    if (risk.level === 'high') {
+      const ok = window.confirm(
+        'AI 修改需要人工确认（高风险）\n\n' +
+          risk.reasons.map((r) => '· ' + r).join('\n') +
+          '\n\n确定应用这 ' +
+          patches.length +
+          ' 条修改吗？',
+      );
+      if (!ok) return;
+    }
     const compact = patches.slice(0, 2).map(formatPatchCompact).join(' · ');
     const deletedIds = new Set(
       patches.filter((p) => p.target_scope === 'delete_feature').map((p) => p.feature_id),
@@ -1332,6 +1359,16 @@ export default function App() {
     }
     setAiReviewApplied(true);
     showGlobalToast(`已生效：${compact}`);
+  };
+
+  const handleApplyAgentResult = (res: AgentPlanResponse) => {
+    updatePartWithHistory(res.part, `AI Agent 方案：${res.summary.slice(0, 24)}`);
+    setOverrides(res.overrides);
+    setSelectedFeatureIds([]);
+    setSelectedGeomRefs([]);
+    setAiReviewResult(null);
+    setAgentDialogOpen(false);
+    showGlobalToast(`已应用 AI Agent 方案（${res.rounds} 轮）`);
   };
 
   // 3D 主工作区全套快捷键（支持 Windows Ctrl 与 macOS ⌘ Command + Z/Y/A/C/V/X/D/Del/Esc）
@@ -1824,6 +1861,7 @@ export default function App() {
         onRedo={handleRedoPart}
         onOpenTools={() => setToolDialogOpen(true)}
         onOpenAI={() => setAiDialogOpen(true)}
+        onOpenAgent={() => setAgentDialogOpen(true)}
         onStartTour={launchTour}
       />
 
@@ -2399,6 +2437,19 @@ export default function App() {
         serverAIStatus={serverAIStatus}
         onClose={() => setAiDialogOpen(false)}
         onSave={handleSaveAIConfig}
+      />
+      <AIAgentDialog
+        open={agentDialogOpen}
+        onClose={() => setAgentDialogOpen(false)}
+        part={part}
+        machineId={machineId}
+        customMachine={customMachines.find((m) => m.id === machineId) ?? null}
+        machineOverride={machineOverride}
+        tools={tools}
+        overrides={overrides}
+        cutAggressiveness={cutAggressiveness}
+        aiConfig={aiConfig}
+        onApply={handleApplyAgentResult}
       />
       <ToolLibraryDialog
         open={toolDialogOpen}

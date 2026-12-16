@@ -432,6 +432,22 @@ def compile_parametric_spec(
     top_fillet = max(0.0, float(spec.get("top_fillet", 0.0)))
     notes = str(spec.get("notes") or "由参数化 CAD 几何内核精确编译")
 
+    if shape in ("surface", "surface_finish", "3d_surface"):
+        return [
+            FeatureItem(
+                id=f"{id_prefix}_surf_1",
+                name=base_name or "3D 自由曲面精加工",
+                type="surface_finish",
+                x=round(lx / 2.0, 2),
+                y=round(ly / 2.0, 2),
+                length=round(lx, 2),
+                width=round(ly, 2),
+                depth=round(lz, 2),
+                enabled=True,
+                notes=notes or "对导入的 STL/STEP 三角网格做高度场平行行切（3D 曲面精修 Beta）",
+            )
+        ]
+
     # 1) 弯曲圆弧槽 (arc_slot)
     if shape in ("arc_slot", "curved_arc", "arc"):
         cx = float(spec.get("cx", spec.get("x", lx / 2.0)))

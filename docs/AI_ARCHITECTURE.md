@@ -82,3 +82,6 @@ PydanticAI 文档 <https://ai.pydantic.dev/> ，
 - 复杂自由曲面/装配 STEP 只能提取 2.5D 可加工特征，不做五轴/曲面造型。
 - 目前没有多步自动规划器（思考—调用工具—再思考循环）；仍是单轮 JSON + 确定性流水线。
 - 上传目前只支持 STEP/STP/STL 与图片，尚不支持 IGES 的完整拓扑提取。
+
+
+参见：[可直接移植的 AI 开源项目调研](AI_MODULE_OPTIONS.md)

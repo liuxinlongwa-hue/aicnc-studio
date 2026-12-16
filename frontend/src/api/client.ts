@@ -1,4 +1,5 @@
 import type {
+  AgentPlanResponse,
   AIChatTurn,
   AIOptimizeParamsResponse,
   AIProviderConfig,
@@ -20,6 +21,26 @@ import type {
   ToolChangeMode,
   ToolItem,
 } from '../types/cnc';
+
+
+export function runAiAgent(payload: {
+  goal: string;
+  part: PartModel;
+  machine_id: string;
+  custom_machine?: MachineProfile | null;
+  machine_override?: MachineOverride | null;
+  tools: ToolItem[];
+  overrides: OperationOverride[];
+  cut_aggressiveness: CutAggressiveness;
+  ai_config: AIProviderConfig;
+  max_rounds?: number;
+}): Promise<AgentPlanResponse> {
+  return requestJson<AgentPlanResponse>(`${API_BASE}/ai/agent-plan`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
 
 const API_BASE = '/api';
 

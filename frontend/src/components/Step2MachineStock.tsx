@@ -98,8 +98,8 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
 
   const handleSaveNewMachine = () => {
     if (!onAddCustomMachine) return;
-    const isDesktop = newMachCtrl === 'fluidnc' || newMachKw < 2.5;
-    const isAtc = newMachCtrl === 'mitsubishi_atc';
+    const isDesktop = newMachCtrl === 'fluidnc' || newMachCtrl === 'grbl' || newMachKw < 2.5;
+    const isAtc = newMachCtrl === 'mitsubishi_atc' || newMachCtrl === 'fanuc';
     const spindleType: SpindleType = !isDesktop
       ? 'industrial_bt'
       : newMachRpm >= 12000
@@ -123,7 +123,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
       rigidity_factor: !isDesktop ? 0.9 : spindleType === 'servo_spindle' ? 0.45 : 0.28,
       has_flood_coolant: !isDesktop,
       coolant_mode: isDesktop ? 'mql_mist' : 'flood',
-      supports_canned_cycles: newMachCtrl !== 'fluidnc',
+      supports_canned_cycles: newMachCtrl !== 'fluidnc' && newMachCtrl !== 'grbl',
       max_rapid_mm_min: isDesktop ? 6000 : 20000,
       description: '用户自定义保存的机床配置，可随时微调功率、行程、刚性与手感倍率。',
       novice_tip: isAtc
@@ -209,7 +209,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                   onChange={(e) => {
                     const c = e.target.value as ControllerType;
                     setNewMachCtrl(c);
-                    if (c === 'fluidnc') {
+                    if (c === 'fluidnc' || c === 'grbl') {
                       setNewMachKw(0.75);
                       setNewMachRpm(4500);
                     } else {
@@ -219,9 +219,11 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                   }}
                   className="mt-0.5 w-full h-7 px-1.5 rounded border border-slate-300 bg-white text-xs"
                 >
-                  <option value="fluidnc">FluidNC / GRBL（桌面机）</option>
+                  <option value="fluidnc">FluidNC（ESP32 桌面机）</option>
+                  <option value="grbl">GRBL 1.1（Arduino 桌面机）</option>
                   <option value="mitsubishi_m60_m70">三菱 M60/M70（无刀库）</option>
                   <option value="mitsubishi_atc">三菱 M70/M80（带刀库 ATC）</option>
+                  <option value="fanuc">FANUC 0i-MF（带刀库 ATC）</option>
                 </select>
               </label>
             </div>

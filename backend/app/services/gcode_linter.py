@@ -123,7 +123,7 @@ def lint_gcode_and_plan(
     for gf in gcode_files:
         total_lines += gf.line_count
         size_kb = len(gf.content.encode("utf-8")) / 1024.0
-        if machine.controller != "fluidnc" and size_kb > 240.0:
+        if machine.controller not in ("fluidnc", "grbl") and size_kb > 240.0:
             large_m60_files.append(f"{gf.filename} ({size_kb:.0f}KB)")
 
         motion = "G00"
@@ -143,7 +143,7 @@ def lint_gcode_and_plan(
                 continue
 
             # 三菱 M60 强制小数点检查（跳过 G28 回零中的 Z0. 已带点，以及行号 N）
-            if machine.controller != "fluidnc":
+            if machine.controller not in ("fluidnc", "grbl"):
                 clean_no_n = re.sub(r"^N\d+\s+", "", clean)
                 if not clean_no_n.startswith("G05.1") and _COORD_MISSING_DOT_RE.search(clean_no_n):
                     missing_dot_hits.append(f"{gf.filename}:{line_no} ({clean_no_n[:30]})")
@@ -155,7 +155,7 @@ def lint_gcode_and_plan(
             line_g_codes = [f"G{int(float(val)):02d}" for k, val in words if k == "G"]
             line_m_codes = [f"M{int(float(val)):02d}" for k, val in words if k == "M"]
 
-            if machine.controller == "fluidnc":
+            if machine.controller in ("fluidnc", "grbl"):
                 for bad in ("G41", "G42", "G43", "G81", "G83", "G73", "G84", "M06"):
                     if bad in line_g_codes or bad in line_m_codes:
                         unsupported_codes.append(f"{gf.filename}:{line_no} 含 {bad}")
@@ -279,7 +279,7 @@ def lint_gcode_and_plan(
                 status="warn" if large_m60_files else "ok",
                 detail=(
                     f"FluidNC 语法干净（已展开 G83 啄钻、无 G41/G43 非法码）。{arc_note}"
-                    if machine.controller == "fluidnc"
+                    if machine.controller in ("fluidnc", "grbl")
                     else f"全部坐标强制带小数点（防 M60 误读）、G41/G42 与 G40 成对校验通过。{arc_note}{mem_warn}"
                 ),
             )

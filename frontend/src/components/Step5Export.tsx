@@ -97,6 +97,52 @@ export const Step5Export: React.FC<Step5ExportProps> = ({
         </div>
       )}
 
+      <details className="rounded-md border border-sky-200 bg-sky-50/80 px-2.5 py-2 text-[11px] text-sky-900">
+        <summary className="cursor-pointer font-semibold">📘 后处理白话说明（小白必读：这些 G 代码什么意思）</summary>
+        <div className="mt-1.5 space-y-1 leading-relaxed">
+          <div>
+            程序头部 <b>G54</b>=用你设的工件零点，<b>G90</b>=绝对坐标，<b>G17</b>=XY 平面，
+            <b>G40/G49</b>=取消旧刀补/刀长补，<b>G91 G28 Z0.</b>=Z 轴先回机械零点。
+          </div>
+          <div>
+            <b>S</b>=主轴转速(rpm)，<b>F</b>=进给速度(mm/min)；<b>M03</b>=主轴正转，<b>M05</b>=停，
+            <b>M08</b>=开冷却，<b>M30</b>=程序结束；<b>G00</b>=空走快移，<b>G01</b>=切削进给。
+          </div>
+          {plan.machine.has_atc ? (
+            <div>
+              你的机床带刀库 ATC：换刀由 <b>Txx M06</b> 自动执行，<b>G43 Hxx</b> 读取该刀刀长补——
+              上机前务必在机床里对好每把刀的 H 号。
+            </div>
+          ) : (
+            <div>
+              你的机床无刀库：本方案按刀拆成 <b>{files.length}</b> 个 .nc 文件。每换一把刀只需重新对一次
+              <b> Z0</b>（顶面），不需要懂 H 刀长补。
+            </div>
+          )}
+          {plan.machine.controller === 'fluidnc' || plan.machine.controller === 'grbl' ? (
+            <div>
+              当前控制器为 {plan.machine.short_name}：已自动把固定循环 <b>G81/G83</b> 展开为逐段
+              <b> G00/G01</b> 啄钻，并禁用不支持的 <b>G41/G43/M06</b>，照文件跑即可。
+            </div>
+          ) : (
+            <div>
+              当前控制器为 {plan.machine.short_name}：坐标强制带小数点，支持固定循环/刀补，
+              换刀前请确认 <b>H 刀长补</b>与 <b>T 号</b>一一对应。
+            </div>
+          )}
+          <div>
+            {useArcs
+              ? '已开启 G02/G03 圆弧插补：走圆更顺滑，程序更短。'
+              : '已关闭圆弧插补：全部用 G01 直线逼近，程序更长但老控制器兼容性最好。'}
+            {useHsmSmoothing ? ' 已开启高速前瞻平滑（G05.1 Q1）：减少圆角震纹。' : ''}
+          </div>
+          <div className="text-sky-800/80">
+            上机 6 步：装夹 → 对刀/对 Z0 → 分中 → 传入 .nc（DNC/CF 卡/U盘）→ 空跑手放急停旁 →
+            把进给倍率打到 30~50% 试切第一刀。
+          </div>
+        </div>
+      </details>
+
       {/* 工业后处理与异形毛坯装夹辅助选项 */}
       <div className="rounded-md border border-[#d5dce6] bg-white p-2.5 space-y-2 text-xs">
         <div className="text-[11px] font-semibold text-slate-800">后处理与异形装夹辅助</div>
@@ -133,7 +179,7 @@ export const Step5Export: React.FC<Step5ExportProps> = ({
             <span>生成第二序翻面程序（99_OP2_FLIP 飞平底面余量）</span>
           </label>
 
-          {plan.machine.controller !== 'fluidnc' && (
+          {(plan.machine.controller === 'mitsubishi_m60_m70' || plan.machine.controller === 'mitsubishi_atc' || plan.machine.controller === 'fanuc') && (
             <>
               <label
                 className="flex items-start gap-2 cursor-pointer text-[11px] text-slate-700"
@@ -155,7 +201,7 @@ export const Step5Export: React.FC<Step5ExportProps> = ({
                   checked={useLineNumbers}
                   onChange={(e) => onChangeUseLineNumbers(e.target.checked)}
                 />
-                <span>输出三菱 M60/M70 顺序行号（N10 N20 ...）</span>
+                  <span>输出顺序行号（N10 N20 ...，三菱/FANUC 兼容）</span>
               </label>
             </>
           )}
@@ -169,8 +215,8 @@ export const Step5Export: React.FC<Step5ExportProps> = ({
               工件装夹偏角补偿 (°)
             </div>
             <div className="text-[10px] text-slate-500">
-              {plan.machine.controller === 'fluidnc'
-                ? 'FluidNC 自动预旋转全部刀路坐标'
+              {plan.machine.controller === 'fluidnc' || plan.machine.controller === 'grbl'
+                ? 'FluidNC / GRBL 自动预旋转全部刀路坐标'
                 : '三菱自动插入 G68 X0. Y0. R 坐标系旋转'}
             </div>
           </div>

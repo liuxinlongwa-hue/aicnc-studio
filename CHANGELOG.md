@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.3.0 — 2026-12-17
+
+### AI 安全门槛与自主 Agent
+- 默认关闭 AI 自动应用（一次迁移旧默认 true）；删除特征/超机床 rpm/大幅改参数升级为高风险，需浏览器确认
+- 新增 /api/ai/agent-plan 多步自主工艺 Agent：每轮执行操作→CAM/安检复核→反馈修复（最多 5 轮），只返回候选，需手动应用
+- 新增 AIAgentDialog 弹窗（目标、轮数、执行轨迹、候选应用）和顶部 AI Agent 入口
+
+### 多机床 / 3D 曲面 / 小白说明
+- 新增 FANUC 0i-MF 与 GRBL 1.1 预设及控制器方言；GRBL 自动展开固定循环、禁用 G41/G43/M06
+- 新增 3D 自由曲面精加工（Beta）：surface_finish + 网格高度场平行行切 + 导入页一键添加 + AI shape=surface
+- Step5 增加后处理白话说明：G54/G90/S/F/M03/M08 含义、ATC/无刀库差异、6步上机流程
+- 文档：项目结构审计 docs/STRUCTURE_REVIEW.md、成熟度路线图 docs/MATURITY_ROADMAP.md
+
 ## v0.2.0 — 2026-12-17
 
 ### 接受审阅后的安全加固

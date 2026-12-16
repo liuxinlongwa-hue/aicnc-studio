@@ -523,6 +523,17 @@ def _select_tool_for_feature(
             return chosen, "face_mill", status, msgs
         return None, "face_mill", "error", ["刀库缺少已启用的涂层立铣刀或面铣刀盘。"]
 
+    if feature.type == "surface_finish":
+        balls = [t for t in steel_tools if t.type == "ball_mill"]
+        if not balls:
+            balls = [t for t in steel_tools if t.type == "end_mill" and t.diameter <= 6.0]
+        if not balls:
+            return None, "surface_finish", "error", ["3D 曲面精加工需要一把已启用的球头刀（T7 / T9）或 ≤Ø6 小球铣刀。"]
+        chosen = min(balls, key=lambda t: t.diameter)
+        if chosen.type != "ball_mill":
+            msgs.append("刀库无球头刀，已改用小球铣刀近似；自由曲面质量会受限，建议启用 T7/T9。")
+        return chosen, "surface_finish", "ok", msgs + [f"3D 自由曲面精加工：球头刀 Ø{chosen.diameter:g} 按网格高度场做平行行切。"]
+
     if feature.type == "hole":
         hole_d = feature.diameter or 8.0
         req_strategy = override.hole_strategy if (override and override.hole_strategy) else feature.hole_strategy
@@ -875,6 +886,54 @@ def _lower_intra_op_retracts(segs: list[ToolpathSegment], safe_z: float, clear_z
                 n.z1 = clear_z
 
 
+def _surface_heightfield(part: PartModel, step: float):
+    """把导入的三角网格 (custom_mesh_positions) 投影成顶部高度场，用于 3D 自由曲面精加工。
+
+    返回 (xs, ys, h) 或 None；h[j,i] 为该 (x,y) 的顶面 Z（未覆盖处为 -1e9）。
+    只做 Z 向高度场近似：适合 3D 打印件/自由曲面岛台等单值顶面，不适合倒扣/多值曲面。
+    """
+    import numpy as np
+
+    vals = part.custom_mesh_positions or []
+    if len(vals) < 9:
+        return None
+    arr = np.asarray(vals[: len(vals) // 9 * 9], dtype=float).reshape(-1, 3, 3)
+    lx, ly = max(part.length_x, 1e-3), max(part.width_y, 1e-3)
+    step = max(0.15, float(step))
+    nx = max(2, min(420, int(round(lx / step)) + 1))
+    ny = max(2, min(420, int(round(ly / step)) + 1))
+    xs = np.linspace(0.0, lx, nx)
+    ys = np.linspace(0.0, ly, ny)
+    h = np.full((ny, nx), -1e9, dtype=float)
+    for t in arr:
+        x1, y1, z1 = t[0]
+        x2, y2, z2 = t[1]
+        x3, y3, z3 = t[2]
+        xmin, xmax = min(x1, x2, x3), max(x1, x2, x3)
+        ymin, ymax = min(y1, y2, y3), max(y1, y2, y3)
+        ix0 = max(0, int(np.searchsorted(xs, xmin, side="left")) - 1)
+        ix1 = min(nx, int(np.searchsorted(xs, xmax, side="right")) + 1)
+        iy0 = max(0, int(np.searchsorted(ys, ymin, side="left")) - 1)
+        iy1 = min(ny, int(np.searchsorted(ys, ymax, side="right")) + 1)
+        if ix1 <= ix0 or iy1 <= iy0:
+            continue
+        denom = (y2 - y3) * (x1 - x3) + (x3 - x2) * (y1 - y3)
+        if abs(denom) < 1e-12:
+            continue
+        X = xs[ix0:ix1][None, :]
+        Y = ys[iy0:iy1][:, None]
+        a = ((y2 - y3) * (X - x3) + (x3 - x2) * (Y - y3)) / denom
+        b = ((y3 - y1) * (X - x3) + (x1 - x3) * (Y - y3)) / denom
+        c = 1.0 - a - b
+        mask = (a >= -1e-6) & (b >= -1e-6) & (c >= -1e-6)
+        if not mask.any():
+            continue
+        z = a * z1 + b * z2 + c * z3
+        sub = h[iy0:iy1, ix0:ix1]
+        np.maximum(sub, np.where(mask, z, -1e9), out=sub)
+    return xs, ys, h
+
+
 def _build_operation_toolpath(
     op: OperationPlan,
     feature: FeatureItem,
@@ -957,6 +1016,44 @@ def _build_operation_toolpath(
         z_mid = (z1 + z2) / 2.0
         add_seg(kind, (cx + rad, cy, z1), (cx - rad, cy, z_mid), i_off=-rad, j_off=0.0, feed=feed, pass_role=pass_role)
         add_seg(kind, (cx - rad, cy, z_mid), (cx + rad, cy, z2), i_off=rad, j_off=0.0, feed=feed, pass_role=pass_role)
+
+    if op.op_type == "surface_finish":
+        # 3D 自由曲面精加工（Beta）：对导入 STL/STEP 网格的顶面高度场做平行行切。
+        # 仅支持单值顶面（不允许倒扣）；球头刀尖贴面近似，适合 3D 打印件/自由曲面精修。
+        if not part.custom_mesh_positions or len(part.custom_mesh_positions) < 9:
+            return segs
+        step = max(0.25, min(0.8, op.step_over, max(0.25, d * 0.35)))
+        hf = _surface_heightfield(part, step)
+        if hf is None:
+            return segs
+        xs, ys, h = hf
+        prev = (start_xy[0], start_xy[1], safe_z)
+        for j in range(len(ys)):
+            row = h[j]
+            good = row > -1e8
+            i = 0
+            while i < len(xs):
+                if not good[i]:
+                    i += 1
+                    continue
+                i0 = i
+                while i < len(xs) and good[i]:
+                    i += 1
+                i1 = i - 1
+                if i1 - i0 < 1:
+                    continue
+                rng = range(i0, i1 + 1) if j % 2 == 0 else range(i1, i0 - 1, -1)
+                p0 = (float(xs[rng[0]]), float(ys[j]), float(row[rng[0]]))
+                add_seg("rapid", (prev[0], prev[1], safe_z), (p0[0], p0[1], safe_z))
+                add_seg("plunge", (p0[0], p0[1], safe_z), p0, feed=op.feed_z, pass_role="lead_in")
+                prev = p0
+                for k in rng[1:]:
+                    cur = (float(xs[k]), float(ys[j]), float(row[k]))
+                    add_seg("cut", prev, cur, feed=op.feed_xy, pass_role="finish")
+                    prev = cur
+                add_seg("rapid", prev, (prev[0], prev[1], safe_z))
+                prev = (prev[0], prev[1], safe_z)
+        return segs
 
     if op.op_type == "face_mill":
         # 工业级飞面工艺（绝不直接扎进金属！）：
@@ -2245,6 +2342,7 @@ def generate_operations_and_toolpaths(
         "fillet_edge": 8,
         "engrave_text": 9,
         "engrave_image": 10,
+        "surface_finish": 11,
     }
     # 工艺工序最优排序：先按工艺优先级分组（飞面→孔→型腔→槽→外轮廓→倒角/倒圆→雕刻），
     # 并自动为带 chamfer / top_fillet 的孔与外边派生 90° 倒斜角 / 球头 3D 倒圆角工序！
@@ -2331,6 +2429,7 @@ def generate_operations_and_toolpaths(
         "fillet_edge": 5,
         "engrave_text": 6,
         "engrave_image": 6,
+        "surface_finish": 5.5,
     }
     shared_end_mill = (
         _choose_shared_end_mill(raw_active, tools, machine, material)
@@ -2391,6 +2490,7 @@ def generate_operations_and_toolpaths(
         "thread_mill": "单牙螺纹铣刀 G03 螺旋铣牙",
         "engrave_text": "顶面矢量刻字雕刻",
         "engrave_image": "图片线稿 / 3D浮雕雕刻",
+        "surface_finish": "3D 自由曲面精加工（平行行切）",
     }
 
     # 国标公制粗牙螺纹表：规格 -> (大径 major_mm, 底孔径 drill_mm, 螺距 pitch_mm)
@@ -2433,7 +2533,7 @@ def generate_operations_and_toolpaths(
         spring_p = ov.spring_pass if (ov and ov.spring_pass is not None) else feat.spring_pass
         req_comp = ov.use_cutter_comp if (ov and ov.use_cutter_comp is not None) else feat.use_cutter_comp
         # FluidNC 不支持 G41/G42 刀补，仅在工业控制器上启用
-        eff_comp = bool(req_comp and machine.controller != "fluidnc" and op_type in ("pocket_adaptive", "slot_trochoidal", "contour_finish"))
+        eff_comp = bool(req_comp and machine.controller not in ("fluidnc", "grbl") and op_type in ("pocket_adaptive", "slot_trochoidal", "contour_finish"))
 
         if tool is None:
             operations.append(
@@ -2481,6 +2581,8 @@ def generate_operations_and_toolpaths(
             max_depth=(feat.depth if feat.type in ("hole", "pocket", "slot", "boss") else None),
             feed_scale=feed_scale,
         )
+        if op_type == "surface_finish":
+            step_over = round(min(step_over, max(0.25, tool.diameter * 0.35)), 2)
         drill_mode, peck_q = "", 0.0
         if is_drill:
             drill_depth = (feat.depth or 0.0) + (1.2 if feat.through else 0.0)
@@ -2560,6 +2662,7 @@ def generate_operations_and_toolpaths(
             "fillet_mill": f"球头刀 3D 等高多层扫掠圆弧 R{feat.top_fillet or part.top_fillet or 2.0:g}（大批量也可用同规格内R成型刀一刀成型）{sp_txt}",
             "engrave_text": f"高转速 S{rpm} / 单层刻深 {step_down}mm 雕刻「{feat.engrave_text}」",
             "engrave_image": f"高转速 S{rpm} {'3D灰度浮雕扫描' if feat.engrave_mode == 'relief_raster' else '线稿阴刻轮廓'}（总深 {feat.depth:g}mm）",
+            "surface_finish": f"3D 自由曲面平行行切（球头刀 Ø{tool.diameter:g}，行距 ≤{step_over:g}mm，高度场跟随）",
         }.get(op_type, "")
 
         op = OperationPlan(
