@@ -35,6 +35,7 @@ import type {
   ToolChangeMode,
   ToolItem,
 } from './types/cnc';
+import { migrateClippedSketchOutlines } from './utils/migrateClippedSketch';
 import { STEPS, TopStepperBar } from './components/TopStepperBar';
 import { BrowserTree } from './components/BrowserTree';
 import { Viewport3D, type ViewportMode } from './components/Viewport3D';
@@ -116,6 +117,7 @@ function loadSavedWorkspace(): SavedWorkspace | null {
         parsed.autoApplyAI = false;
         localStorage.setItem(gateKey, '1');
       }
+      if (parsed.part) parsed.part = migrateClippedSketchOutlines(parsed.part);
       return parsed;
     }
   } catch {

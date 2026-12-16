@@ -1,0 +1,61 @@
+import type { PartModel, SketchEntity } from '../types/cnc';
+import { rectToPolygonPoints } from './sketchGeometry';
+
+function round2(v: number): number {
+  return Math.round(v * 100) / 100;
+}
+
+function fullOutlineFromSketch(sk: SketchEntity): number[][] | null {
+  if (sk.kind === 'circle' && sk.cx != null && sk.cy != null && sk.diameter) {
+    const r = sk.diameter / 2;
+    return Array.from({ length: 64 }, (_, i) => {
+      const a = (Math.PI * 2 * i) / 64;
+      return [round2(sk.cx! + r * Math.cos(a)), round2(sk.cy! + r * Math.sin(a))];
+    });
+  }
+  if ((sk.kind === 'rect' || sk.kind === 'slot') && sk.cx != null && sk.cy != null && sk.width && sk.height) {
+    return rectToPolygonPoints(sk.cx, sk.cy, sk.width, sk.height);
+  }
+  if (sk.kind === 'polygon' && sk.points && sk.points.length >= 3) {
+    return sk.points.map((p) => [p[0], p[1]]);
+  }
+  return null;
+}
+
+/**
+ * 旧版本把“超边轮廓”裁成边界内多边形后再保存，导致刀心到不了边界尖角、留下残料。
+ * 这里从仍保留的 linked sketch 实体恢复原始完整轮廓（与 v0.9.6 之后生成的形状一致）。
+ */
+export function migrateClippedSketchOutlines(part: PartModel): PartModel {
+  if (!part?.features?.some((f) => f.sketch_clipped)) return part;
+  const sketches = part.sketch_entities ?? [];
+  let changed = false;
+  const features = part.features.map((f) => {
+    if (!f.sketch_clipped) return f;
+    const sk =
+      sketches.find((s) => s.linked_feature_id === f.id) ??
+      sketches.find((s) => s.id === f.id);
+    if (!sk) return f;
+    const pts = fullOutlineFromSketch(sk);
+    if (!pts || pts.length < 3) return f;
+    const xs = pts.map((p) => p[0]);
+    const ys = pts.map((p) => p[1]);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minY = Math.min(...ys);
+    const maxY = Math.max(...ys);
+    changed = true;
+    return {
+      ...f,
+      type: 'pocket' as const,
+      x: round2((minX + maxX) / 2),
+      y: round2((minY + maxY) / 2),
+      length: round2(Math.max(0.5, maxX - minX)),
+      width: round2(Math.max(0.5, maxY - minY)),
+      corner_radius: 0,
+      polygon_points: pts,
+      sketch_clipped: true,
+    };
+  });
+  return changed ? { ...part, features } : part;
+}
