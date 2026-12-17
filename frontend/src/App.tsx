@@ -120,6 +120,13 @@ function loadSavedWorkspace(): SavedWorkspace | null {
         localStorage.setItem(gateKey, '1');
       }
       if (parsed.part) parsed.part = migrateClippedSketchOutlines(parsed.part, parsed.tools ?? []);
+      if (parsed.part?.sketch_entities?.length) {
+        const _fids = new Set(parsed.part.features.map((f) => f.id));
+        parsed.part = {
+          ...parsed.part,
+          sketch_entities: parsed.part.sketch_entities.filter((sk) => !sk.linked_feature_id || _fids.has(sk.linked_feature_id)),
+        };
+      }
       return parsed;
     }
   } catch {
