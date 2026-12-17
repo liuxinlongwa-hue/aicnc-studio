@@ -1,6 +1,6 @@
 import React from 'react';
 
-export const SIM_SPEED_PRESETS = [0.5, 1, 3, 10, 30, 60];
+export const SIM_SPEED_PRESETS = [0.25, 0.5, 1, 3, 10, 30, 60];
 
 /** 与 App 的仿真 rAF 推进公式保持一致：全程按 40 分钟封顶缩放。 */
 export function simPlaybackTotalSec(totalEstimatedSeconds?: number | null): number {
@@ -16,9 +16,10 @@ export function formatPlaybackDuration(sec: number): string {
 }
 
 export function simSpeedLabel(speed: number): string {
+  if (speed === 0.25) return '0.25× 最慢';
   if (speed === 0.5) return '0.5× 慢放';
-  if (speed === 1) return '1×';
-  if (speed === 3) return '3× 默认';
+  if (speed === 1) return '1× 默认';
+  if (speed === 3) return '3×';
   return `${speed}×`;
 }
 

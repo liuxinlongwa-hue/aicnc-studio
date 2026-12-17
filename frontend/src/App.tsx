@@ -297,7 +297,7 @@ export default function App() {
 
   // 刀路仿真播放状态：始终从 0% 第一刀进刀前开始（0.5x 慢放看进刀 / 1x 真实 / 3x 默认 / 10x / 30x）
   const [simPlaying, setSimPlaying] = useState(false);
-  const [simSpeed, setSimSpeed] = useState<number>(3);
+  const [simSpeed, setSimSpeed] = useState<number>(1);
   const simRafRef = useRef<number | null>(null);
   const simLastTsRef = useRef<number>(0);
   const handleSaveProjectRef = useRef<() => Promise<boolean>>(async () => false);
