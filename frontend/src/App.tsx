@@ -34,6 +34,7 @@ import type {
   SketchPlaneContext,
   ToolChangeMode,
   ToolItem,
+  ToolpathSegment,
 } from './types/cnc';
 import { migrateClippedSketchOutlines } from './utils/migrateClippedSketch';
 import { STEPS, TopStepperBar } from './components/TopStepperBar';
@@ -65,6 +66,7 @@ const DEFAULT_AI_CONFIG: AIProviderConfig = {
 };
 
 const WORKSPACE_STORAGE_KEY = 'aicnc_workspace_v3';
+const EMPTY_TOOLPATH_SEGMENTS: ToolpathSegment[] = [];
 
 interface SavedWorkspace {
   part?: PartModel | null;
@@ -439,7 +441,7 @@ export default function App() {
       } finally {
         if (!cancelled) setPlanLoading(false);
       }
-    }, 150);
+    }, 280);
 
     return () => {
       cancelled = true;
@@ -1865,7 +1867,7 @@ export default function App() {
               setAiReviewResult(null);
             }}
             onChangeOrigin={handleChangeOrigin}
-            toolpathSegments={plan?.toolpath_segments ?? []}
+            toolpathSegments={plan?.toolpath_segments ?? EMPTY_TOOLPATH_SEGMENTS}
             simProgress={simProgress}
             simPlaying={simPlaying}
             simSpeed={simSpeed}
