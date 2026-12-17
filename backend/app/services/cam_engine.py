@@ -17,6 +17,7 @@ except Exception:
 
 from app.models.schemas import (
     FeatureItem,
+    GlobalCutParams,
     MachineOverride,
     MachineProfile,
     MaterialPreset,
@@ -3088,6 +3089,7 @@ def generate_operations_and_toolpaths(
     cut_aggressiveness: str = "conservative",
     minimize_tool_changes: bool = True,
     feed_scale: float = 1.0,
+    global_cut: Optional[GlobalCutParams] = None,
 ) -> tuple[list[OperationPlan], list[ToolpathSegment], int]:
     ox, oy = compute_origin_offset(part)
     override_map = {ov.feature_id: ov for ov in overrides}
@@ -3427,6 +3429,48 @@ def generate_operations_and_toolpaths(
             if machine.spindle_type == "industrial_bt":
                 step_down = round(max(step_down, min(3.0, tool.diameter * 0.5)), 2)
                 step_over = round(max(step_over, tool.diameter * 0.45), 2)
+        feed_xy_before_ov = feed_xy
+        # ── 全局工艺参数：先套倍率，再套绝对默认（每道工序的 override 在下面仍会覆盖它们）──
+        if global_cut is not None:
+            if global_cut.rpm_scale is not None:
+                _rs = max(0.3, min(2.5, float(global_cut.rpm_scale)))
+                rpm = int(max(machine.min_rpm, min(machine.max_rpm, round(rpm * _rs))))
+            if global_cut.feed_xy_scale is not None:
+                _fs = max(0.3, min(2.5, float(global_cut.feed_xy_scale)))
+                feed_xy = int(max(30, round(feed_xy * _fs / 5.0) * 5))
+            if global_cut.feed_z_scale is not None:
+                _fs = max(0.3, min(2.5, float(global_cut.feed_z_scale)))
+                feed_z = int(max(20, round(feed_z * _fs / 5.0) * 5))
+            if global_cut.feed_finish_scale is not None:
+                _fs = max(0.3, min(2.5, float(global_cut.feed_finish_scale)))
+                feed_finish = int(max(30, round(feed_finish * _fs / 5.0) * 5))
+            if global_cut.step_down_scale is not None:
+                _ss = max(0.3, min(2.5, float(global_cut.step_down_scale)))
+                step_down = round(max(0.05, step_down * _ss), 2)
+            if global_cut.step_over_scale is not None:
+                _ss = max(0.3, min(2.5, float(global_cut.step_over_scale)))
+                step_over = round(max(0.05, step_over * _ss), 2)
+            # 绝对默认（设了就覆盖自动计算，但下面 per-工序 override 仍优先）
+            if global_cut.rpm is not None:
+                rpm = max(machine.min_rpm, min(machine.max_rpm, int(global_cut.rpm)))
+            if global_cut.feed_xy is not None:
+                feed_xy = max(30, int(global_cut.feed_xy))
+                feed_finish = max(35, int(round(feed_xy * max(0.6, feed_finish / max(feed_xy_before_ov, 1)) / 5.0) * 5))
+            if global_cut.feed_z is not None:
+                feed_z = max(20, int(global_cut.feed_z))
+            if global_cut.feed_finish is not None:
+                feed_finish = max(20, int(global_cut.feed_finish))
+            if global_cut.step_down is not None:
+                step_down = max(0.08, float(global_cut.step_down))
+            if global_cut.step_over is not None:
+                step_over = max(0.15, float(global_cut.step_over))
+            if global_cut.coolant is not None:
+                coolant = global_cut.coolant
+                if not coolant:
+                    eff_coolant_mode = "dry_air"
+            if global_cut.corner_decel_pct is not None:
+                corner_decel_pct = max(45, min(100, int(global_cut.corner_decel_pct)))
+
         drill_mode, peck_q = "", 0.0
         if is_drill:
             drill_depth = (feat.depth or 0.0) + (1.2 if feat.through else 0.0)
@@ -3462,7 +3506,6 @@ def generate_operations_and_toolpaths(
         coolant = machine.coolant_mode != "dry_air"
         eff_coolant_mode = machine.coolant_mode
 
-        feed_xy_before_ov = feed_xy
         if ov:
             if ov.rpm is not None:
                 rpm = max(machine.min_rpm, min(machine.max_rpm, ov.rpm))

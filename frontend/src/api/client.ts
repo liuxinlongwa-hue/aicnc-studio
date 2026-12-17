@@ -9,6 +9,7 @@ import type {
   FeatureItem,
   FeatureReviewResponse,
   GlobalCommandResponse,
+  GlobalCutParams,
   GlobalOption,
   ImageAnalyzeResponse,
   MachineOverride,
@@ -106,6 +107,7 @@ export function generatePlan(
     include_soft_jaw_fixture?: boolean;
     tools: ToolItem[];
     overrides: OperationOverride[];
+    global_cut?: GlobalCutParams | null;
   },
   options?: GeneratePlanOptions,
 ): Promise<PlanResponse> {
@@ -146,6 +148,7 @@ export async function exportZipBundle(payload: {
   include_soft_jaw_fixture?: boolean;
   tools: ToolItem[];
   overrides: OperationOverride[];
+  global_cut?: GlobalCutParams | null;
 }): Promise<Blob> {
   const resp = await fetch(`${API_BASE}/export-zip`, {
     method: 'POST',

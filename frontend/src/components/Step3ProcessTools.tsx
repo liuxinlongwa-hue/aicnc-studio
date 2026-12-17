@@ -14,6 +14,7 @@ import type {
   AIOptimizeParamsResponse,
   CutAggressiveness,
   CutDirection,
+  GlobalCutParams,
   HoleStrategy,
   OperationOverride,
   OperationPlan,
@@ -24,12 +25,15 @@ import type {
   ToolItem,
 } from '../types/cnc';
 import { RichTooltip } from './RichTooltip';
+import { GlobalCutParamsPanel } from './GlobalCutParamsPanel';
 
 interface Step3ProcessToolsProps {
   part: PartModel;
   plan: PlanResponse | null;
   tools: ToolItem[];
   overrides: OperationOverride[];
+  globalCut: GlobalCutParams;
+  onChangeGlobalCut: (v: GlobalCutParams) => void;
   cutAggressiveness: CutAggressiveness;
   minimizeToolChanges?: boolean;
   aiParamLoading: boolean;
@@ -51,6 +55,8 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
   plan,
   tools,
   overrides,
+  globalCut,
+  onChangeGlobalCut,
   cutAggressiveness,
   minimizeToolChanges = true,
   aiParamLoading,
@@ -261,6 +267,13 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
           </div>
         )}
       </div>
+
+      <GlobalCutParamsPanel
+        value={globalCut}
+        onChange={onChangeGlobalCut}
+        hasOverrides={overrides.length > 0}
+        onClearOverrides={onResetOverrides}
+      />
 
       <div className="space-y-2.5">
         {toolGroups.map((g) => (

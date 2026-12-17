@@ -188,6 +188,54 @@ class TestCAMRegression(unittest.TestCase):
         f80 = r80["operations"][0]["feed_xy"]
         self.assertLess(f80, f100)
 
+    def test_global_cut_params_scale_and_absolute_and_override(self) -> None:
+        part = _sample_part("a3_steel")
+
+        def op_by_fid(res: dict, fid: str) -> dict:
+            return next(o for o in res["operations"] if o["feature_id"] == fid)
+
+        base = self.client.post(
+            "/api/plan",
+            json={"part": part, "machine_id": "mitsubishi_m70_manual", "tools": self.tools},
+        ).json()
+
+        # 1) 全局进给倍率 0.5：外轮廓 feed_xy 应下降
+        scaled = self.client.post(
+            "/api/plan",
+            json={
+                "part": part,
+                "machine_id": "mitsubishi_m70_manual",
+                "tools": self.tools,
+                "global_cut": {"feed_xy_scale": 0.5},
+            },
+        ).json()
+        self.assertLess(op_by_fid(scaled, "c1")["feed_xy"], op_by_fid(base, "c1")["feed_xy"])
+
+        # 2) 全局绝对转速：直接生效
+        abs_rpm = self.client.post(
+            "/api/plan",
+            json={
+                "part": part,
+                "machine_id": "mitsubishi_m70_manual",
+                "tools": self.tools,
+                "global_cut": {"rpm": 1500},
+            },
+        ).json()
+        self.assertEqual(op_by_fid(abs_rpm, "c1")["rpm"], 1500)
+
+        # 3) 每道工序 override 仍优先于全局
+        both = self.client.post(
+            "/api/plan",
+            json={
+                "part": part,
+                "machine_id": "mitsubishi_m70_manual",
+                "tools": self.tools,
+                "global_cut": {"rpm": 1500},
+                "overrides": [{"feature_id": "c1", "rpm": 2000}],
+            },
+        ).json()
+        self.assertEqual(op_by_fid(both, "c1")["rpm"], 2000)
+
     def test_m60_hsm_and_nested_comment_lint_pass(self) -> None:
         part = _sample_part("a3_steel")
         res = self.client.post(

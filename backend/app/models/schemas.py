@@ -320,6 +320,34 @@ class OperationOverride(BaseModel):
     overshoot_mm: Optional[float] = None
 
 
+class GlobalCutParams(BaseModel):
+    """全局工艺参数：一份默认值作用于整件所有工序，每道工序的 OperationOverride 仍可单独覆盖。
+
+    分两层：
+    - 倍率（安全，推荐新手用）：对系统按「机床功率 × 材料 × 刀径」自动算出的值做整体缩放；
+    - 绝对默认（高级）：直接指定本件统一使用的值，设了就覆盖自动计算值。
+    """
+    # ── 全局倍率（1.0 = 不变，前端钳制在 0.3~2.5）──
+    rpm_scale: Optional[float] = None            # 主轴转速 S
+    feed_xy_scale: Optional[float] = None        # 横向切削进给 Fxy
+    feed_z_scale: Optional[float] = None         # 垂直下刀进给 Fz
+    feed_finish_scale: Optional[float] = None    # 精修/光刀进给 Ffinish
+    step_down_scale: Optional[float] = None      # 每层切深 ap
+    step_over_scale: Optional[float] = None      # 径向步距 ae
+    # ── 全局绝对默认（高级）──
+    rpm: Optional[int] = None
+    feed_xy: Optional[int] = None
+    feed_z: Optional[int] = None
+    feed_finish: Optional[int] = None
+    feed_ramp: Optional[int] = None
+    max_feed_xy: Optional[int] = None
+    ramp_angle_deg: Optional[float] = None
+    step_down: Optional[float] = None
+    step_over: Optional[float] = None
+    corner_decel_pct: Optional[int] = None
+    coolant: Optional[bool] = None
+
+
 class ToolpathSegment(BaseModel):
     kind: Literal["rapid", "cut", "plunge", "helix", "arc_cw", "arc_ccw", "engrave"]
     x1: float
@@ -461,6 +489,7 @@ class PlanRequest(BaseModel):
     include_soft_jaw_fixture: bool = False
     tools: list[ToolItem] = Field(default_factory=list)
     overrides: list[OperationOverride] = Field(default_factory=list)
+    global_cut: Optional[GlobalCutParams] = None
 
 
 class PlanResponse(BaseModel):

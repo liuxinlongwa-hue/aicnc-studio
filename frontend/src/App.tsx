@@ -21,6 +21,7 @@ import type {
   FeaturePatch,
   FeatureReviewResponse,
   GlobalCommandResponse,
+  GlobalCutParams,
   HistorySnapshot,
   MachineOverride,
   MachineProfile,
@@ -79,6 +80,7 @@ interface SavedWorkspace {
   minimizeToolChanges?: boolean;
   tools?: ToolItem[];
   overrides?: OperationOverride[];
+  globalCut?: GlobalCutParams;
   currentStep?: number;
   useArcs?: boolean;
   useLineNumbers?: boolean;
@@ -263,6 +265,7 @@ export default function App() {
   );
   const [useHsmSmoothing, setUseHsmSmoothing] = useState<boolean>(() => initialSaved?.useHsmSmoothing ?? false);
   const [overrides, setOverrides] = useState<OperationOverride[]>(() => initialSaved?.overrides ?? []);
+  const [globalCut, setGlobalCut] = useState<GlobalCutParams>(() => initialSaved?.globalCut ?? {});
 
   const [plan, setPlan] = useState<PlanResponse | null>(null);
   const [planLoading, setPlanLoading] = useState(false);
@@ -363,6 +366,7 @@ export default function App() {
           minimizeToolChanges,
           tools,
           overrides,
+          globalCut,
           currentStep,
           useArcs,
           useLineNumbers,
@@ -392,6 +396,7 @@ export default function App() {
     minimizeToolChanges,
     tools,
     overrides,
+    globalCut,
     currentStep,
     useArcs,
     useLineNumbers,
@@ -433,6 +438,7 @@ export default function App() {
           include_soft_jaw_fixture: includeSoftJawFixture,
           tools,
           overrides,
+          global_cut: globalCut,
         }, { signal: planController.signal });
         if (!cancelled) {
           setPlan(res);
@@ -472,6 +478,7 @@ export default function App() {
     includeSoftJawFixture,
     tools,
     overrides,
+    globalCut,
     planReloadNonce,
   ]);
 
@@ -1564,6 +1571,7 @@ export default function App() {
       include_soft_jaw_fixture: includeSoftJawFixture,
       tools,
       overrides,
+      global_cut: globalCut,
     });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -2257,6 +2265,8 @@ export default function App() {
                 plan={plan}
                 tools={tools}
                 overrides={overrides}
+                globalCut={globalCut}
+                onChangeGlobalCut={setGlobalCut}
                 cutAggressiveness={cutAggressiveness}
                 minimizeToolChanges={minimizeToolChanges}
                 aiParamLoading={aiParamLoading}

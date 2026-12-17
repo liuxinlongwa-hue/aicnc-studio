@@ -149,6 +149,7 @@ def build_plan(req: PlanRequest):
         cut_aggressiveness=req.cut_aggressiveness,
         minimize_tool_changes=req.minimize_tool_changes,
         feed_scale=feed_scale,
+        global_cut=req.global_cut,
     )
     warning_paths = build_skipped_warning_paths(req.part, operations)
     gcode_files = generate_gcode_files(

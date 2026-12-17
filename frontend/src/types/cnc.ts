@@ -276,6 +276,26 @@ export interface OperationOverride {
   overshoot_mm?: number | null;
 }
 
+export interface GlobalCutParams {
+  rpm_scale?: number | null;
+  feed_xy_scale?: number | null;
+  feed_z_scale?: number | null;
+  feed_finish_scale?: number | null;
+  step_down_scale?: number | null;
+  step_over_scale?: number | null;
+  rpm?: number | null;
+  feed_xy?: number | null;
+  feed_z?: number | null;
+  feed_finish?: number | null;
+  feed_ramp?: number | null;
+  max_feed_xy?: number | null;
+  ramp_angle_deg?: number | null;
+  step_down?: number | null;
+  step_over?: number | null;
+  corner_decel_pct?: number | null;
+  coolant?: boolean | null;
+}
+
 export interface ToolpathSegment {
   kind: 'rapid' | 'cut' | 'plunge' | 'helix' | 'arc_cw' | 'arc_ccw' | 'engrave';
   x1: number;
