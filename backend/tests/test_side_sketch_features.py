@@ -97,6 +97,23 @@ class TestSideSketchFeatures(unittest.TestCase):
                          "侧面凸台停用后，外轮廓不应再按凸台绕行")
         self.assertEqual(res.get("warning_paths", []), [])
 
+    def test_disabled_side_boss_not_counted_in_boss_stock_check(self) -> None:
+        part = _part([
+            {"id": "f_top", "name": "顶面", "type": "top_face", "x": 50, "y": 40,
+             "length": 100, "width": 80, "depth": 1},
+            {"id": "top_boss", "name": "顶面凸台", "type": "boss", "boss_shape": "circle",
+             "x": 50, "y": 40, "diameter": 10, "depth": 5, "enabled": True},
+            {"id": "side_boss", "name": "侧面凸台", "type": "boss", "boss_shape": "circle",
+             "x": 50, "y": 10, "diameter": 10, "depth": 5,
+             "sketch_plane_id": "face_front", "sketch_plane_is_side": True, "enabled": True},
+        ])
+        res = TestClient(app).post("/api/plan", json={
+            "part": part, "machine_id": "mitsubishi_m70_manual", "include_flip_setup": False,
+        }).json()
+        chk = next(c for c in res["safety_checks"] if c["id"] == "chk_boss_stock")
+        self.assertNotIn("共 2 个", chk["detail"], "已停用的侧面凸台不应计入凸台不够高数量")
+        self.assertIn("顶面凸台", chk["detail"])
+
 
 if __name__ == "__main__":
     unittest.main()

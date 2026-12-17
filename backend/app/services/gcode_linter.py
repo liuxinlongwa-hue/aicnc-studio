@@ -113,7 +113,7 @@ def lint_gcode_and_plan(
         )
 
     # 1.2 凸台高度 vs 毛坯顶面余量：凸台在顶面之上，毛坯顶部必须够料，否则仿真只剩薄薄一层
-    boss_feats = [f for f in part.features if f.enabled and f.type == "boss" and (f.depth or 0) > 0.1]
+    boss_feats = [f for f in part.features if f.enabled and f.type == "boss" and (f.depth or 0) > 0.1 and not f.sketch_plane_is_side]
     if boss_feats:
         top_allow = max(0.0, float(part.stock_top_allowance or 0.0))
         short_bosses = [f for f in boss_feats if float(f.depth or 0.0) > top_allow + 0.05]
@@ -126,13 +126,15 @@ def lint_gcode_and_plan(
                     title="凸台毛坯高度检查",
                     status="warn",
                     detail=(
-                        f"凸台「{b0.name}」高 {b0.depth:g}mm，但毛坯顶面余量（第 2 步「顶面 +Z」）只有 {top_allow:g}mm："
-                        f"顶面飞面到凸台处会抬 Z 避开，不会把凸台切平；但毛坯顶高度不够，凸台最终只能保留约 {top_allow:g}mm 高，"
-                        f"做不出 {b0.depth:g}mm 完整凸台。{extra}"
+                        f"凸台「{b0.name}」模型高 {b0.depth:g}mm，刀路会在凸台处抬 Z 避开、不会切平它；"
+                        f"但毛坯顶面余量（第 2 步「顶面 +Z」）只有 {top_allow:g}mm，毛坯最高只到 +{top_allow:g}mm，"
+                        f"凸台 z={top_allow:g}~{b0.depth:g}mm 这一段没有毛坯材料（不是被削掉，是本来就没料），"
+                        f"物理上做不出 {b0.depth:g}mm 完整凸台。{extra}"
                     ),
                     suggestion=(
-                        f"想做出完整凸台：到第 2 步把「顶面 +Z」调到 ≥ {b0.depth:g}mm（毛坯厚 Z 会随之加大；"
-                        f"固定尺寸模式改「毛坯厚 Z」不会自动改「顶面 +Z」，两处要一起改），再重新生成刀路。"
+                        f"要完整保留凸台：到第 2 步把「顶面 +Z」调到 ≥ {b0.depth:g}mm，"
+                        f"毛坯厚 Z 同步改到 ≥ {part.stock_z + max(0.0, b0.depth - top_allow):g}mm（两处要一起改），再重新生成刀路；"
+                        f"刀路会自动抬到凸台顶以上绕过去，不会削凸台。"
                     ),
                 )
             )
