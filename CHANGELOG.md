@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.9.20 — 2026-12-17
+
+### 仿真播放：进度更新标为 React transition
+- simProgress 的每帧 setState 包 startTransition：低优先级、可被点击/输入打断，减少播放时界面阻塞
+
 ## v0.9.19 — 2026-12-17
 
 ### 加载时清理孤儿草图

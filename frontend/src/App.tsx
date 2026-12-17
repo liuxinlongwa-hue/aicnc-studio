@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, Download, Loader2, Pause, Play } from 'lucide-react';
 import {
   exportRealStep,
@@ -504,13 +504,15 @@ export default function App() {
       const dtSec = Math.min(0.1, Math.max(0, (now - simLastTsRef.current) / 1000));
       simLastTsRef.current = now;
       let reachedEnd = false;
-      setSimProgress((p) => {
-        const next = p + (dtSec * simSpeed) / totalPhysicalSec;
-        if (next >= 1) {
-          reachedEnd = true;
-          return 1;
-        }
-        return next;
+      startTransition(() => {
+        setSimProgress((p) => {
+          const next = p + (dtSec * simSpeed) / totalPhysicalSec;
+          if (next >= 1) {
+            reachedEnd = true;
+            return 1;
+          }
+          return next;
+        });
       });
       if (reachedEnd) {
         setSimPlaying(false);
