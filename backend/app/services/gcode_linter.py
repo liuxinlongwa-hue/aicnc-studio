@@ -123,18 +123,16 @@ def lint_gcode_and_plan(
             checks.append(
                 SafetyCheckItem(
                     id="chk_boss_stock",
-                    title="凸台毛坯高度检查",
-                    status="warn",
+                    title="凸台高度超过毛坯 — 无法加工",
+                    status="error",
                     detail=(
-                        f"凸台「{b0.name}」模型高 {b0.depth:g}mm，刀路会在凸台处抬 Z 避开、不会切平它；"
-                        f"但毛坯顶面余量（第 2 步「顶面 +Z」）只有 {top_allow:g}mm，毛坯最高只到 +{top_allow:g}mm，"
-                        f"凸台 z={top_allow:g}~{b0.depth:g}mm 这一段没有毛坯材料（不是被削掉，是本来就没料），"
-                        f"物理上做不出 {b0.depth:g}mm 完整凸台。{extra}"
+                        f"凸台「{b0.name}」高 {b0.depth:g}mm，超过毛坯顶面余量 {top_allow:g}mm"
+                        f"（毛坯最高只到 +{top_allow:g}mm，凸台超出毛坯，物理上做不出来）。{extra}"
                     ),
                     suggestion=(
-                        f"要完整保留凸台：到第 2 步把「顶面 +Z」调到 ≥ {b0.depth:g}mm，"
-                        f"毛坯厚 Z 同步改到 ≥ {part.stock_z + max(0.0, b0.depth - top_allow):g}mm（两处要一起改），再重新生成刀路；"
-                        f"刀路会自动抬到凸台顶以上绕过去，不会削凸台。"
+                        f"请改到毛坯能盖住凸台：第 2 步把「顶面 +Z」调到 ≥ {b0.depth:g}mm，"
+                        f"毛坯厚 Z 同步改到 ≥ {part.stock_z + max(0.0, b0.depth - top_allow):g}mm；"
+                        f"或把凸台高度降到 ≤ {top_allow:g}mm。改完重新生成刀路。"
                     ),
                 )
             )

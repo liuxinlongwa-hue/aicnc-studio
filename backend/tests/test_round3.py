@@ -673,14 +673,14 @@ class TestBossStockCheck(unittest.TestCase):
         res = TestClient(app).post("/api/plan", json={
             "part": self._part(1), "machine_id": "mitsubishi_m70_manual", "include_flip_setup": False,
         }).json()
-        self.assertTrue(res["can_export"])
+        self.assertFalse(res["can_export"], "凸台超过毛坯必须爆红拦截，不能导出")
         boss_op = next(o for o in res["operations"] if o["op_type"] == "boss_mill")
         self.assertFalse(boss_op["skipped"], "不能跳过凸台工序；飞面抬 Z 避让、凸台仍按轮廓加工")
         self.assertTrue([s for s in res["toolpath_segments"] if s["op_id"] == boss_op["id"]], "凸台刀路应保留")
         chk = next(c for c in res["safety_checks"] if c["id"] == "chk_boss_stock")
-        self.assertEqual(chk["status"], "warn")
-        self.assertIn("抬 Z 避开", chk["detail"])
-        self.assertIn("毛坯顶面余量", chk["detail"])
+        self.assertEqual(chk["status"], "error")
+        self.assertIn("超过毛坯", chk["title"])
+        self.assertIn("物理上做不出来", chk["detail"])
         # 飞面必须避开凸台：不能从凸台中心飞过（抬 Z）
         face = next(o for o in res["operations"] if o["op_type"] == "face_mill")
         fsegs = [s for s in res["toolpath_segments"] if s["op_id"] == face["id"] and s["kind"] == "cut"]
