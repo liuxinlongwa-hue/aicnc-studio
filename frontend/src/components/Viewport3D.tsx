@@ -35,6 +35,7 @@ import { ContextMenu, type ContextMenuState } from './ContextMenu';
 import { buildRealisticToolAssembly, disposeObject3D } from '../utils/tool3d';
 import { StockSimulator, type DeviationAuditResult } from '../utils/materialRemoval';
 import { useSimProgress } from '../utils/simClock';
+import { SimSpeedSelect } from './SimSpeedSelect';
 import {
   appendSelectiveEdgeBevelMeshes,
   buildCircularTopShoulderGeometry,
@@ -534,6 +535,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const lastTpLimitRef = useRef<number>(-1);
   const lastSimPathModeRef = useRef<string>('');
   const needsRenderRef = useRef<boolean>(true);
+  const gridRef = useRef<THREE.GridHelper | null>(null);
   const pickablesRef = useRef<THREE.Object3D[]>([]);
   const pickablesBaseRef = useRef<THREE.Object3D[]>([]);
   const pickablesOverlayRef = useRef<THREE.Object3D[]>([]);
@@ -945,6 +947,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       m.opacity = 0.42;
     });
     scene.add(grid);
+    gridRef.current = grid;
 
     const partGroup = new THREE.Group();
     scene.add(partGroup);
@@ -1790,6 +1793,17 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         prevCamPos.copy(camera.position);
         prevTarget.copy(controls.target);
         dirty = true;
+      }
+
+      // 从毛坯底部往上看时隐藏地面网格：否则网格线会挡在底面与相机之间，看起来像“没有底”
+      if (gridRef.current) {
+        const gp = stateRef.current.part;
+        const zBottomWorld = Math.min(-gp.thickness_z, gp.stock_top_allowance - gp.stock_z);
+        const wantGrid = camera.position.y > zBottomWorld - 1;
+        if (gridRef.current.visible !== wantGrid) {
+          gridRef.current.visible = wantGrid;
+          dirty = true;
+        }
       }
 
       // 仅在仿真模式且播放中旋转主轴刀具，静止与建模页零空转 GPU 开销
@@ -4969,28 +4983,22 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                   type="range"
                   min={0}
                   max={1}
-                  step={0.002}
+                  step={0.0005}
                   value={simProgress}
                   onChange={(e) => onSeekSim(Number(e.target.value))}
                   aria-label="刀路仿真进度"
                   className="w-24 sm:w-32 accent-blue-500 h-1 cursor-pointer"
                 />
-                <span className="num-mono text-[10px] text-slate-400 w-8 text-right">
-                  {Math.round(simProgress * 100)}%
+                <span className="num-mono text-[10px] text-slate-400 w-10 text-right">
+                  {(simProgress * 100).toFixed(1)}%
                 </span>
                 {onChangeSimSpeed && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onChangeSimSpeed(
-                        simSpeed === 0.5 ? 1 : simSpeed === 1 ? 3 : simSpeed === 3 ? 10 : simSpeed === 10 ? 30 : 0.5,
-                      )
-                    }
-                    title="切换仿真倍速（0.5x 慢放看清首刀进刀，1x 真实进给，3x 默认舒适，10x/30x 快进）"
-                    className="px-1.5 h-5 rounded bg-[#262d38] hover:bg-[#323b49] num-mono text-[10px] text-slate-200 whitespace-nowrap"
-                  >
-                    {simSpeed === 0.5 ? '0.5x 慢放' : simSpeed === 1 ? '1x 真实' : `${simSpeed}x`}
-                  </button>
+                  <SimSpeedSelect
+                    dark
+                    speed={simSpeed}
+                    onChange={onChangeSimSpeed}
+                    totalEstimatedSeconds={plan?.total_estimated_seconds}
+                  />
                 )}
               </div>
             </>

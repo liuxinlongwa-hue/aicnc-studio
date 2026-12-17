@@ -2287,6 +2287,8 @@ export default function App() {
               <Step4SimulateCheck
                 plan={plan}
                 simPlaying={simPlaying}
+                simSpeed={simSpeed}
+                onChangeSimSpeed={setSimSpeed}
                 onTogglePlay={() => {
                   if (!simPlaying && getSimProgress() >= 0.99) setSimProgress(0);
                   setSimPlaying((v) => !v);

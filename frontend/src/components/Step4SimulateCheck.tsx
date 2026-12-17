@@ -12,10 +12,13 @@ import {
 import type { PlanResponse } from '../types/cnc';
 import { RichTooltip } from './RichTooltip';
 import { useSimProgress } from '../utils/simClock';
+import { SimSpeedSelect, simPlaybackTotalSec, formatPlaybackDuration } from './SimSpeedSelect';
 
 interface Step4SimulateCheckProps {
   plan: PlanResponse | null;
   simPlaying: boolean;
+  simSpeed: number;
+  onChangeSimSpeed: (speed: number) => void;
   onTogglePlay: () => void;
   onResetSim: () => void;
   onSeekSim: (p: number) => void;
@@ -30,6 +33,8 @@ function formatDuration(sec: number): string {
 export const Step4SimulateCheck: React.FC<Step4SimulateCheckProps> = React.memo(({
   plan,
   simPlaying,
+  simSpeed,
+  onChangeSimSpeed,
   onTogglePlay,
   onResetSim,
   onSeekSim,
@@ -106,18 +111,32 @@ export const Step4SimulateCheck: React.FC<Step4SimulateCheckProps> = React.memo(
         <div className="flex items-center justify-between">
           <span className="text-xs font-semibold text-slate-800">切削刀路动画控制</span>
           <span className="font-mono text-[11px] text-slate-500">
-            {Math.round(simProgress * 100)}%
+            {(simProgress * 100).toFixed(1)}%
           </span>
         </div>
         <input
           type="range"
           min={0}
           max={1}
-          step={0.002}
+          step={0.0005}
           value={simProgress}
           onChange={(e) => onSeekSim(Number(e.target.value))}
+          aria-label="刀路仿真进度"
           className="w-full accent-blue-700"
         />
+        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600">
+          <span className="flex items-center gap-1">
+            <span className="font-medium text-slate-700">播放倍速</span>
+            <SimSpeedSelect
+              speed={simSpeed}
+              onChange={onChangeSimSpeed}
+              totalEstimatedSeconds={plan.total_estimated_seconds}
+            />
+          </span>
+          <span className="text-slate-500 num-mono">
+            全程约 {formatPlaybackDuration(simPlaybackTotalSec(plan.total_estimated_seconds) / Math.max(0.1, simSpeed))}
+          </span>
+        </div>
         <div className="flex items-center gap-2">
           <button
             type="button"

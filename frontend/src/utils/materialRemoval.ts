@@ -58,6 +58,11 @@ export class StockSimulator {
   private dirtyY1 = -1;
   private punchDirty = false;
 
+  // 拖动进度条回退/大跳：按刀路段存 zTop/state 快照，回退时从最近快照恢复再补切，
+  // 不再每次往回拖都从第 0 段重新模拟（原来 100%→90% 要 150ms+，拖动卡手）。
+  private checkpoints = new Map<number, { zTop: Float32Array; state: Uint8Array }>();
+  private checkpointStride = 0;
+
   constructor(part: PartModel, offset: OriginOffset) {
     this.materialId = part.material_id;
     this.offset = offset;
@@ -150,11 +155,41 @@ export class StockSimulator {
     this.skirtQuadCount = boundary.length;
     this.skirtStartVert = vTotal;
 
+    // 非矩形毛坯同样封底（圆形/L形/异形）：否则从底部看是镂空的
+    let extraBottomPts: Array<[number, number]> = [];
+    let extraBottomFaces: number[][] = [];
+    if (shape !== 'rectangular') {
+      const ccx = this.xMin + sx / 2;
+      const ccz = -(this.yMin + sy / 2);
+      if (shape === 'cylindrical') {
+        const rad = (part.stock_diameter || Math.max(sx, sy)) / 2;
+        extraBottomPts.push([ccx, ccz]);
+        for (let i = 0; i < 64; i++) {
+          const a = (i / 64) * Math.PI * 2;
+          extraBottomPts.push([ccx + Math.cos(a) * rad, ccz + Math.sin(a) * rad]);
+        }
+        for (let i = 1; i <= 64; i++) extraBottomFaces.push([0, i === 64 ? 1 : i + 1, i]);
+      } else {
+        const hx = sx / 2;
+        const hy = sy / 2;
+        const cut = Math.min(hx, hy) * (shape === 'l_shaped' ? 0.45 : 0.25);
+        const poly: Array<[number, number]> =
+          shape === 'l_shaped'
+            ? [[-hx, -hy], [hx, -hy], [hx, hy - cut], [hx - cut, hy - cut], [hx - cut, hy], [-hx, hy]]
+            : [[-hx, -hy], [hx, -hy], [hx, hy - cut], [hx - cut, hy], [-hx + 0.4 * cut, hy], [-hx, hy - 0.4 * cut]];
+        extraBottomPts = poly.map(([u, v]) => [ccx + u, ccz - v] as [number, number]);
+        extraBottomFaces = THREE.ShapeUtils.triangulateShape(
+          extraBottomPts.map(([x, z]) => new THREE.Vector2(x, z)),
+          [],
+        );
+      }
+    }
+
     // 预分配统一 Indexed BufferGeometry：顶面连续网格 + 四周外侧裙墙 + 底部封底
-    const totalVerts = vTotal + this.skirtQuadCount * 4 + 4;
+    const totalVerts = vTotal + this.skirtQuadCount * 4 + 4 + extraBottomPts.length;
     const topQuads = nx * ny;
     this.topIndexCount = topQuads * 6;
-    const totalIndices = this.topIndexCount + this.skirtQuadCount * 6 + 6;
+    const totalIndices = this.topIndexCount + this.skirtQuadCount * 6 + 6 + extraBottomFaces.length * 3;
 
     this.posArr = new Float32Array(totalVerts * 3);
     this.normArr = new Float32Array(totalVerts * 3);
@@ -234,6 +269,25 @@ export class StockSimulator {
       this.idxArr[io++] = botV;
       this.idxArr[io++] = botV + 2;
       this.idxArr[io++] = botV + 3;
+    } else if (extraBottomPts.length > 0) {
+      const ebV = this.skirtStartVert + this.skirtQuadCount * 4 + 4;
+      for (let k = 0; k < extraBottomPts.length; k++) {
+        const o = (ebV + k) * 3;
+        this.posArr[o] = extraBottomPts[k][0];
+        this.posArr[o + 1] = this.zBottom;
+        this.posArr[o + 2] = extraBottomPts[k][1];
+        this.normArr[o] = 0;
+        this.normArr[o + 1] = -1;
+        this.normArr[o + 2] = 0;
+        this.colArr[o] = r0 * 0.8;
+        this.colArr[o + 1] = g0 * 0.8;
+        this.colArr[o + 2] = b0 * 0.8;
+      }
+      for (const f of extraBottomFaces) {
+        this.idxArr[io++] = ebV + f[0];
+        this.idxArr[io++] = ebV + f[1];
+        this.idxArr[io++] = ebV + f[2];
+      }
     }
 
     const geo = new THREE.BufferGeometry();
@@ -403,6 +457,35 @@ export class StockSimulator {
     if (this.geometry.index) this.geometry.index.needsUpdate = true;
   }
 
+  private captureCheckpoint(idx: number): void {
+    if (this.checkpoints.has(idx)) return;
+    this.checkpoints.set(idx, { zTop: this.zTop.slice(), state: this.state.slice() });
+  }
+
+  private bestCheckpointAtOrBefore(targetIdx: number): number | null {
+    let best: number | null = null;
+    for (const k of this.checkpoints.keys()) {
+      if (k <= targetIdx && (best === null || k > best)) best = k;
+    }
+    return best;
+  }
+
+  private restoreCheckpoint(idx: number): void {
+    const cp = this.checkpoints.get(idx);
+    if (!cp) return;
+    this.zTop.set(cp.zTop);
+    this.state.set(cp.state);
+    this.curSegIdx = idx;
+    this.curFrac = 0;
+    // 全量重算派生数据（位置、法线、颜色、索引、裙墙）
+    this.dirtyX0 = 0;
+    this.dirtyX1 = this.cols - 1;
+    this.dirtyY0 = 0;
+    this.dirtyY1 = this.rows - 1;
+    this.punchDirty = true;
+    this.flushDirtyRegion();
+  }
+
   /**
    * 精确推进到第 segIdx 条刀路的段内比例 frac ∈ [0, 1]：
    * 真正做到「刀走到哪里，金属就正好切到哪里」，绝不提前把整排材料切掉！
@@ -424,12 +507,23 @@ export class StockSimulator {
       return;
     }
 
+    if (this.checkpointStride === 0) {
+      // 全程最多约 12 个快照（每个 0.9MB），足够把回退补切的工作量压到 1/12 以内
+      this.checkpointStride = Math.max(200, Math.ceil(segments.length / 12));
+    }
+
     const movingBackward =
       targetIdx < this.curSegIdx ||
       (targetIdx === this.curSegIdx && targetFrac < this.curFrac - 1e-4);
 
     if (movingBackward) {
-      this.reset();
+      const cp = this.bestCheckpointAtOrBefore(targetIdx);
+      if (cp !== null) this.restoreCheckpoint(cp);
+      else this.reset();
+    } else if (targetIdx - this.curSegIdx > this.checkpointStride) {
+      // 向前大跳（点滑块）时也先跳到最近快照，省掉整段补切
+      const cp = this.bestCheckpointAtOrBefore(targetIdx);
+      if (cp !== null && cp > this.curSegIdx + 1) this.restoreCheckpoint(cp);
     }
 
     // 重置本帧脏矩形
@@ -458,6 +552,7 @@ export class StockSimulator {
         if (seg.kind !== 'rapid') {
           this.carveSegmentSlice(seg, 0.0, 1.0, toolByNumber.get(seg.tool_number) ?? null);
         }
+        if ((i + 1) % this.checkpointStride === 0) this.captureCheckpoint(i + 1);
       }
       // 3. 仅切削当前段 targetIdx 从 0 -> targetFrac 的实时部分！
       const lastSeg = segments[targetIdx];
@@ -468,6 +563,7 @@ export class StockSimulator {
 
     this.curSegIdx = targetIdx;
     this.curFrac = targetFrac;
+    if (targetFrac <= 1e-5 && targetIdx % this.checkpointStride === 0) this.captureCheckpoint(targetIdx);
 
     // 仅刷新脏矩形内的顶点坐标、法线和着色（每帧 < 0.2ms！）
     if (this.dirtyX1 >= this.dirtyX0 && this.dirtyY1 >= this.dirtyY0) {
