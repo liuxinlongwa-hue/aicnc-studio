@@ -193,18 +193,19 @@ function addSpindleHolder(
   });
 
   if (machineCategory === 'desktop') {
-    // 桌面机 FluidNC：ER11/ER16 六角锁紧螺母 + 银色电主轴夹头
+    // 桌面机 FluidNC：ER11/ER16 纯圆锁紧螺母 + 银色电主轴夹头
     const colletR = Math.max(shankRadius + 1.5, 5.5);
     const nutR = Math.max(colletR + 3.0, 9.5);
-    const collet = new THREE.Mesh(new THREE.CylinderGeometry(colletR, shankRadius + 0.6, 5, 20), brushedSteelMat);
+    const collet = new THREE.Mesh(new THREE.CylinderGeometry(colletR, shankRadius + 0.6, 5, 48), brushedSteelMat);
     collet.position.y = stickout + 2.5;
     spinGroup.add(collet);
 
-    const hexNut = new THREE.Mesh(new THREE.CylinderGeometry(nutR, nutR * 0.95, 11, 6), blackOxideMat);
-    hexNut.position.y = stickout + 10.5;
-    spinGroup.add(hexNut);
+    // 原为 6 边六角螺母，旋转时棱角一明一暗看着跳；改用 64 段纯圆锁紧螺母
+    const roundNut = new THREE.Mesh(new THREE.CylinderGeometry(nutR, nutR * 0.95, 11, 64), blackOxideMat);
+    roundNut.position.y = stickout + 10.5;
+    spinGroup.add(roundNut);
 
-    const nose = new THREE.Mesh(new THREE.CylinderGeometry(nutR * 0.88, nutR * 0.88, 16, 24), brushedSteelMat);
+    const nose = new THREE.Mesh(new THREE.CylinderGeometry(nutR * 0.88, nutR * 0.88, 16, 48), brushedSteelMat);
     nose.position.y = stickout + 24;
     spinGroup.add(nose);
     return;
@@ -215,33 +216,33 @@ function addSpindleHolder(
   const nutR = Math.max(colletR + 4.5, 13.5);
 
   const colletNose = new THREE.Mesh(
-    new THREE.CylinderGeometry(colletR, Math.max(shankRadius + 0.5, 3.2), 6, 24),
+    new THREE.CylinderGeometry(colletR, Math.max(shankRadius + 0.5, 3.2), 6, 48),
     brushedSteelMat,
   );
   colletNose.position.y = stickout + 3;
   spinGroup.add(colletNose);
 
-  // ER 锁紧螺母（带滚花/扳手槽视觉分节）
-  const erNut = new THREE.Mesh(new THREE.CylinderGeometry(nutR, nutR * 0.9, 13, 12), blackOxideMat);
+  // ER 锁紧螺母（纯圆，高分段避免旋转时出现棱角）
+  const erNut = new THREE.Mesh(new THREE.CylinderGeometry(nutR, nutR * 0.9, 13, 64), blackOxideMat);
   erNut.position.y = stickout + 12.5;
   spinGroup.add(erNut);
 
   // 刀柄锥身
   const bodyR = Math.max(nutR + 2.5, 16);
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(bodyR, nutR * 0.92, 14, 28), darkChuckMat);
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(bodyR, nutR * 0.92, 14, 64), darkChuckMat);
   body.position.y = stickout + 26;
   spinGroup.add(body);
 
   // BT40 标志性法兰环 + V 槽
-  const flangeLower = new THREE.Mesh(new THREE.CylinderGeometry(bodyR + 5, bodyR + 5, 4.5, 28), brushedSteelMat);
+  const flangeLower = new THREE.Mesh(new THREE.CylinderGeometry(bodyR + 5, bodyR + 5, 4.5, 64), brushedSteelMat);
   flangeLower.position.y = stickout + 35.2;
   spinGroup.add(flangeLower);
 
-  const vGroove = new THREE.Mesh(new THREE.CylinderGeometry(bodyR + 2.2, bodyR + 2.2, 3.0, 28), darkChuckMat);
+  const vGroove = new THREE.Mesh(new THREE.CylinderGeometry(bodyR + 2.2, bodyR + 2.2, 3.0, 64), darkChuckMat);
   vGroove.position.y = stickout + 39.0;
   spinGroup.add(vGroove);
 
-  const flangeUpper = new THREE.Mesh(new THREE.CylinderGeometry(bodyR + 5, bodyR + 5, 5.0, 28), brushedSteelMat);
+  const flangeUpper = new THREE.Mesh(new THREE.CylinderGeometry(bodyR + 5, bodyR + 5, 5.0, 64), brushedSteelMat);
   flangeUpper.position.y = stickout + 43.0;
   spinGroup.add(flangeUpper);
 }
