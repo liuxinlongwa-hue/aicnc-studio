@@ -671,10 +671,13 @@ export default function App() {
         (prev) => ({
           ...prev,
           features: prev.features.filter((f) => f.id !== fid),
+          // 连带删掉这个特征关联的草图实体（否则2D里会残留一个黄色/绿色幽灵轮廓、点不动）
+          sketch_entities: (prev.sketch_entities ?? []).filter((s) => s.linked_feature_id !== fid),
         }),
         `删除特征 ${target?.name ?? fid}`,
       );
       setSelectedFeatureIds((prev) => prev.filter((id) => id !== fid));
+      setSelectedGeomRefs((prev) => prev.filter((g) => g.linked_feature_id !== fid));
     },
     [updatePartWithHistory],
   );
@@ -1939,6 +1942,15 @@ export default function App() {
               onUndoSteps={undoSteps}
               onRedoSteps={redoSteps}
               onChangePart={(next, label) => {
+                const removedIds = new Set(
+                  (partRef.current?.features ?? [])
+                    .filter((f) => !next.features.some((g) => g.id === f.id))
+                    .map((f) => f.id),
+                );
+                if (removedIds.size > 0) {
+                  setSelectedFeatureIds((prev) => prev.filter((id) => !removedIds.has(id)));
+                  setSelectedGeomRefs((prev) => prev.filter((g) => !g.linked_feature_id || !removedIds.has(g.linked_feature_id)));
+                }
                 updatePartWithHistory(next, label || '草图建模更新');
                 setAiParamResult(null);
               }}

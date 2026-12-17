@@ -575,8 +575,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
       if ((e.key === 'Backspace' || e.key === 'Delete') && selectedIds.length > 0 && activeOp === 'none') {
         e.preventDefault();
         const count = selectedIds.length;
-        commitSketches(sketches.filter((s) => !selectedIds.includes(s.id)));
-        setSelectedIds([]);
+        deleteSketchEntities(selectedIds);
         showToast(`已删除 ${count} 个草图图元`);
         return;
       }
@@ -2244,10 +2243,34 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
     commitSketches(sketches.map((s) => (s.id === selectedEntity.id ? { ...s, ...patch } : s)), false);
   };
 
-  const deleteSelected = () => {
-    if (selectedIds.length === 0) return;
-    commitSketches(sketches.filter((s) => !selectedIds.includes(s.id)));
+  // 删除草图图元：如果它已拉伸成 3D 特征，必须同步删掉那个 feature（否则 3D 留下“幽灵凸台”）
+  const deleteSketchEntities = (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    const linkedFeatureIds = new Set<string>();
+    sketches.forEach((s) => {
+      if (idSet.has(s.id) && s.linked_feature_id) linkedFeatureIds.add(s.linked_feature_id);
+    });
+    const nextSketches = sketches.filter((s) => !idSet.has(s.id));
+    if (linkedFeatureIds.size === 0) {
+      commitSketches(nextSketches);
+    } else {
+      setUndoStack((prev) => [...prev.slice(-24), sketches]);
+      setRedoStack([]);
+      onChangePart(
+        {
+          ...part,
+          sketch_entities: mergeVisibleSketches(nextSketches),
+          features: part.features.filter((f) => !linkedFeatureIds.has(f.id)),
+        },
+        `删除草图图元及关联的 ${linkedFeatureIds.size} 个3D特征`,
+      );
+    }
     setSelectedIds([]);
+  };
+
+  const deleteSelected = () => {
+    deleteSketchEntities(selectedIds);
   };
 
   // 生成网格线（10mm 主网格）

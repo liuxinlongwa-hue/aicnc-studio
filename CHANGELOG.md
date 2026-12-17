@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.18 — 2026-12-17
+
+### 删除草图图元 / 删除特征 双向同步（修“删完还留幽灵凸台/变黄点不动”）
+- 2D 草图删除（Delete 键 / 删除按钮）有 linked_feature_id 的图元时：同步删除 part.features 里的关联 3D 特征，不再留幽灵凸台
+- 3D/工程树删除特征时：同步删掉 linked_feature_id 关联的草图实体；并清掉 selectedFeatureIds / selectedGeomRefs 中指向已删特征的选中态（修“变黄无法交互”）
+- 草图 onChangePart 后自动清掉被删除特征的选中状态
+
 ## v0.9.17 — 2026-12-17
 
 ### 前端小幅重渲染优化
