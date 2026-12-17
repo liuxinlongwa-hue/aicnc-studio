@@ -34,6 +34,7 @@ import { RichTooltip } from './RichTooltip';
 import { ContextMenu, type ContextMenuState } from './ContextMenu';
 import { buildRealisticToolAssembly, disposeObject3D } from '../utils/tool3d';
 import { StockSimulator, type DeviationAuditResult } from '../utils/materialRemoval';
+import { useSimProgress } from '../utils/simClock';
 import {
   appendSelectiveEdgeBevelMeshes,
   buildCircularTopShoulderGeometry,
@@ -213,7 +214,6 @@ interface Viewport3DProps {
   onClearSelection: () => void;
   onChangeOrigin: (mode: OriginMode) => void;
   toolpathSegments: ToolpathSegment[];
-  simProgress: number; // 0..1
   simPlaying?: boolean;
   simSpeed?: number;
   onTogglePlay?: () => void;
@@ -471,7 +471,6 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   onClearSelection,
   onChangeOrigin,
   toolpathSegments,
-  simProgress,
   simPlaying = false,
   simSpeed = 5,
   onTogglePlay,
@@ -491,6 +490,9 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   onRestoreStock,
   onJumpToStock,
 }) => {
+  // 仿真进度走外部 store：只有本组件/Step4 订阅，播放时不再让整个 App 每帧重渲染
+  const simProgress = useSimProgress();
+
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
@@ -533,6 +535,9 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const lastSimPathModeRef = useRef<string>('');
   const needsRenderRef = useRef<boolean>(true);
   const pickablesRef = useRef<THREE.Object3D[]>([]);
+  const pickablesBaseRef = useRef<THREE.Object3D[]>([]);
+  const pickablesOverlayRef = useRef<THREE.Object3D[]>([]);
+  const overlayGroupRef = useRef<THREE.Group | null>(null);
   const draggableGroupsRef = useRef<Map<string, THREE.Group>>(new Map());
   const lastCenteredPartKeyRef = useRef<string>('');
 
@@ -944,6 +949,11 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     const partGroup = new THREE.Group();
     scene.add(partGroup);
     partGroupRef.current = partGroup;
+
+    // 选择高亮 / 拾取层独立分组（与主实体分开，只随选中状态重建）
+    const overlayGroup = new THREE.Group();
+    scene.add(overlayGroup);
+    overlayGroupRef.current = overlayGroup;
 
     // 实时材料去除仿真实体容器（VERICUT 风格 Dexel 金属切削毛坯）
     const simStockGroup = new THREE.Group();
@@ -1883,7 +1893,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       disposeObject3D(old);
       group.remove(old);
     }
-    pickablesRef.current = [];
+    pickablesBaseRef.current = [];
     draggableGroupsRef.current.clear();
     needsRenderRef.current = true;
 
@@ -1961,7 +1971,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           hoverTitle: `导入 3D 模型：${part.name}`,
           hoverSubtitle: '单击选中当前平面让 AI 生成加工特征 · 右键可在此高度新建 2D 草图',
         };
-        pickablesRef.current.push(customMesh);
+        pickablesBaseRef.current.push(customMesh);
         group.add(customMesh);
       }
 
@@ -2522,7 +2532,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           hoverTitle: `装夹禁区：${fz.name}`,
           hoverSubtitle: `高度 Z: ${fz.z_min}~${fz.z_max}mm · 碰撞检查已启用`,
         };
-        pickablesRef.current.push(fMesh);
+        pickablesBaseRef.current.push(fMesh);
         group.add(fMesh);
 
         const fEdges = new THREE.LineSegments(
@@ -2594,6 +2604,251 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       }
     }
 
+
+    // G54 三轴坐标箭头
+    const axisLen = 28;
+    const xArrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0.4, 0), axisLen, 0xdc2626, 6, 3.5);
+    const yArrow = new THREE.ArrowHelper(new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 0.4, 0), axisLen, 0x16a34a, 6, 3.5);
+    const zArrow = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0.4, 0), axisLen, 0x2563eb, 6, 3.5);
+    group.add(xArrow, yArrow, zArrow);
+
+    // 空白新建工程（has_body === false）：像 Fusion 360 一样在原点呈现 XY / XZ / YZ 三个可点击基准平面，选面即铺平进入 2D 草图！
+    if (part.has_body === false && !useDexelStock) {
+      const planeSize = 56;
+      const datumDefs: Array<{
+        id: string;
+        label: string;
+        subtitle: string;
+        color: string;
+        borderColor: string;
+        rotX: number;
+        rotY: number;
+        pos: [number, number, number];
+        ctx: SketchPlaneContext;
+      }> = [
+        {
+          id: 'datum_xy',
+          label: 'XY 顶面基准面（推荐）',
+          subtitle: '三轴 CNC 主加工平面 · 点击铺平进入 2D 草图',
+          color: '#3b82f6',
+          borderColor: '#1d4ed8',
+          rotX: -Math.PI / 2,
+          rotY: 0,
+          pos: [planeSize / 2, 0.05, -planeSize / 2],
+          ctx: {
+            id: 'plane_xy_datum',
+            label: 'XY 平面 (Z=0)',
+            zOffset: 0,
+            boundsX: [0, part.length_x || 100],
+            boundsY: [0, part.width_y || 80],
+          },
+        },
+        {
+          id: 'datum_xz',
+          label: 'XZ 前视基准面',
+          subtitle: '前视立面轮廓 · 点击铺平进入 2D 草图',
+          color: '#10b981',
+          borderColor: '#047857',
+          rotX: 0,
+          rotY: 0,
+          pos: [planeSize / 2, planeSize / 2, 0],
+          ctx: {
+            id: 'plane_xz_datum',
+            label: 'XZ 平面 (Y=0)',
+            zOffset: 0,
+            boundsX: [0, part.length_x || 100],
+            boundsY: [0, part.thickness_z || 60],
+            isSideFace: true,
+          },
+        },
+        {
+          id: 'datum_yz',
+          label: 'YZ 右视基准面',
+          subtitle: '侧视端面轮廓 · 点击铺平进入 2D 草图',
+          color: '#f59e0b',
+          borderColor: '#b45309',
+          rotX: 0,
+          rotY: Math.PI / 2,
+          pos: [0, planeSize / 2, -planeSize / 2],
+          ctx: {
+            id: 'plane_yz_datum',
+            label: 'YZ 平面 (X=0)',
+            zOffset: 0,
+            boundsX: [0, part.width_y || 80],
+            boundsY: [0, part.thickness_z || 60],
+            isSideFace: true,
+          },
+        },
+      ];
+
+      for (const d of datumDefs) {
+        const pGeo = new THREE.PlaneGeometry(planeSize, planeSize);
+        const pMat = new THREE.MeshBasicMaterial({
+          color: d.color,
+          transparent: true,
+          opacity: d.id === 'datum_xy' ? 0.22 : 0.14,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        const pMesh = new THREE.Mesh(pGeo, pMat);
+        pMesh.rotation.set(d.rotX, d.rotY, 0);
+        pMesh.position.set(d.pos[0], d.pos[1], d.pos[2]);
+        pMesh.userData = {
+          datumPlane: d.ctx,
+          pickPriority: d.id === 'datum_xy' ? 4 : 6,
+          hoverTitle: d.label,
+          hoverSubtitle: d.subtitle,
+        };
+        pickablesBaseRef.current.push(pMesh);
+        group.add(pMesh);
+
+        const eGeo = new THREE.EdgesGeometry(pGeo);
+        const eLine = new THREE.LineSegments(
+          eGeo,
+          new THREE.LineBasicMaterial({ color: d.borderColor, transparent: true, opacity: 0.75 }),
+        );
+        eLine.rotation.copy(pMesh.rotation);
+        eLine.position.copy(pMesh.position);
+        group.add(eLine);
+      }
+    }
+
+    if (currentStep === 2 && part.has_body !== false) {
+      const datumHole =
+        (part.datum_hole_id && part.features.find((f) => f.id === part.datum_hole_id)) ||
+        part.features
+          .filter((f) => f.type === 'hole' && f.enabled)
+          .sort((a, b) => (b.diameter ?? 0) - (a.diameter ?? 0))[0];
+
+      const candidates: Array<{ mode: OriginMode; cx: number; cy: number; label: string }> = [
+        { mode: 'top_front_left', cx: 0, cy: 0, label: '顶面左下角（矩形板料推荐）' },
+        { mode: 'top_center', cx: lx / 2, cy: ly / 2, label: '顶面正中心（对称件分中）' },
+        { mode: 'top_back_left', cx: 0, cy: ly, label: '顶面左上角（靠虎钳固定口）' },
+        { mode: 'top_front_right', cx: lx, cy: 0, label: '顶面右下角' },
+        { mode: 'top_back_right', cx: lx, cy: ly, label: '顶面右上角' },
+      ];
+      if (datumHole) {
+        candidates.push({
+          mode: 'datum_hole_center',
+          cx: datumHole.x,
+          cy: datumHole.y,
+          label: `主基准孔圆心（${datumHole.name} · 异型毛坯专用）`,
+        });
+      }
+      for (const c of candidates) {
+        const active = part.origin_mode === c.mode;
+        const sphere = new THREE.Mesh(
+          new THREE.SphereGeometry(active ? 3.8 : 2.8, 20, 20),
+          new THREE.MeshStandardMaterial({
+            color: active ? '#2563eb' : '#f59e0b',
+            emissive: active ? '#2563eb' : '#d97706',
+            emissiveIntensity: active ? 0.55 : 0.25,
+          }),
+        );
+        const [sx, , sz] = toThree(c.cx, c.cy, 0);
+        sphere.position.set(sx, 1.4, sz);
+        sphere.userData = {
+          originMode: c.mode,
+          pickPriority: 1,
+          hoverTitle: `设为对刀原点：${c.label}`,
+          hoverSubtitle: active ? '当前已选为 G54 原点 (X0 Y0 Z0)' : '点击即可把原点切到这里',
+        };
+        pickablesBaseRef.current.push(sphere);
+        group.add(sphere);
+      }
+    }
+    // ── 侧面草图特征：不按顶面渲染；在所选侧面画半透明切除/凸台体积，并裁剪到该面边界内 ──
+    for (const sf of part.features) {
+      if (!sf.enabled || !sf.sketch_plane_is_side || sf.type === 'boss') continue; // 侧面凸台已停用
+      const planeId = sf.sketch_plane_id || '';
+      const isLR = planeId === 'face_left' || planeId === 'face_right';
+      const pw = isLR ? ly : lx;
+      const ph = lz;
+      let rawPts: Array<[number, number]> = [];
+      if (sf.type === 'hole' && sf.diameter) {
+        const rr = sf.diameter / 2;
+        for (let k = 0; k < 64; k++) {
+          const a = (Math.PI * 2 * k) / 64;
+          rawPts.push([sf.x + rr * Math.cos(a), sf.y + rr * Math.sin(a)]);
+        }
+      } else if (sf.polygon_points && sf.polygon_points.length >= 3) {
+        rawPts = sf.polygon_points.map(([a, b]) => [a, b] as [number, number]);
+      } else if (sf.length && sf.width) {
+        const r2 = sf.type === 'slot' ? Math.min(sf.length, sf.width) / 2 : (sf.corner_radius ?? 0);
+        const shp = createRoundedRectShape(sf.length, sf.width, r2);
+        rawPts = shp.getPoints(24).map((p2) => [p2.x + sf.x, p2.y + sf.y] as [number, number]);
+      }
+      if (rawPts.length < 3) continue;
+      const clippedPts = clipPolygonToRect(rawPts, 0, 0, pw, ph);
+      if (clippedPts.length < 3) continue;
+      const ssh = new THREE.Shape();
+      clippedPts.forEach((p2, i2) => (i2 === 0 ? ssh.moveTo(p2[0], p2[1]) : ssh.lineTo(p2[0], p2[1])));
+      ssh.closePath();
+      const isBoss: boolean = false; // 侧面凸台已停用，这里只处理向内切除
+      const sd = Math.max(0.1, Math.min(isBoss ? 200 : lz * 2, Math.abs(sf.depth || 1)));
+      const sgeo = new THREE.ExtrudeGeometry(ssh, { depth: sd, bevelEnabled: false, curveSegments: 20 });
+      const sm = new THREE.Matrix4();
+      const xFaceL = toThree(0, 0, 0)[0];
+      const xFaceR = toThree(lx, 0, 0)[0];
+      const zFront = toThree(0, 0, 0)[2];
+      const zBack = toThree(0, ly, 0)[2];
+      if (planeId === 'face_back') {
+        sm.set(1, 0, 0, -ox, 0, 1, 0, -lz, 0, 0, isBoss ? -1 : 1, zBack, 0, 0, 0, 1);
+      } else if (planeId === 'face_left') {
+        sm.set(0, 0, isBoss ? -1 : 1, xFaceL, 0, 1, 0, -lz, -1, 0, 0, oy, 0, 0, 0, 1);
+      } else if (planeId === 'face_right') {
+        sm.set(0, 0, isBoss ? 1 : -1, xFaceR, 0, 1, 0, -lz, -1, 0, 0, oy, 0, 0, 0, 1);
+      } else {
+        sm.set(1, 0, 0, -ox, 0, 1, 0, -lz, 0, 0, isBoss ? 1 : -1, zFront, 0, 0, 0, 1);
+      }
+      sgeo.applyMatrix4(sm);
+      const smat = isBoss
+        ? new THREE.MeshStandardMaterial({ color: '#d97706', transparent: true, opacity: 0.0, side: THREE.DoubleSide, depthWrite: false, roughness: 0.5 })
+        : new THREE.MeshBasicMaterial({ color: '#2563eb', transparent: true, opacity: 0.0, side: THREE.DoubleSide, depthWrite: false });
+      const smesh = new THREE.Mesh(sgeo, smat);
+      smesh.renderOrder = 4;
+      smesh.userData.featureId = sf.id;
+      group.add(smesh);
+      const sedge = new THREE.LineSegments(
+        new THREE.EdgesGeometry(sgeo, 30),
+        new THREE.LineBasicMaterial({ color: isBoss ? '#b45309' : '#1d4ed8', transparent: true, opacity: 0.75 }),
+      );
+      group.add(sedge);
+    }
+    pickablesRef.current = [...pickablesBaseRef.current, ...pickablesOverlayRef.current];
+  }, [part, currentStep, viewMode, showStock, showConsumedSketches, shadingMode, useDexelStock]);
+
+  // 选择高亮 / 几何子图元拾取层：独立 effect。只在选中或拾取过滤变化时重建，
+  // 不再触发主实体重建（避免每次点选都重跑挤出 + CSG 布尔 + 法线平滑）。
+  useEffect(() => {
+    const group = overlayGroupRef.current;
+    if (!group) return;
+
+    while (group.children.length > 0) {
+      const old = group.children[0];
+      disposeObject3D(old);
+      group.remove(old);
+    }
+    pickablesOverlayRef.current = [];
+    needsRenderRef.current = true;
+
+    const lx = part.length_x;
+    const ly = part.width_y;
+    const lz = part.thickness_z;
+    const [ox, oy] = getOriginOffset(part);
+    const toThree = (cx: number, cy: number, cz: number): [number, number, number] => [
+      cx - ox,
+      cz,
+      -(cy - oy),
+    ];
+    const contourFeat = part.features.find((f) => f.type === 'contour');
+    const outerR =
+      (part.edge_fillet ?? 0) > 0.05
+        ? Math.min(part.edge_fillet ?? 0, lx * 0.25, ly * 0.25)
+        : (contourFeat?.corner_radius ?? 0);
+
+    const [bx, , bz] = toThree(lx / 2, ly / 2, 0);
+
     // 可拾取高亮特征
     const registerPickable = (
       mesh: THREE.Object3D,
@@ -2607,7 +2862,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         hoverTitle: feat.name,
         hoverSubtitle: `${subtitle} · 单击选中（Shift 多选）`,
       };
-      pickablesRef.current.push(mesh);
+      pickablesOverlayRef.current.push(mesh);
     };
 
     // 在实时切削毛坯模式下或实体已清空时，隐藏半透明特征色块以免遮挡或残留在空坐标系上
@@ -3013,7 +3268,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         hoverTitle: `面：${fd.ref.label}`,
         hoverSubtitle: `${fd.ref.size_hint} · 单击选中让 AI 修改，右键可在此面新建草图`,
       };
-      pickablesRef.current.push(fMesh);
+      pickablesOverlayRef.current.push(fMesh);
       group.add(fMesh);
 
       if (isSel) {
@@ -3065,7 +3320,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           hoverTitle: `孔内圆柱壁面：${feat.name}`,
           hoverSubtitle: `Ø${feat.diameter} × 深${feat.depth}mm · 单击选中可用 AI 改孔径/位置/螺旋镗孔`,
         };
-        pickablesRef.current.push(hwMesh);
+        pickablesOverlayRef.current.push(hwMesh);
         group.add(hwMesh);
 
         // 2) 盲孔底面（支持选中改深度/打穿通孔，或在此孔底新建草图打台阶孔）
@@ -3107,7 +3362,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             hoverTitle: `盲孔底面：${feat.name} (Z=-${dep})`,
             hoverSubtitle: `单击让 AI 改深度或打穿通孔，右键可在此孔底新建草图打台阶孔`,
           };
-          pickablesRef.current.push(hbMesh);
+          pickablesOverlayRef.current.push(hbMesh);
           group.add(hbMesh);
         }
       } else if ((feat.type === 'pocket' || feat.type === 'slot') && feat.length && feat.width) {
@@ -3152,7 +3407,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           hoverTitle: `型腔底面：${feat.name} (Z=-${dep})`,
           hoverSubtitle: `可在此面新建草图继续向下掏孔/子型腔，或让 AI 修改`,
         };
-        pickablesRef.current.push(pMesh);
+        pickablesOverlayRef.current.push(pMesh);
         group.add(pMesh);
         if (isSel) {
           const flEdge = new THREE.LineSegments(
@@ -3208,7 +3463,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             hoverTitle: `型腔侧壁：${feat.name} ${iw.label}`,
             hoverSubtitle: `壁宽 ${iw.w} × 深 ${dep}mm · 单击让 AI 改型腔尺寸或精修余量`,
           };
-          pickablesRef.current.push(wMesh);
+          pickablesOverlayRef.current.push(wMesh);
           group.add(wMesh);
           if (wSel) {
             const wEdges = new THREE.LineSegments(new THREE.EdgesGeometry(wGeo), new THREE.LineBasicMaterial({ color: '#1d4ed8' }));
@@ -3261,7 +3516,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           hoverTitle: `凸台顶面：${feat.name} (Z=+${feat.depth})`,
           hoverSubtitle: `单击选中让 AI 修改，右键可在此凸台顶面新建草图打孔`,
         };
-        pickablesRef.current.push(bMesh);
+        pickablesOverlayRef.current.push(bMesh);
         group.add(bMesh);
 
         // 凸台侧面（外圆柱壁或四侧壁）
@@ -3295,7 +3550,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           hoverTitle: `凸台侧面：${feat.name}`,
           hoverSubtitle: `高 ${feat.depth}mm · 单击让 AI 改凸台尺寸/高度`,
         };
-        pickablesRef.current.push(sideMesh);
+        pickablesOverlayRef.current.push(sideMesh);
         group.add(sideMesh);
       }
     }
@@ -3363,7 +3618,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           hoverTitle: `棱边：${ed.label}`,
           hoverSubtitle: `长 ${ed.len}mm · 当前 ${curEdgeDesc} · 可选倒 R 圆润角或 C 斜角`,
         };
-        pickablesRef.current.push(hitCyl);
+        pickablesOverlayRef.current.push(hitCyl);
         group.add(hitCyl);
 
         // 可见高亮管（选中时亮蓝，切到「边」过滤模式时淡琥珀提示所有可选边）
@@ -3423,7 +3678,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           hoverTitle: `棱角：${cd.label}`,
           hoverSubtitle: `当前 R${cd.r} · 单击/多选可让 AI 单独给这几个角倒圆角 R`,
         };
-        pickablesRef.current.push(cornerHit);
+        pickablesOverlayRef.current.push(cornerHit);
         group.add(cornerHit);
 
         if (isSel || pickFilter === 'corner' || pickFilter === 'edge') {
@@ -3483,7 +3738,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           hoverTitle: `孔口圆边：${feat.name}`,
           hoverSubtitle: `当前 ${holeEdgeTag} · 支持倒 R 圆润角或 C45° 斜角`,
         };
-        pickablesRef.current.push(torMesh);
+        pickablesOverlayRef.current.push(torMesh);
         group.add(torMesh);
 
         // 盲孔底部圆边
@@ -3515,7 +3770,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             hoverTitle: `孔底圆边：${feat.name}`,
             hoverSubtitle: `位于 Z=-${dep}mm · 可选中检查或修改孔底倒角/深度`,
           };
-          pickablesRef.current.push(bTor);
+          pickablesOverlayRef.current.push(bTor);
           group.add(bTor);
         }
       } else if ((feat.type === 'pocket' || feat.type === 'slot') && feat.length && feat.width) {
@@ -3556,7 +3811,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             hoverTitle: `型腔内角：${feat.name} ${pc.label}`,
             hoverSubtitle: `当前内圆角 R${feat.corner_radius} · 单击/多选可让 AI 改内 R 角防震刀`,
           };
-          pickablesRef.current.push(cHit);
+          pickablesOverlayRef.current.push(cHit);
           group.add(cHit);
           if (cSel || pickFilter === 'corner') {
             const cVis = new THREE.Mesh(
@@ -3607,7 +3862,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             hoverTitle: `型腔顶边：${feat.name} ${pe.label}`,
             hoverSubtitle: `当前倒角 C${feat.chamfer ?? 0} · 单击/多选可让 AI 倒斜角或修改`,
           };
-          pickablesRef.current.push(eHit);
+          pickablesOverlayRef.current.push(eHit);
           group.add(eHit);
           if (eSel || pickFilter === 'edge') {
             const eVis = new THREE.Mesh(
@@ -3650,7 +3905,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             hoverTitle: `凸台顶边：${feat.name}`,
             hoverSubtitle: `当前倒角 C${feat.chamfer ?? 0} · 单击/多选可让 AI 倒斜角`,
           };
-          pickablesRef.current.push(btMesh);
+          pickablesOverlayRef.current.push(btMesh);
           group.add(btMesh);
         }
       }
@@ -3679,7 +3934,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         hoverTitle: `外圆柱面 Ø${lx}`,
         hoverSubtitle: `厚 ${lz}mm · 单击让 AI 改外径/厚度`,
       };
-      pickablesRef.current.push(ocMesh);
+      pickablesOverlayRef.current.push(ocMesh);
       group.add(ocMesh);
 
       const oeRefId = 'edge_outer_top_circle';
@@ -3706,223 +3961,13 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         hoverTitle: `顶面外圆边 Ø${lx}`,
         hoverSubtitle: `当前 ${circDesc} · 支持倒 R 圆润角或 C45° 斜角`,
       };
-      pickablesRef.current.push(oeMesh);
+      pickablesOverlayRef.current.push(oeMesh);
       group.add(oeMesh);
     }
     }
 
-    // G54 三轴坐标箭头
-    const axisLen = 28;
-    const xArrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0.4, 0), axisLen, 0xdc2626, 6, 3.5);
-    const yArrow = new THREE.ArrowHelper(new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 0.4, 0), axisLen, 0x16a34a, 6, 3.5);
-    const zArrow = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0.4, 0), axisLen, 0x2563eb, 6, 3.5);
-    group.add(xArrow, yArrow, zArrow);
-
-    // 空白新建工程（has_body === false）：像 Fusion 360 一样在原点呈现 XY / XZ / YZ 三个可点击基准平面，选面即铺平进入 2D 草图！
-    if (part.has_body === false && !useDexelStock) {
-      const planeSize = 56;
-      const datumDefs: Array<{
-        id: string;
-        label: string;
-        subtitle: string;
-        color: string;
-        borderColor: string;
-        rotX: number;
-        rotY: number;
-        pos: [number, number, number];
-        ctx: SketchPlaneContext;
-      }> = [
-        {
-          id: 'datum_xy',
-          label: 'XY 顶面基准面（推荐）',
-          subtitle: '三轴 CNC 主加工平面 · 点击铺平进入 2D 草图',
-          color: '#3b82f6',
-          borderColor: '#1d4ed8',
-          rotX: -Math.PI / 2,
-          rotY: 0,
-          pos: [planeSize / 2, 0.05, -planeSize / 2],
-          ctx: {
-            id: 'plane_xy_datum',
-            label: 'XY 平面 (Z=0)',
-            zOffset: 0,
-            boundsX: [0, part.length_x || 100],
-            boundsY: [0, part.width_y || 80],
-          },
-        },
-        {
-          id: 'datum_xz',
-          label: 'XZ 前视基准面',
-          subtitle: '前视立面轮廓 · 点击铺平进入 2D 草图',
-          color: '#10b981',
-          borderColor: '#047857',
-          rotX: 0,
-          rotY: 0,
-          pos: [planeSize / 2, planeSize / 2, 0],
-          ctx: {
-            id: 'plane_xz_datum',
-            label: 'XZ 平面 (Y=0)',
-            zOffset: 0,
-            boundsX: [0, part.length_x || 100],
-            boundsY: [0, part.thickness_z || 60],
-            isSideFace: true,
-          },
-        },
-        {
-          id: 'datum_yz',
-          label: 'YZ 右视基准面',
-          subtitle: '侧视端面轮廓 · 点击铺平进入 2D 草图',
-          color: '#f59e0b',
-          borderColor: '#b45309',
-          rotX: 0,
-          rotY: Math.PI / 2,
-          pos: [0, planeSize / 2, -planeSize / 2],
-          ctx: {
-            id: 'plane_yz_datum',
-            label: 'YZ 平面 (X=0)',
-            zOffset: 0,
-            boundsX: [0, part.width_y || 80],
-            boundsY: [0, part.thickness_z || 60],
-            isSideFace: true,
-          },
-        },
-      ];
-
-      for (const d of datumDefs) {
-        const pGeo = new THREE.PlaneGeometry(planeSize, planeSize);
-        const pMat = new THREE.MeshBasicMaterial({
-          color: d.color,
-          transparent: true,
-          opacity: d.id === 'datum_xy' ? 0.22 : 0.14,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        });
-        const pMesh = new THREE.Mesh(pGeo, pMat);
-        pMesh.rotation.set(d.rotX, d.rotY, 0);
-        pMesh.position.set(d.pos[0], d.pos[1], d.pos[2]);
-        pMesh.userData = {
-          datumPlane: d.ctx,
-          pickPriority: d.id === 'datum_xy' ? 4 : 6,
-          hoverTitle: d.label,
-          hoverSubtitle: d.subtitle,
-        };
-        pickablesRef.current.push(pMesh);
-        group.add(pMesh);
-
-        const eGeo = new THREE.EdgesGeometry(pGeo);
-        const eLine = new THREE.LineSegments(
-          eGeo,
-          new THREE.LineBasicMaterial({ color: d.borderColor, transparent: true, opacity: 0.75 }),
-        );
-        eLine.rotation.copy(pMesh.rotation);
-        eLine.position.copy(pMesh.position);
-        group.add(eLine);
-      }
-    }
-
-    if (currentStep === 2 && part.has_body !== false) {
-      const datumHole =
-        (part.datum_hole_id && part.features.find((f) => f.id === part.datum_hole_id)) ||
-        part.features
-          .filter((f) => f.type === 'hole' && f.enabled)
-          .sort((a, b) => (b.diameter ?? 0) - (a.diameter ?? 0))[0];
-
-      const candidates: Array<{ mode: OriginMode; cx: number; cy: number; label: string }> = [
-        { mode: 'top_front_left', cx: 0, cy: 0, label: '顶面左下角（矩形板料推荐）' },
-        { mode: 'top_center', cx: lx / 2, cy: ly / 2, label: '顶面正中心（对称件分中）' },
-        { mode: 'top_back_left', cx: 0, cy: ly, label: '顶面左上角（靠虎钳固定口）' },
-        { mode: 'top_front_right', cx: lx, cy: 0, label: '顶面右下角' },
-        { mode: 'top_back_right', cx: lx, cy: ly, label: '顶面右上角' },
-      ];
-      if (datumHole) {
-        candidates.push({
-          mode: 'datum_hole_center',
-          cx: datumHole.x,
-          cy: datumHole.y,
-          label: `主基准孔圆心（${datumHole.name} · 异型毛坯专用）`,
-        });
-      }
-      for (const c of candidates) {
-        const active = part.origin_mode === c.mode;
-        const sphere = new THREE.Mesh(
-          new THREE.SphereGeometry(active ? 3.8 : 2.8, 20, 20),
-          new THREE.MeshStandardMaterial({
-            color: active ? '#2563eb' : '#f59e0b',
-            emissive: active ? '#2563eb' : '#d97706',
-            emissiveIntensity: active ? 0.55 : 0.25,
-          }),
-        );
-        const [sx, , sz] = toThree(c.cx, c.cy, 0);
-        sphere.position.set(sx, 1.4, sz);
-        sphere.userData = {
-          originMode: c.mode,
-          pickPriority: 1,
-          hoverTitle: `设为对刀原点：${c.label}`,
-          hoverSubtitle: active ? '当前已选为 G54 原点 (X0 Y0 Z0)' : '点击即可把原点切到这里',
-        };
-        pickablesRef.current.push(sphere);
-        group.add(sphere);
-      }
-    }
-    // ── 侧面草图特征：不按顶面渲染；在所选侧面画半透明切除/凸台体积，并裁剪到该面边界内 ──
-    for (const sf of part.features) {
-      if (!sf.enabled || !sf.sketch_plane_is_side || sf.type === 'boss') continue; // 侧面凸台已停用
-      const planeId = sf.sketch_plane_id || '';
-      const isLR = planeId === 'face_left' || planeId === 'face_right';
-      const pw = isLR ? ly : lx;
-      const ph = lz;
-      let rawPts: Array<[number, number]> = [];
-      if (sf.type === 'hole' && sf.diameter) {
-        const rr = sf.diameter / 2;
-        for (let k = 0; k < 64; k++) {
-          const a = (Math.PI * 2 * k) / 64;
-          rawPts.push([sf.x + rr * Math.cos(a), sf.y + rr * Math.sin(a)]);
-        }
-      } else if (sf.polygon_points && sf.polygon_points.length >= 3) {
-        rawPts = sf.polygon_points.map(([a, b]) => [a, b] as [number, number]);
-      } else if (sf.length && sf.width) {
-        const r2 = sf.type === 'slot' ? Math.min(sf.length, sf.width) / 2 : (sf.corner_radius ?? 0);
-        const shp = createRoundedRectShape(sf.length, sf.width, r2);
-        rawPts = shp.getPoints(24).map((p2) => [p2.x + sf.x, p2.y + sf.y] as [number, number]);
-      }
-      if (rawPts.length < 3) continue;
-      const clippedPts = clipPolygonToRect(rawPts, 0, 0, pw, ph);
-      if (clippedPts.length < 3) continue;
-      const ssh = new THREE.Shape();
-      clippedPts.forEach((p2, i2) => (i2 === 0 ? ssh.moveTo(p2[0], p2[1]) : ssh.lineTo(p2[0], p2[1])));
-      ssh.closePath();
-      const isBoss: boolean = false; // 侧面凸台已停用，这里只处理向内切除
-      const sd = Math.max(0.1, Math.min(isBoss ? 200 : lz * 2, Math.abs(sf.depth || 1)));
-      const sgeo = new THREE.ExtrudeGeometry(ssh, { depth: sd, bevelEnabled: false, curveSegments: 20 });
-      const sm = new THREE.Matrix4();
-      const xFaceL = toThree(0, 0, 0)[0];
-      const xFaceR = toThree(lx, 0, 0)[0];
-      const zFront = toThree(0, 0, 0)[2];
-      const zBack = toThree(0, ly, 0)[2];
-      if (planeId === 'face_back') {
-        sm.set(1, 0, 0, -ox, 0, 1, 0, -lz, 0, 0, isBoss ? -1 : 1, zBack, 0, 0, 0, 1);
-      } else if (planeId === 'face_left') {
-        sm.set(0, 0, isBoss ? -1 : 1, xFaceL, 0, 1, 0, -lz, -1, 0, 0, oy, 0, 0, 0, 1);
-      } else if (planeId === 'face_right') {
-        sm.set(0, 0, isBoss ? 1 : -1, xFaceR, 0, 1, 0, -lz, -1, 0, 0, oy, 0, 0, 0, 1);
-      } else {
-        sm.set(1, 0, 0, -ox, 0, 1, 0, -lz, 0, 0, isBoss ? 1 : -1, zFront, 0, 0, 0, 1);
-      }
-      sgeo.applyMatrix4(sm);
-      const smat = isBoss
-        ? new THREE.MeshStandardMaterial({ color: '#d97706', transparent: true, opacity: 0.0, side: THREE.DoubleSide, depthWrite: false, roughness: 0.5 })
-        : new THREE.MeshBasicMaterial({ color: '#2563eb', transparent: true, opacity: 0.0, side: THREE.DoubleSide, depthWrite: false });
-      const smesh = new THREE.Mesh(sgeo, smat);
-      smesh.renderOrder = 4;
-      smesh.userData.featureId = sf.id;
-      group.add(smesh);
-      const sedge = new THREE.LineSegments(
-        new THREE.EdgesGeometry(sgeo, 30),
-        new THREE.LineBasicMaterial({ color: isBoss ? '#b45309' : '#1d4ed8', transparent: true, opacity: 0.75 }),
-      );
-      group.add(sedge);
-    }
-  }, [part, currentStep, viewMode, selectedFeatureIds, selectedGeomRefs, pickFilter, showStock, showConsumedSketches, shadingMode, highlightedOpFeatureId, useDexelStock]);
-
+    pickablesRef.current = [...pickablesBaseRef.current, ...pickablesOverlayRef.current];
+  }, [part, selectedFeatureIds, selectedGeomRefs, pickFilter, highlightedOpFeatureId, useDexelStock]);
   // 初始化 / 重建实时材料去除仿真引擎（仅当毛坯几何、原点或材料变化时重建）
   useEffect(() => {
     const simGroup = simStockGroupRef.current;

@@ -1,4 +1,4 @@
-import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, Download, Loader2, Pause, Play } from 'lucide-react';
 import {
   exportRealStep,
@@ -55,6 +55,7 @@ import { startOnboardingTour } from './components/OnboardingTour';
 import { syncSketchesWithFeatures } from './utils/sketchGeometry';
 import { assessPatchRisk } from './utils/aiGuard';
 import { applyPatchesToPart, formatPatchCompact } from './utils/applyPatches';
+import { getSimProgress, setSimProgress } from './utils/simClock';
 
 const DEFAULT_AI_CONFIG: AIProviderConfig = {
   provider: 'deepseek',
@@ -296,7 +297,6 @@ export default function App() {
 
   // 刀路仿真播放状态：始终从 0% 第一刀进刀前开始（0.5x 慢放看进刀 / 1x 真实 / 3x 默认 / 10x / 30x）
   const [simPlaying, setSimPlaying] = useState(false);
-  const [simProgress, setSimProgress] = useState(0);
   const [simSpeed, setSimSpeed] = useState<number>(3);
   const simRafRef = useRef<number | null>(null);
   const simLastTsRef = useRef<number>(0);
@@ -503,21 +503,13 @@ export default function App() {
     const tick = (now: number) => {
       const dtSec = Math.min(0.1, Math.max(0, (now - simLastTsRef.current) / 1000));
       simLastTsRef.current = now;
-      let reachedEnd = false;
-      startTransition(() => {
-        setSimProgress((p) => {
-          const next = p + (dtSec * simSpeed) / totalPhysicalSec;
-          if (next >= 1) {
-            reachedEnd = true;
-            return 1;
-          }
-          return next;
-        });
-      });
-      if (reachedEnd) {
+      const next = getSimProgress() + (dtSec * simSpeed) / totalPhysicalSec;
+      if (next >= 1) {
+        setSimProgress(1);
         setSimPlaying(false);
         simRafRef.current = null;
       } else {
+        setSimProgress(next);
         simRafRef.current = requestAnimationFrame(tick);
       }
     };
@@ -1622,7 +1614,7 @@ export default function App() {
       return;
     }
     setSimPlaying((v) => {
-      if (!v) setSimProgress((p) => (p >= 0.99 ? 0 : p));
+      if (!v && getSimProgress() >= 0.99) setSimProgress(0);
       return !v;
     });
   }, [currentStep]);
@@ -1880,7 +1872,6 @@ export default function App() {
             }}
             onChangeOrigin={handleChangeOrigin}
             toolpathSegments={plan?.toolpath_segments ?? EMPTY_TOOLPATH_SEGMENTS}
-            simProgress={simProgress}
             simPlaying={simPlaying}
             simSpeed={simSpeed}
             onTogglePlay={handleQuickToggleSim}
@@ -2296,9 +2287,8 @@ export default function App() {
               <Step4SimulateCheck
                 plan={plan}
                 simPlaying={simPlaying}
-                simProgress={simProgress}
                 onTogglePlay={() => {
-                  if (!simPlaying && simProgress >= 0.99) setSimProgress(0);
+                  if (!simPlaying && getSimProgress() >= 0.99) setSimProgress(0);
                   setSimPlaying((v) => !v);
                 }}
                 onResetSim={() => {

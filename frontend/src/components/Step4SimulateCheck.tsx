@@ -11,11 +11,11 @@ import {
 } from 'lucide-react';
 import type { PlanResponse } from '../types/cnc';
 import { RichTooltip } from './RichTooltip';
+import { useSimProgress } from '../utils/simClock';
 
 interface Step4SimulateCheckProps {
   plan: PlanResponse | null;
   simPlaying: boolean;
-  simProgress: number;
   onTogglePlay: () => void;
   onResetSim: () => void;
   onSeekSim: (p: number) => void;
@@ -30,11 +30,11 @@ function formatDuration(sec: number): string {
 export const Step4SimulateCheck: React.FC<Step4SimulateCheckProps> = React.memo(({
   plan,
   simPlaying,
-  simProgress,
   onTogglePlay,
   onResetSim,
   onSeekSim,
 }) => {
+  const simProgress = useSimProgress();
   if (!plan) {
     return <div className="text-xs text-slate-500 py-8 text-center">暂无仿真数据</div>;
   }

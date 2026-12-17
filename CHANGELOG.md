@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.9.21 — 2026-12-17
+
+### Viewport3D 选择高亮层拆分：选中不再重建主实体（118ms → 13ms）
+- 原主 effect 依赖 selectedFeatureIds / selectedGeomRefs / highlightedOpFeatureId：点选特征或面/边/角会整棵重建（重跑 Extrude + CSG 布尔 + 法线平滑）
+- 把「特征高亮 + 面/边/角拾取层」拆成独立 overlay effect，挂在 overlayGroup；主实体 effect 只依赖 part / 视图模式等
+- pickables 拆成 base + overlay 两份合并（拾取行为不变）；选择高亮的着色/轮廓随选中即时重建
+- 实测用户工程建模步骤点选异形凸台（CDP CPU Profile）：主线程 JS 118ms → 13ms
+
+### 仿真进度改外部 store（simClock）：播放时不再每帧重渲染整个 App
+- simProgress 原来放在 App 的 useState：60fps 的 rAF 每帧都让 2500 行 App 重渲染
+- 新增 utils/simClock.ts（useSyncExternalStore）：只有 Viewport3D 与 Step4SimulateCheck 订阅；App 不再持有 simProgress state
+- 实测用户工程 2s 仿真播放（dev）：主线程 JS 598ms → 239ms；生产构建 150ms
+- 去掉 App 里已不需要的 startTransition 包装
+
+### 实测结论：StockSimulator 不做 Web Worker
+- 2s 仿真播放里 StockSimulator 只占约 8ms（flushDirtyRegion + updateSkirtPositions），Worker 化没有收益，未做
+- 新增 simClock 单元测试（21 前端测试）
+
 ## v0.9.20 — 2026-12-17
 
 ### 仿真播放：进度更新标为 React transition
