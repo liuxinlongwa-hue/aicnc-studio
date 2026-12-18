@@ -28,10 +28,15 @@ class TestAiOptimizeEndpoint(unittest.TestCase):
                    'tools': [t.model_dump() for t in DEFAULT_TOOLS],
                    'ai_config': {'provider': 'deepseek', 'base_url': 'https://api.deepseek.com',
                                  'api_key': 'k', 'model': 'deepseek-flash'}}
-        with patch('app.services.ai_service._post_chat_completions_with_retry', AsyncMock(return_value=_Resp())):
+        mock = AsyncMock(return_value=_Resp())
+        with patch('app.services.ai_service._post_chat_completions_with_retry', mock):
             r = TestClient(app).post('/api/ai/optimize-params', json=payload)
         self.assertEqual(r.status_code, 200, r.text[:200])
         self.assertIn('overrides', r.json())
+        # AI 上下文里必须带工序 warnings/status（如「近满刀切槽」）才能给出选刀/策略建议
+        sent = str(mock.call_args.args[2]['messages'][-1]['content'])
+        self.assertIn('warnings', sent)
+        self.assertIn('status', sent)
 
 
 if __name__ == '__main__':

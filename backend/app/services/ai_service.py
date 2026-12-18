@@ -2941,6 +2941,7 @@ async def optimize_cutting_params_with_ai(
             "给出稳妥、保守、绝不断刀不闷车的专业切削参数（尤其是每次 Z 下刀深度 step_down、径向步距 step_over、转速 rpm、平面进给 feed_xy、Z下刀进给 feed_z、顺/逆铣方向及去接刀纹/光刀策略）。\n"
             "原则：\n"
             "0. 先看上下文 material 的标准切削数据：vc_range_text 线速 / fz_range_text 每齿进给 / recommended_flutes 刃数 / recommended_tool 推荐刀 / ap_ratio / ae_ratio；推荐的 rpm 须按 rpm=1000×Vc÷(π×D) 从标准线速算出，step_down/step_over 不得超出标准比例，再按 machine.category（industrial 工业机 / desktop 桌面机）+ spindle_kw + rigidity_factor 做保守修正。\n"
+            "   · operations[].warnings 是系统对这道工序的提醒（如近满刀切槽 Ø4 / 槽宽4.2）—— 若警告属「选刀/策略」问题（换小刀、改摆线铣槽），参数改不动它：请在 summary 或该条 reason 里直接给中文建议，别只改数值。\n"
             "1. 首件与新手优先保守：飞面大刀盘切钢 Z 下刀应 ≤ 0.40~0.50mm；750W 伺服切 A3 钢 Ø6 立铣刀 Z 下刀 ≤ 0.18~0.25mm；304 不锈钢严禁干切且严禁每齿进给过低蹭刃硬化。\n"
             "2. 严格返回 JSON 对象（json_object 模式）：\n"
             "{\n"
@@ -2974,6 +2975,8 @@ async def optimize_cutting_params_with_ai(
                     "feature_name": o.feature_name,
                     "op_type": o.op_type,
                     "op_label": o.op_label,
+                    "status": o.status,
+                    "warnings": list(o.messages[:3]),
                     "tool_name": o.tool_name,
                     "tool_diameter": o.tool_diameter,
                     "tool_number": o.tool_number,

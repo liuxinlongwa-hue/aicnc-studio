@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.79 — 2026-12-19
+
+### AI 参数优化的上下文补上「工序警告」warnings/status
+- 之前 AI 看不到 op.messages 里的警告（近满刀切槽等）→ 只会调参数，不知道有选刀/策略问题
+- 现在 context.operations[] 加 status + warnings；提示词：若警告属选刀/策略问题（换小刀、摆线铣槽），在 summary 或 reason 里直接给中文建议
+- 测试：断言 optimize-params 的 LLM payload 必须含 warnings/status
+
 ## v0.9.78 — 2026-12-19
 
 ### 自动补偿说明不再报黄（warn → 普通提示）
