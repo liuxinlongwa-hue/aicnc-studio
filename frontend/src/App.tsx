@@ -2533,6 +2533,7 @@ export default function App() {
             )}
             {currentStep === 4 && (
               <Step4SimulateCheck
+                part={part}
                 plan={plan}
                 simPlaying={simPlaying}
                 simSpeed={simSpeed}

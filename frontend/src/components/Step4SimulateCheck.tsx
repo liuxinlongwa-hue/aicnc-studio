@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -9,12 +9,15 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
-import type { PlanResponse } from '../types/cnc';
+import type { PartModel, PlanResponse } from '../types/cnc';
+import { fetchSolidMesh } from '../api/client';
+import { analyzeUndercut, type UndercutCheckResult } from '../utils/undercutCheck';
 import { RichTooltip } from './RichTooltip';
 import { useSimProgress } from '../utils/simClock';
 import { SimSpeedSelect, simPlaybackTotalSec, formatPlaybackDuration } from './SimSpeedSelect';
 
 interface Step4SimulateCheckProps {
+  part: PartModel;
   plan: PlanResponse | null;
   simPlaying: boolean;
   simSpeed: number;
@@ -31,6 +34,7 @@ function formatDuration(sec: number): string {
 }
 
 export const Step4SimulateCheck: React.FC<Step4SimulateCheckProps> = React.memo(({
+  part,
   plan,
   simPlaying,
   simSpeed,
@@ -40,6 +44,27 @@ export const Step4SimulateCheck: React.FC<Step4SimulateCheckProps> = React.memo(
   onSeekSim,
 }) => {
   const simProgress = useSimProgress();
+  const [undercutRes, setUndercutRes] = useState<UndercutCheckResult | null>(null);
+  const [undercutBusy, setUndercutBusy] = useState(false);
+  const [undercutErr, setUndercutErr] = useState('');
+
+  const runUndercutCheck = async () => {
+    setUndercutBusy(true);
+    setUndercutErr('');
+    try {
+      const res = await fetchSolidMesh(part, 0.2);
+      if (!res.available || !res.mesh?.positions || !res.mesh?.indices) {
+        setUndercutErr(res.reason || '实体内核不可用，无法做倒扣体检');
+      } else {
+        setUndercutRes(analyzeUndercut(res.mesh, part));
+      }
+    } catch (e) {
+      setUndercutErr(String(e).slice(0, 120));
+    } finally {
+      setUndercutBusy(false);
+    }
+  };
+
   if (!plan) {
     return <div className="text-xs text-slate-500 py-8 text-center">暂无仿真数据</div>;
   }
@@ -192,6 +217,36 @@ export const Step4SimulateCheck: React.FC<Step4SimulateCheckProps> = React.memo(
             )}
           </div>
         ))}
+      </div>
+
+      {/* 多层 dexel 倒扣体检 */}
+      <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-3 space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-indigo-900">多层 dexel 倒扣体检</span>
+          <button
+            type="button"
+            disabled={undercutBusy}
+            onClick={runUndercutCheck}
+            className="h-6 px-2 rounded border border-indigo-300 bg-white hover:bg-indigo-100 text-[10.5px] font-medium text-indigo-800 disabled:opacity-50"
+          >
+            {undercutBusy ? '分析中…' : '运行倒扣体检'}
+          </button>
+        </div>
+        <div className="text-[10.5px] leading-relaxed text-indigo-900/80">
+          用内核三角网格逐列沿 Z 求交，看有无「同列多层实体 / 悬空」——3 轴自上而下铣不到这些地方。
+        </div>
+        {undercutRes && (
+          <div
+            className={`rounded-md border px-2 py-1.5 text-[11px] font-medium ${
+              undercutRes.ok
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-amber-300 bg-amber-50 text-amber-900'
+            }`}
+          >
+            {undercutRes.message}
+          </div>
+        )}
+        {undercutErr && <div className="text-[11px] text-red-600">{undercutErr}</div>}
       </div>
     </div>
   );
