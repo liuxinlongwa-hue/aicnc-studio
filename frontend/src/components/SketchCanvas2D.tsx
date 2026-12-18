@@ -256,6 +256,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
 
   // AI 草图助手状态
   const [aiPrompt, setAiPrompt] = useState('');
+  const [aiBarOpen, setAiBarOpen] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiNotice, setAiNotice] = useState<{ text: string; actions?: string[]; provider: string } | null>(null);
 
@@ -4601,7 +4602,17 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
           </div>
         )}
 
-        {/* 底部内嵌 AI 全能草图联动条 */}
+        {/* 底部内嵌 AI 全能草图联动条（默认折叠成小按钮，避免遮挡右侧草图参数面板） */}
+        {!aiBarOpen ? (
+          <button
+            type="button"
+            onClick={() => setAiBarOpen(true)}
+            className="absolute bottom-3 left-3 z-30 h-7 px-2.5 rounded-md bg-[#181b20]/95 border border-[#303744] shadow-xl text-[11px] text-blue-200 flex items-center gap-1 hover:bg-[#232a36]"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-blue-400" />
+            AI 草图助手（点击展开）
+          </button>
+        ) : (
         <div className="absolute bottom-3 left-1/2 -translate-x-1/2 w-[min(740px,calc(100%-24px))] bg-[#181b20]/95 backdrop-blur-md border border-[#303744] rounded-md shadow-2xl p-2 space-y-1.5 text-slate-100">
           {aiNotice && (
             <div className="px-2 py-1 rounded bg-[#232934] border border-blue-500/30 text-[11px] text-blue-200 flex items-center justify-between gap-2">
@@ -4652,7 +4663,11 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
               </button>
             ))}
           </div>
+          <div className="flex justify-end">
+            <button type="button" onClick={() => setAiBarOpen(false)} className="text-[10px] text-slate-400 hover:text-white">收起 ✕</button>
+          </div>
         </div>
+        )}
 
         {/* 空白草图起步引导提示条 */}
         {part.has_body === false && selectedIds.length === 0 && activeOp === 'none' && (
