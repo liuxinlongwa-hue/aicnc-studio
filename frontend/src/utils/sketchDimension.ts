@@ -41,6 +41,8 @@ export interface SketchDimensionItem {
   ref2: DimRef | null;
   offsetPt: DimPt;
   axisHint?: 'x' | 'y' | 'aligned' | 'diameter';
+  // 所属草图面（不同面各自显示自己的标注）
+  sketch_plane_id?: string | null;
 }
 
 export interface DimensionVisual {

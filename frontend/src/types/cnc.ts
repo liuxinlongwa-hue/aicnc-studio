@@ -1,3 +1,5 @@
+import type { SketchDimensionItem } from '../utils/sketchDimension';
+
 export type FeatureType =
   | 'top_face'
   | 'hole'
@@ -146,6 +148,8 @@ export interface PartModel {
   edge_chamfers?: Record<string, number>;
   top_edge_fillets?: Record<string, number>;
   sketch_entities?: SketchEntity[];
+  // 草图上的可编辑尺寸标注（持久化；编辑数值可驱动草图/3D/刀路）
+  sketch_dimensions?: SketchDimensionItem[];
   fixtures?: FixtureZone[];
   custom_mesh_positions?: number[] | null;
   features: FeatureItem[];

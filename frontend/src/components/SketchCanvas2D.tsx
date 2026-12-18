@@ -216,7 +216,13 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
   const [panState, setPanState] = useState<{ startClientX: number; startClientY: number; origVB: typeof viewBox; clearSelOnClick?: boolean } | null>(null);
 
   // 智能尺寸标注与参数驱动（D 键：点单边 / 点两边 / 点两点 / 点圆 → 拉出引出线测长并可直接改数同步草图+3D+刀路）
-  const [dimensions, setDimensions] = useState<SketchDimensionItem[]>([]);
+  // 尺寸标注持久化在 part.sketch_dimensions（重进草图/刷新后仍在，可继续改数值驱动）
+  const dimensions = part.sketch_dimensions ?? [];
+  const setDimensions = (updater: SketchDimensionItem[] | ((prev: SketchDimensionItem[]) => SketchDimensionItem[])) => {
+    const prev = part.sketch_dimensions ?? [];
+    const next = typeof updater === 'function' ? updater(prev) : updater;
+    onChangePart({ ...part, sketch_dimensions: next }, '草图尺寸标注');
+  };
   const [dimHoverRef, setDimHoverRef] = useState<DimRef | null>(null);
   const [dimPick1, setDimPick1] = useState<DimRef | null>(null);
   const [dimPick2, setDimPick2] = useState<DimRef | null>(null);
@@ -1820,6 +1826,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
           ref1: dimPick1,
           ref2: dimPick2,
           offsetPt: { x: round2(rawWorld.x), y: round2(rawWorld.y) },
+          sketch_plane_id: activeSketchPlaneId,
         };
         const vis = computeDimensionVisual(newDim, part, sketches, strokeUnit);
         if (vis) {
@@ -1846,6 +1853,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
             ref1: dimPick1,
             ref2: null,
             offsetPt: { x: round2(rawWorld.x), y: round2(rawWorld.y) },
+          sketch_plane_id: activeSketchPlaneId,
           };
           const vis = computeDimensionVisual(newDim, part, sketches, strokeUnit);
           if (vis) {
@@ -3490,7 +3498,9 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
 
             {/* 正在拉出的实时尺寸预览 + 所有已放置的尺寸标注 */}
             {[
-              ...dimensions.map((d) => ({ item: d, isDraft: false })),
+              ...dimensions
+                .filter((d) => !d.sketch_plane_id || d.sketch_plane_id === activeSketchPlaneId)
+                .map((d) => ({ item: d, isDraft: false })),
               ...(tool === 'dimension' && dimPick1
                 ? [
                     {
