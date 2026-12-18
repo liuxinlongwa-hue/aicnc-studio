@@ -847,6 +847,11 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     [toolpathSegments],
   );
 
+  const hasThreadHole = useMemo(
+    () => (part.features ?? []).some((f) => f.enabled !== false && !!f.thread_spec),
+    [part],
+  );
+
   const animateToView = useCallback((dir: ViewDirection) => {
     const cam = cameraRef.current;
     const ctrl = controlsRef.current;
@@ -5435,6 +5440,11 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             </>
           )}
         </div>
+        {hasThreadHole && (
+          <div className="bg-white/90 backdrop-blur border border-slate-300/80 rounded px-2 py-0.5 shadow-sm text-[10.5px] text-slate-600 whitespace-nowrap pointer-events-none">
+            <span className="text-teal-700 font-semibold">3/4 圈绿线</span> = 螺纹孔（国标画法）
+          </div>
+        )}
         {showToolpaths && (
           <div className="bg-white/95 backdrop-blur border border-slate-300/80 rounded px-2 py-0.5 shadow-sm flex items-center gap-2 text-[10.5px] text-slate-600 whitespace-nowrap pointer-events-none">
             {isSimMode ? (
