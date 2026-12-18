@@ -26,6 +26,8 @@ interface SelectionAIBarProps {
   onClearSelection: () => void;
   onOpenSketchOnFace?: (faceRef: SelectedGeomRef) => void;
   onArrayFeatures?: (opts: { axis: 'x' | 'y'; count: number; spacing: number }) => void;
+  onCircularArrayFeatures?: (opts: { cx: number; cy: number; count: number; totalAngle: number }) => void;
+  partCenter?: { x: number; y: number };
   onMirrorFeatures?: (axis: 'x' | 'y') => void;
   onDuplicateFeatures?: () => void;
   onSetThreadSpec?: (spec: string | null) => void;
@@ -81,6 +83,8 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
   onClearSelection,
   onOpenSketchOnFace,
   onArrayFeatures,
+  onCircularArrayFeatures,
+  partCenter,
   onMirrorFeatures,
   onDuplicateFeatures,
   onSetThreadSpec,
@@ -101,6 +105,11 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
   const [arrayAxis, setArrayAxis] = useState<'x' | 'y'>('x');
   const [arrayCount, setArrayCount] = useState(3);
   const [arraySpacing, setArraySpacing] = useState(20);
+  const [circOpen, setCircOpen] = useState(false);
+  const [circCx, setCircCx] = useState(partCenter?.x ?? 0);
+  const [circCy, setCircCy] = useState(partCenter?.y ?? 0);
+  const [circCount, setCircCount] = useState(6);
+  const [circTotal, setCircTotal] = useState(360);
 
   useEffect(() => {
     setShowDetail(false);
@@ -306,7 +315,7 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
           ))}
         </div>
 
-        {(onArrayFeatures || onMirrorFeatures || onDuplicateFeatures || onSetThreadSpec || onSetPocketStrategy) &&
+        {(onArrayFeatures || onMirrorFeatures || onDuplicateFeatures || onSetThreadSpec || onSetPocketStrategy || onCircularArrayFeatures) &&
           selectedFeatures.some((f) => f.type !== 'top_face') && (
             <div className="rounded-md border border-slate-200 bg-slate-50/70 px-2 py-1.5 space-y-1.5">
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -323,6 +332,20 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
                     title="把选中的特征沿 X 或 Y 等距复制 N 个"
                   >
                     阵列…
+                  </button>
+                )}
+                {onCircularArrayFeatures && (
+                  <button
+                    type="button"
+                    onClick={() => setCircOpen((v) => !v)}
+                    className={`px-2 py-0.5 rounded border text-[10.5px] font-medium transition-colors ${
+                      circOpen
+                        ? 'bg-[#181b20] border-[#181b20] text-white'
+                        : 'bg-white border-slate-200 text-slate-700 hover:border-blue-300 hover:text-blue-800'
+                    }`}
+                    title="绕一个中心把选中特征按角度均布（例如 6 个孔均布在 Ø56 分度圆上）"
+                  >
+                    圆形阵列…
                   </button>
                 )}
                 {onMirrorFeatures && (
@@ -443,6 +466,38 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
                     <option value="adaptive">自适应摆线（小切宽）</option>
                   </select>
                   <span className="text-[10px] text-slate-400">自适应 = 摆线清腔，小切宽恒定负荷，深腔/钢件更稳</span>
+                </div>
+              )}
+              {circOpen && onCircularArrayFeatures && (
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+                  <label className="flex items-center gap-1">
+                    中心X
+                    <input type="number" value={circCx} onChange={(e) => setCircCx(Number(e.target.value) || 0)} className="w-16 h-6 px-1 rounded border border-slate-300 bg-white num-mono text-[11px]" />
+                  </label>
+                  <label className="flex items-center gap-1">
+                    中心Y
+                    <input type="number" value={circCy} onChange={(e) => setCircCy(Number(e.target.value) || 0)} className="w-16 h-6 px-1 rounded border border-slate-300 bg-white num-mono text-[11px]" />
+                  </label>
+                  <label className="flex items-center gap-1">
+                    数量
+                    <input type="number" min={2} max={24} value={circCount} onChange={(e) => setCircCount(Number(e.target.value) || 2)} className="w-14 h-6 px-1 rounded border border-slate-300 bg-white num-mono text-[11px]" />
+                  </label>
+                  <label className="flex items-center gap-1">
+                    总角度
+                    <input type="number" min={1} max={360} step={15} value={circTotal} onChange={(e) => setCircTotal(Number(e.target.value) || 360)} className="w-16 h-6 px-1 rounded border border-slate-300 bg-white num-mono text-[11px]" />
+                    °
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onCircularArrayFeatures({ cx: circCx, cy: circCy, count: circCount, totalAngle: circTotal });
+                      setCircOpen(false);
+                    }}
+                    className="px-2 py-0.5 rounded bg-blue-700 hover:bg-blue-800 text-white text-[10.5px] font-medium"
+                  >
+                    生成圆形阵列
+                  </button>
+                  <span className="text-[10px] text-slate-400">（数量含原特征；360°=等分满圆，小于 360° 按扇形含首尾均布）</span>
                 </div>
               )}
             </div>

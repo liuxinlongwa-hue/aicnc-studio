@@ -144,3 +144,73 @@ export function buildDuplicateCopies(features: FeatureItem[], part: PartModel): 
   }
   return { ok: true, copies };
 }
+
+export interface CircularArrayOptions {
+  /** 旋转中心（缺省 = 零件中心） */
+  cx?: number;
+  cy?: number;
+  /** 阵列总数量（含原特征），2~24 */
+  count: number;
+  /** 总角度（默认 360 满圆；<360 时按扇形均布，含首尾） */
+  totalAngle?: number;
+}
+
+function rotPt(px: number, py: number, cx: number, cy: number, deg: number): [number, number] {
+  const a = (deg * Math.PI) / 180;
+  const c = Math.cos(a);
+  const s2 = Math.sin(a);
+  const dx = px - cx;
+  const dy = py - cy;
+  return [round2(cx + dx * c - dy * s2), round2(cy + dx * s2 + dy * c)];
+}
+
+/** 圆形阵列（极坐标）：绕 (cx,cy) 把选中特征旋转均布，返回新增副本（不含原特征）。 */
+export function buildCircularCopies(
+  features: FeatureItem[],
+  part: PartModel,
+  opts: CircularArrayOptions,
+): CopyResult {
+  const srcList = selectableForCopy(features);
+  if (srcList.length === 0) {
+    return { ok: false, copies: [], error: '请先选中要圆形阵列的特征（顶面飞面不能阵列）' };
+  }
+  const total = Math.round(opts.count);
+  if (!Number.isFinite(total) || total < 2) return { ok: false, copies: [], error: '圆形阵列数量至少 2 个（含原特征）' };
+  if (total > 24) return { ok: false, copies: [], error: '圆形阵列最多 24 个' };
+  const cx = opts.cx ?? part.length_x / 2;
+  const cy = opts.cy ?? part.width_y / 2;
+  const angTotal = Number.isFinite(Number(opts.totalAngle)) ? Number(opts.totalAngle) : 360;
+  if (!(angTotal >= 1 && angTotal <= 360)) return { ok: false, copies: [], error: '阵列总角度要在 1°~360° 之间' };
+  const full = Math.abs(angTotal - 360) < 0.01;
+  const step = full ? angTotal / total : angTotal / (total - 1);
+
+  // 源特征如果全部在旋转中心 → 旋转后重合，没有意义
+  const onCenter = srcList.every((f) => Math.hypot(f.x - cx, f.y - cy) < 0.05);
+  if (onCenter) return { ok: false, copies: [], error: '特征在旋转中心上，转出来会重合：请把旋转中心改到别处' };
+
+  const stamp = Date.now().toString(36);
+  const copies: FeatureItem[] = [];
+  for (let ci = 1; ci < total; ci++) {
+    const ang = step * ci;
+    for (let si = 0; si < srcList.length; si++) {
+      const src = srcList[si];
+      const cp = cloneFeature(src);
+      cp.id = `${src.id}_carr_${stamp}_${ci}_${si}`;
+      cp.name = `${src.name} 圆阵${ci}`;
+      [cp.x, cp.y] = rotPt(src.x, src.y, cx, cy, ang);
+      if (src.polygon_points) {
+        cp.polygon_points = src.polygon_points.map(([px, py]) => rotPt(px, py, cx, cy, ang));
+      }
+      if (src.engrave_strokes) {
+        cp.engrave_strokes = src.engrave_strokes.map((st) =>
+          st.map((q) => [...rotPt(q[0], q[1], cx, cy, ang), q[2]]),
+        );
+      }
+      if (!featureFitsPart(cp, part)) {
+        return { ok: false, copies: [], error: '圆形阵列超出零件范围：请减小半径/数量，或调整旋转中心' };
+      }
+      copies.push(cp);
+    }
+  }
+  return { ok: true, copies };
+}

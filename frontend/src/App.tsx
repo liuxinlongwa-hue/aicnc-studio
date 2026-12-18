@@ -61,7 +61,7 @@ import { startOnboardingTour } from './components/OnboardingTour';
 import { syncSketchesWithFeatures } from './utils/sketchGeometry';
 import { assessPatchRisk } from './utils/aiGuard';
 import { applyPatchesToPart, formatPatchCompact } from './utils/applyPatches';
-import { buildArrayCopies, buildMirrorCopies, buildDuplicateCopies, type ArrayCopyOptions } from './utils/featureArray';
+import { buildArrayCopies, buildMirrorCopies, buildDuplicateCopies, buildCircularCopies, type ArrayCopyOptions } from './utils/featureArray';
 import { getSimProgress, setSimProgress } from './utils/simClock';
 
 const DEFAULT_AI_CONFIG: AIProviderConfig = {
@@ -608,6 +608,19 @@ export default function App() {
       if (!cur) return;
       const src = cur.features.filter((f) => selectedFeatureIds.includes(f.id));
       applyCopyResult(buildArrayCopies(src, cur, opts), `线性阵列：${opts.count} 个 · 间距 ${opts.spacing}mm`);
+    },
+    [selectedFeatureIds, applyCopyResult],
+  );
+
+  const handleCircularArraySelected = useCallback(
+    (opts: { cx: number; cy: number; count: number; totalAngle: number }) => {
+      const cur = partRef.current;
+      if (!cur) return;
+      const src = cur.features.filter((f) => selectedFeatureIds.includes(f.id));
+      applyCopyResult(
+        buildCircularCopies(src, cur, opts),
+        `圆形阵列：${opts.count} 个 · 总角 ${opts.totalAngle}° · 中心 (${opts.cx.toFixed(1)}, ${opts.cy.toFixed(1)})`,
+      );
     },
     [selectedFeatureIds, applyCopyResult],
   );
@@ -2165,6 +2178,8 @@ export default function App() {
               }}
               onOpenSketchOnFace={handleOpenSketchOnFaceRef}
               onArrayFeatures={handleArraySelected}
+              onCircularArrayFeatures={handleCircularArraySelected}
+              partCenter={{ x: part.length_x / 2, y: part.width_y / 2 }}
               onMirrorFeatures={handleMirrorSelected}
               onDuplicateFeatures={handleDuplicateSelected}
               onSetThreadSpec={handleSetThreadSpec}
