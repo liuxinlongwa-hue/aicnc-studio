@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.9.54 — 2026-12-18
+
+### 根因找到：大孔 helical_bore 在 step_down<0.4 时层数算少了 → 只切到 −3.2，没打穿
+- 分支：`hole_d > 1.85 × 刀径` 的「大孔防中心残料孤岛」螺旋镗孔
+- 旧代码：`layers = ceil(total_depth / max(ap, 0.4))`，但 z = −li × ap（用的是实际 ap）
+  - ap（step_down）在 FluidNC 750W 机床 preset 下是 **0.17** → layers=16 → 最深 16×0.17≈ −2.7~−3.2，孔深 6.2 没到底
+  - mitsubishi 机床 ap=0.63 → 10 层 → 正好到 −6.2 → 之前没暴露
+- 为什么别的能透：4 个 Ø3.3 用的是 peck_drill `while z_cur > z_bottom` 循环；槽是 slot_mill —— 只有 Ø22 中心孔走这个分支
+- 修：layers 按实际 ap 算（ceil(total_depth / ap)），且最后一层强制 `z_layer = z_bottom`
+- 同时修 island pocket_adaptive 分支同样的 max(0.2, ap) 少层数隐患
+- 回归测试 test_helical_bore_small_stepdown.py；后端 137 测试
+- 端到端：用户真实 part + FluidNC 750W 设置 → 2546 段旧→修复后 2996 段，中心孔 −6.2 → 对账 ✅
+- 移除临时 PLANDBG 日志
+
 ## v0.9.53 — 2026-12-18
 
 ### 对账诊断追加 段数/操作数；后端日志带回完整 part

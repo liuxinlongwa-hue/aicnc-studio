@@ -1578,7 +1578,9 @@ def _build_operation_toolpath(
         # 大孔防中心残料孤岛：当孔径 > 1.85 × 刀具直径（例如 Ø30 大孔配 Ø10 立铣刀）时，
         # 自动采用【分层中心螺旋下刀 + 同心圆由内向外逐圈扩铣】，彻底清空孔心圆柱残料！
         if hole_d > d * 1.85:
-            layers = max(1, int(math.ceil(total_depth / max(ap, 0.4))))
+            # 层数必须按实际 ap 算：原 max(ap,0.4) 在 ap<0.4（如 fluidnc 机床 step_down 0.2）时只算 16 层
+            # → 最深只到 -3.2（孔深 6.2 没打穿！）。层数按 ap 算完，再把最后一层强制落到底兜底。
+            layers = max(1, int(math.ceil(total_depth / max(ap, 0.01))))
             inner_r = min(max_r, max(0.4, d * 0.38))
             radial_step = max(0.5, min(ae, d * 0.55))
             radii: list[float] = []
@@ -1590,7 +1592,7 @@ def _build_operation_toolpath(
 
             for li in range(1, layers + 1):
                 z_prev = ramp_start_z if li == 1 else max(z_bottom, -(li - 1) * ap)
-                z_layer = max(z_bottom, -li * ap)
+                z_layer = z_bottom if li == layers else max(z_bottom, -li * ap)
                 # 1. 中心螺旋斜坡下刀至本层深度（自动降速至斜坡进给 feed_ramp 防轴向冲击）
                 add_seg("plunge", (fx, fy, z_prev), (fx + inner_r, fy, z_prev))
                 if use_arcs:
@@ -1789,12 +1791,12 @@ def _build_operation_toolpath(
                         if _rings:
                             _p0 = _allowed.representative_point()
                             _p0x, _p0y = float(_p0.x), float(_p0.y)
-                            layers = max(1, math.ceil(abs(z_bottom) / max(0.2, ap)))
+                            layers = max(1, math.ceil(abs(z_bottom) / max(ap, 0.01)))
                             add_seg("rapid", (start_xy[0], start_xy[1], safe_z), (_p0x, _p0y, safe_z))
                             add_seg("rapid", (_p0x, _p0y, safe_z), (_p0x, _p0y, 2.0))
                             _cur_xy2 = (_p0x, _p0y)
                             for li in range(1, layers + 1):
-                                z = max(z_bottom, -li * ap)
+                                z = z_bottom if li == layers else max(z_bottom, -li * ap)
                                 z_prev = 2.0 if li == 1 else max(z_bottom, -(li - 1) * ap)
                                 if li > 1:
                                     add_seg("rapid", (_cur_xy2[0], _cur_xy2[1], safe_z), (_p0x, _p0y, safe_z))
