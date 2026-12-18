@@ -652,3 +652,34 @@ export interface CustomGCode {
   header?: string;
   footer?: string;
 }
+
+
+export interface SolidKernelStats {
+  available: boolean;
+  valid?: boolean;
+  volume_mm3?: number;
+  area_mm2?: number;
+  faces?: number;
+  edges?: number;
+  solids?: number;
+  bbox?: number[];
+  reason?: string;
+}
+
+export interface SolidKernelMesh {
+  available: boolean;
+  deflection?: number;
+  vertex_count?: number;
+  triangle_count?: number;
+  positions?: number[];
+  normals?: number[];
+  indices?: number[];
+  reason?: string;
+}
+
+export interface SolidMeshResponse {
+  available: boolean;
+  stats?: SolidKernelStats;
+  mesh?: SolidKernelMesh;
+  reason?: string;
+}

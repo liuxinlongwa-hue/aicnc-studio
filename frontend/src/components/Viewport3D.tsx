@@ -27,6 +27,7 @@ import type {
   PlanResponse,
   SelectedGeomRef,
   SketchPlaneContext,
+  SolidKernelMesh,
   ToolItem,
   ToolpathSegment,
 } from '../types/cnc';
@@ -233,6 +234,8 @@ interface Viewport3DProps {
   onDeleteBody?: () => void;
   onRestoreStock?: () => void;
   onJumpToStock?: () => void;
+  // 统一建模内核（OpenCASCADE B-Rep 三角化）—— 叠加显示用于核对
+  kernelMesh?: SolidKernelMesh | null;
 }
 
 type ViewDirection = 'iso' | 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right';
@@ -490,6 +493,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   onDeleteBody,
   onRestoreStock,
   onJumpToStock,
+  kernelMesh = null,
 }) => {
   // 仿真进度走外部 store：只有本组件/Step4 订阅，播放时不再让整个 App 每帧重渲染
   const simProgress = useSimProgress();
@@ -566,6 +570,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const [simPathMode, setSimPathMode] = useState<'tail' | 'remaining' | 'all' | 'hidden'>('tail');
   const [simAuditMode, setSimAuditMode] = useState(false);
   const [simAuditResult, setSimAuditResult] = useState<DeviationAuditResult | null>(null);
+  const [showKernelMesh, setShowKernelMesh] = useState(false);
   const [simToolCollision, setSimToolCollision] = useState<string | null>(null);
   const simToolCollisionRef = useRef<string | null>(null);
   const [multiSelectMode, setMultiSelectMode] = useState(false);
@@ -1898,6 +1903,12 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     setHoverInfo(null);
   }, [part.id]);
 
+
+  // 内核网格被清空（零件改了）→ 自动关掉叠加显示
+  useEffect(() => {
+    if (!kernelMesh) setShowKernelMesh(false);
+  }, [kernelMesh]);
+
   // 重建 3D 金属零件与可拾取特征（含雕刻预览）
   useEffect(() => {
     const group = partGroupRef.current;
@@ -2831,8 +2842,42 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       );
       group.add(sedge);
     }
+    // ===== 统一建模内核（OpenCASCADE B-Rep 三角化）叠加图层 =====
+    if (showKernelMesh && kernelMesh?.positions && kernelMesh?.indices && !useDexelStock) {
+      try {
+        const kg = new THREE.BufferGeometry();
+        kg.setAttribute('position', new THREE.Float32BufferAttribute(kernelMesh.positions, 3));
+        if (kernelMesh.normals && kernelMesh.normals.length === kernelMesh.positions.length) {
+          kg.setAttribute('normal', new THREE.Float32BufferAttribute(kernelMesh.normals, 3));
+        } else {
+          kg.computeVertexNormals();
+        }
+        kg.setIndex(kernelMesh.indices);
+        const kmat = new THREE.MeshStandardMaterial({
+          color: '#0ea5e9',
+          metalness: 0.15,
+          roughness: 0.55,
+          transparent: true,
+          opacity: 0.62,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+        });
+        const kmeshObj = new THREE.Mesh(kg, kmat);
+        kmeshObj.renderOrder = 3;
+        // PartModel 坐标 (x,y,z) → three 视口坐标 (x-ox, z, -(y-oy))
+        const kroot = new THREE.Group();
+        kroot.rotation.x = -Math.PI / 2;
+        kroot.position.set(-ox, 0, oy);
+        kroot.add(kmeshObj);
+        group.add(kroot);
+      } catch (e) {
+        console.warn('内核网格叠加失败', e);
+      }
+    }
     pickablesRef.current = [...pickablesBaseRef.current, ...pickablesOverlayRef.current];
-  }, [part, currentStep, viewMode, showStock, showConsumedSketches, shadingMode, useDexelStock]);
+  }, [part, currentStep, viewMode, showStock, showConsumedSketches, shadingMode, useDexelStock, showKernelMesh, kernelMesh]);
 
   // 选择高亮 / 几何子图元拾取层：独立 effect。只在选中或拾取过滤变化时重建，
   // 不再触发主实体重建（避免每次点选都重跑挤出 + CSG 布尔 + 法线平滑）。
@@ -4680,6 +4725,20 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             ))}
           </div>
 
+          {kernelMesh?.available && (
+            <button
+              type="button"
+              onClick={() => setShowKernelMesh((v) => !v)}
+              title="后端 OpenCASCADE 内核实体（B-Rep 三角化）叠加显示 — 核对建模结果与视口是否一致"
+              className={`h-7 px-2 rounded-md border text-[11px] font-medium shadow-sm transition-colors ${
+                showKernelMesh
+                  ? 'bg-sky-600 border-sky-700 text-white'
+                  : 'bg-white/95 border-slate-300/90 text-slate-700 hover:bg-sky-50 hover:text-sky-800'
+              }`}
+            >
+              内核实体
+            </button>
+          )}
           {/* 仿真模式：刀路精简模式切换 + 一键过切/残留热力体检 */}
           {isSimMode ? (
             <>

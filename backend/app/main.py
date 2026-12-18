@@ -36,6 +36,7 @@ from app.models.schemas import (
     PlanRequest,
     PlanResponse,
     SetupSheet,
+    SolidMeshRequest,
     TextToCADRequest,
     TextToCADResponse,
 )
@@ -528,6 +529,14 @@ def export_real_step_file(part: PartModel):
         media_type="application/step",
         headers={"Content-Disposition": f"attachment; filename={part.id}.step"},
     )
+
+
+@app.post("/api/solid/mesh")
+def solid_kernel_mesh(req: SolidMeshRequest):
+    """统一建模内核：OpenCASCADE B-Rep 实体 → 三角网格 + 实体体检（体积/面积/包围盒/面数/有效性）。"""
+    from app.services.solid_kernel import solid_payload
+
+    return solid_payload(req.part, req.deflection)
 
 
 @app.post("/api/export/cadquery")

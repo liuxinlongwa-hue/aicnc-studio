@@ -1,0 +1,529 @@
+"""统一建模内核（OpenCASCADE B-Rep）：PartModel → TopoDS_Shape 的唯一入口。
+
+- build_solid(part)       参数化特征（孔/型腔/槽/凸台/倒角/圆角…）→ 精确 B-Rep 实体
+- solid_stats(part)       体积 / 表面积 / 包围盒 / 面边数 / 拓扑有效性（BRepCheck）
+- tessellate_part(part)   BRepMesh 三角化 → 给前端 3D 显示的顶点 / 法线 / 索引
+- 同一实体同时被 STEP 导出（step_parser）复用 → 一份几何，不再两套。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import threading
+from collections import OrderedDict
+
+from app.models.schemas import PartModel
+
+try:
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+    from OCP.BRepBndLib import BRepBndLib
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer, BRepFilletAPI_MakeFillet
+    from OCP.BRepGProp import BRepGProp
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakePrism
+    from OCP.GProp import GProp_GProps
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt, gp_Vec
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_REVERSED, TopAbs_SOLID
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.TopoDS import TopoDS
+
+    HAS_OCP = True
+except Exception:
+    HAS_OCP = False
+
+
+def _ocp_face(shape):
+    fn = getattr(TopoDS, "Face", None) or getattr(TopoDS, "Face_s")
+    return fn(shape)
+
+
+def _ocp_add_bbox(shape, bbox):
+    fn = getattr(BRepBndLib, "Add", None) or getattr(BRepBndLib, "Add_s")
+    return fn(shape, bbox)
+
+
+def _ocp_bbox_bounds(bbox) -> tuple[float, float, float, float, float, float]:
+    pmin = bbox.CornerMin()
+    pmax = bbox.CornerMax()
+    return (pmin.X(), pmin.Y(), pmin.Z(), pmax.X(), pmax.Y(), pmax.Z())
+
+
+def build_solid(part: PartModel):
+    """PartModel → 精确 TopoDS_Shape（唯一几何真相）。未装 OCP 或构建失败返回 None。"""
+    if not HAS_OCP:
+        return None
+    try:
+        # 1. 根据成品形状构造真实非矩形或矩形 3D 实体：X:[0,lx], Y:[0,ly], Z:[-lz,0]
+        if part.part_shape == "freeform" and len(part.outline_points) >= 3:
+            lz = part.thickness_z
+            poly = BRepBuilderAPI_MakePolygon()
+            for pt in part.outline_points:
+                poly.Add(gp_Pnt(float(pt[0]), float(pt[1]), -lz))
+            poly.Close()
+            face = BRepBuilderAPI_MakeFace(poly.Wire()).Face()
+            solid = BRepPrimAPI_MakePrism(face, gp_Vec(0.0, 0.0, lz)).Shape()
+        elif part.part_shape == "circular":
+            rad = min(part.length_x, part.width_y) / 2.0
+            ax = gp_Ax2(gp_Pnt(part.length_x / 2.0, part.width_y / 2.0, -part.thickness_z), gp_Dir(0.0, 0.0, 1.0))
+            solid = BRepPrimAPI_MakeCylinder(ax, rad, part.thickness_z).Shape()
+        elif part.part_shape == "l_shaped":
+            lx, ly, lz = part.length_x, part.width_y, part.thickness_z
+            cx_cut, cy_cut = lx * 0.45, ly * 0.45
+            poly = BRepBuilderAPI_MakePolygon()
+            for px, py in [
+                (0.0, 0.0),
+                (lx, 0.0),
+                (lx, ly - cy_cut),
+                (lx - cx_cut, ly - cy_cut),
+                (lx - cx_cut, ly),
+                (0.0, ly),
+            ]:
+                poly.Add(gp_Pnt(px, py, -lz))
+            poly.Close()
+            face = BRepBuilderAPI_MakeFace(poly.Wire()).Face()
+            solid = BRepPrimAPI_MakePrism(face, gp_Vec(0.0, 0.0, lz)).Shape()
+        elif part.part_shape == "clamp_profile":
+            # 左圆弧抱箍 + 右方形锁紧耳 布尔合并
+            rad = part.width_y / 2.0
+            ax = gp_Ax2(gp_Pnt(rad, rad, -part.thickness_z), gp_Dir(0.0, 0.0, 1.0))
+            cyl_part = BRepPrimAPI_MakeCylinder(ax, rad, part.thickness_z).Shape()
+            ear_part = BRepPrimAPI_MakeBox(
+                gp_Pnt(rad, 4.0, -part.thickness_z),
+                max(10.0, part.length_x - rad),
+                max(10.0, part.width_y - 8.0),
+                part.thickness_z,
+            ).Shape()
+            solid = BRepAlgoAPI_Fuse(cyl_part, ear_part).Shape()
+        else:
+            solid = BRepPrimAPI_MakeBox(
+                gp_Pnt(0.0, 0.0, -part.thickness_z),
+                part.length_x,
+                part.width_y,
+                part.thickness_z,
+            ).Shape()
+
+        # 2. 逐个布尔合并凸台 & 布尔切除孔洞与型腔/槽
+        for f in part.features:
+            if not f.enabled:
+                continue
+            if f.type == "boss" and f.depth > 0.2:
+                if f.boss_shape == "circle" and (f.diameter or f.width):
+                    rad = (f.diameter or f.width or 20.0) / 2.0
+                    ax = gp_Ax2(gp_Pnt(f.x, f.y, -0.2), gp_Dir(0.0, 0.0, 1.0))
+                    boss_s = BRepPrimAPI_MakeCylinder(ax, rad, f.depth + 0.2).Shape()
+                    solid = BRepAlgoAPI_Fuse(solid, boss_s).Shape()
+                elif f.boss_shape == "polygon" and len(f.polygon_points) >= 3:
+                    poly = BRepBuilderAPI_MakePolygon()
+                    for pt in f.polygon_points:
+                        poly.Add(gp_Pnt(float(pt[0]), float(pt[1]), -0.2))
+                    poly.Close()
+                    b_face = BRepBuilderAPI_MakeFace(poly.Wire()).Face()
+                    boss_s = BRepPrimAPI_MakePrism(b_face, gp_Vec(0.0, 0.0, f.depth + 0.2)).Shape()
+                    solid = BRepAlgoAPI_Fuse(solid, boss_s).Shape()
+                elif f.length and f.width:
+                    boss_s = BRepPrimAPI_MakeBox(
+                        gp_Pnt(f.x - f.length / 2.0, f.y - f.width / 2.0, -0.2),
+                        f.length,
+                        f.width,
+                        f.depth + 0.2,
+                    ).Shape()
+                    solid = BRepAlgoAPI_Fuse(solid, boss_s).Shape()
+            elif f.type == "hole" and f.diameter and f.diameter > 0.5:
+                dep = part.thickness_z + 2.0 if f.through else f.depth
+                ax = gp_Ax2(gp_Pnt(f.x, f.y, -dep), gp_Dir(0.0, 0.0, 1.0))
+                cyl = BRepPrimAPI_MakeCylinder(ax, f.diameter / 2.0, dep + 1.0).Shape()
+                solid = BRepAlgoAPI_Cut(solid, cyl).Shape()
+            elif f.type in ("pocket", "slot") and f.depth > 0.2:
+                if len(f.polygon_points) >= 3:
+                    poly = BRepBuilderAPI_MakePolygon()
+                    for pt in f.polygon_points:
+                        poly.Add(gp_Pnt(float(pt[0]), float(pt[1]), -f.depth))
+                    poly.Close()
+                    p_face = BRepBuilderAPI_MakeFace(poly.Wire()).Face()
+                    prism = BRepPrimAPI_MakePrism(p_face, gp_Vec(0.0, 0.0, f.depth + 1.0)).Shape()
+                    solid = BRepAlgoAPI_Cut(solid, prism).Shape()
+                elif f.length and f.width:
+                    box = BRepPrimAPI_MakeBox(
+                        gp_Pnt(f.x - f.length / 2.0, f.y - f.width / 2.0, -f.depth),
+                        f.length,
+                        f.width,
+                        f.depth + 1.0,
+                    ).Shape()
+                    solid = BRepAlgoAPI_Cut(solid, box).Shape()
+
+        # 3. 若设置了外四角/单角倒圆角 R (edge_fillet / corner_fillets) 或顶面外边/单边倒斜角 C (edge_chamfer / edge_chamfers)，执行 OCP 工业倒角/圆角
+        edge_fn = getattr(TopoDS, "Edge", None) or getattr(TopoDS, "Edge_s")
+        has_any_fillet = part.edge_fillet > 0.2 or any(v > 0.2 for v in (part.corner_fillets or {}).values())
+        if has_any_fillet and part.part_shape == "rectangular":
+            try:
+                max_r = min(part.length_x * 0.4, part.width_y * 0.4)
+                cf = part.corner_fillets or {}
+                mk_fil = BRepFilletAPI_MakeFillet(solid)
+                e_exp = TopExp_Explorer(solid, TopAbs_EDGE)
+                added = 0
+                while e_exp.More():
+                    ed = edge_fn(e_exp.Current())
+                    eb = Bnd_Box()
+                    _ocp_add_bbox(ed, eb)
+                    x1, y1, z1, x2, y2, z2 = _ocp_bbox_bounds(eb)
+                    # 竖直外棱边（按左下 fl / 右下 fr / 右上 br / 左上 bl 分别取半径）
+                    if abs(x2 - x1) < 0.1 and abs(y2 - y1) < 0.1 and (z2 - z1) >= part.thickness_z * 0.8:
+                        ck = None
+                        if x1 < 0.2 and y1 < 0.2:
+                            ck = "fl"
+                        elif x1 > part.length_x - 0.2 and y1 < 0.2:
+                            ck = "fr"
+                        elif x1 > part.length_x - 0.2 and y1 > part.width_y - 0.2:
+                            ck = "br"
+                        elif x1 < 0.2 and y1 > part.width_y - 0.2:
+                            ck = "bl"
+                        if ck is not None:
+                            r_val = float(cf.get(ck, part.edge_fillet))
+                            if r_val > 0.2:
+                                mk_fil.Add(min(r_val, max_r), ed)
+                                added += 1
+                    e_exp.Next()
+                if added > 0:
+                    mk_fil.Build()
+                    if mk_fil.IsDone():
+                        solid = mk_fil.Shape()
+            except Exception:
+                pass
+
+        ec_map = part.edge_chamfers or {}
+        has_per_edge_ch = any(v > 0.15 for v in ec_map.values())
+        if part.edge_chamfer > 0.15 or has_per_edge_ch:
+            try:
+                mk_ch = BRepFilletAPI_MakeChamfer(solid)
+                e_exp = TopExp_Explorer(solid, TopAbs_EDGE)
+                added = 0
+                while e_exp.More():
+                    ed = edge_fn(e_exp.Current())
+                    eb = Bnd_Box()
+                    _ocp_add_bbox(ed, eb)
+                    x1, y1, z1, x2, y2, z2 = _ocp_bbox_bounds(eb)
+                    # 位于 Z=0 顶面的外棱边
+                    if abs(z1) < 0.15 and abs(z2) < 0.15:
+                        if part.part_shape == "circular":
+                            if x2 - x1 > part.length_x * 0.5:
+                                mk_ch.Add(min(part.edge_chamfer or 0.5, part.thickness_z * 0.35, 4.0), ed)
+                                added += 1
+                        elif has_per_edge_ch:
+                            c_edge = 0.0
+                            if abs(y1) < 0.2 and abs(y2) < 0.2:
+                                c_edge = float(ec_map.get("top_front", 0.0))
+                            elif abs(y1 - part.width_y) < 0.2 and abs(y2 - part.width_y) < 0.2:
+                                c_edge = float(ec_map.get("top_back", 0.0))
+                            elif abs(x1) < 0.2 and abs(x2) < 0.2:
+                                c_edge = float(ec_map.get("top_left", 0.0))
+                            elif abs(x1 - part.length_x) < 0.2 and abs(x2 - part.length_x) < 0.2:
+                                c_edge = float(ec_map.get("top_right", 0.0))
+                            if c_edge > 0.15:
+                                mk_ch.Add(min(c_edge, part.thickness_z * 0.35, 4.0), ed)
+                                added += 1
+                        else:
+                            if (
+                                abs(y1) < 0.2
+                                or abs(y1 - part.width_y) < 0.2
+                                or abs(y2 - part.width_y) < 0.2
+                                or abs(x1) < 0.2
+                                or abs(x1 - part.length_x) < 0.2
+                                or abs(x2 - part.length_x) < 0.2
+                            ):
+                                c_val = min(part.edge_chamfer, part.thickness_z * 0.35, 4.0)
+                                mk_ch.Add(c_val, ed)
+                                added += 1
+                    e_exp.Next()
+                if added > 0:
+                    mk_ch.Build()
+                    if mk_ch.IsDone():
+                        solid = mk_ch.Shape()
+            except Exception:
+                pass
+
+        # 3b. 顶面外边圆润倒圆角 R (top_fillet / top_edge_fillets)
+        tef_map = part.top_edge_fillets or {}
+        has_per_edge_tf = any(v > 0.15 for v in tef_map.values())
+        if part.top_fillet > 0.15 or has_per_edge_tf:
+            try:
+                mk_tf = BRepFilletAPI_MakeFillet(solid)
+                e_exp = TopExp_Explorer(solid, TopAbs_EDGE)
+                added = 0
+                while e_exp.More():
+                    ed = edge_fn(e_exp.Current())
+                    eb = Bnd_Box()
+                    _ocp_add_bbox(ed, eb)
+                    x1, y1, z1, x2, y2, z2 = _ocp_bbox_bounds(eb)
+                    if abs(z1) < 0.15 and abs(z2) < 0.15:
+                        if part.part_shape == "circular":
+                            if x2 - x1 > part.length_x * 0.5:
+                                r_val = min(part.top_fillet or 2.0, part.thickness_z * 0.4, 6.0)
+                                mk_tf.Add(r_val, ed)
+                                added += 1
+                        elif has_per_edge_tf:
+                            r_edge = 0.0
+                            if abs(y1) < 0.2 and abs(y2) < 0.2:
+                                r_edge = float(tef_map.get("top_front", 0.0))
+                            elif abs(y1 - part.width_y) < 0.2 and abs(y2 - part.width_y) < 0.2:
+                                r_edge = float(tef_map.get("top_back", 0.0))
+                            elif abs(x1) < 0.2 and abs(x2) < 0.2:
+                                r_edge = float(tef_map.get("top_left", 0.0))
+                            elif abs(x1 - part.length_x) < 0.2 and abs(x2 - part.length_x) < 0.2:
+                                r_edge = float(tef_map.get("top_right", 0.0))
+                            if r_edge > 0.15:
+                                mk_tf.Add(min(r_edge, part.thickness_z * 0.4, 6.0), ed)
+                                added += 1
+                        else:
+                            if (
+                                abs(y1) < 0.2
+                                or abs(y1 - part.width_y) < 0.2
+                                or abs(y2 - part.width_y) < 0.2
+                                or abs(x1) < 0.2
+                                or abs(x1 - part.length_x) < 0.2
+                                or abs(x2 - part.length_x) < 0.2
+                            ):
+                                r_val = min(part.top_fillet, part.thickness_z * 0.4, 6.0)
+                                mk_tf.Add(r_val, ed)
+                                added += 1
+                    e_exp.Next()
+                if added > 0:
+                    mk_tf.Build()
+                    if mk_tf.IsDone():
+                        solid = mk_tf.Shape()
+            except Exception:
+                pass
+
+        # 3c. 圆形孔口倒斜角 C 或圆润倒圆角 R（每颗孔独立 try/except 隔离保证拓扑稳定）
+        for hf in part.features:
+            if not hf.enabled or hf.type != "hole" or not hf.diameter:
+                continue
+            want_hc = hf.chamfer if hf.chamfer > 0.15 else 0.0
+            want_hr = hf.top_fillet if hf.top_fillet > 0.15 else 0.0
+            if want_hc <= 0.15 and want_hr <= 0.15:
+                continue
+            try:
+                e_exp = TopExp_Explorer(solid, TopAbs_EDGE)
+                target_edges = []
+                hr_rad = hf.diameter / 2.0
+                while e_exp.More():
+                    ed = edge_fn(e_exp.Current())
+                    eb = Bnd_Box()
+                    _ocp_add_bbox(ed, eb)
+                    x1, y1, z1, x2, y2, z2 = _ocp_bbox_bounds(eb)
+                    if abs(z1) < 0.15 and abs(z2) < 0.15:
+                        ecx = (x1 + x2) / 2.0
+                        ecy = (y1 + y2) / 2.0
+                        er = max(x2 - x1, y2 - y1) / 2.0
+                        if abs(ecx - hf.x) < 0.8 and abs(ecy - hf.y) < 0.8 and abs(er - hr_rad) < 0.8:
+                            target_edges.append(ed)
+                    e_exp.Next()
+                if target_edges:
+                    if want_hr > 0.15:
+                        mk_hf = BRepFilletAPI_MakeFillet(solid)
+                        for te in target_edges:
+                            mk_hf.Add(min(want_hr, hr_rad * 0.6, hf.depth * 0.6), te)
+                        mk_hf.Build()
+                        if mk_hf.IsDone():
+                            solid = mk_hf.Shape()
+                    elif want_hc > 0.15:
+                        mk_hc = BRepFilletAPI_MakeChamfer(solid)
+                        for te in target_edges:
+                            mk_hc.Add(min(want_hc, hr_rad * 0.6, hf.depth * 0.6), te)
+                        mk_hc.Build()
+                        if mk_hc.IsDone():
+                            solid = mk_hc.Shape()
+            except Exception:
+                pass
+        return solid
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        return None
+
+
+# ---------------------------------------------------------------------------
+# 统一缓存（同一几何哈希只算一次；最多留 6 个实体 / 3 个网格，防内存失控）
+# ---------------------------------------------------------------------------
+_LOCK = threading.RLock()
+_SHAPE_CACHE: "OrderedDict[str, object]" = OrderedDict()
+_STATS_CACHE: "OrderedDict[str, dict]" = OrderedDict()
+_MESH_CACHE: "OrderedDict[str, dict]" = OrderedDict()
+_SHAPE_MAX = 6
+_MESH_MAX = 3
+
+
+def _shape_key(part: PartModel) -> str:
+    dump = part.model_dump(mode="json")
+    for k in ("id", "name", "notes", "sketch_dimensions"):
+        dump.pop(k, None)
+    blob = json.dumps(dump, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha1(blob.encode("utf-8")).hexdigest()
+
+
+def get_cached_shape(part: PartModel):
+    """带缓存的 build_solid（形状是不可变的几何对象，只读使用）。"""
+    key = _shape_key(part)
+    with _LOCK:
+        if key in _SHAPE_CACHE:
+            _SHAPE_CACHE.move_to_end(key)
+            return _SHAPE_CACHE[key]
+    shape = build_solid(part)
+    if shape is not None:
+        with _LOCK:
+            _SHAPE_CACHE[key] = shape
+            _SHAPE_CACHE.move_to_end(key)
+            while len(_SHAPE_CACHE) > _SHAPE_MAX:
+                _SHAPE_CACHE.popitem(last=False)
+    return shape
+
+
+def _count_topology(shape, kind) -> int:
+    n = 0
+    exp = TopExp_Explorer(shape, kind)
+    while exp.More():
+        n += 1
+        exp.Next()
+    return n
+
+
+def _stats_of_shape(shape) -> dict:
+    vp = GProp_GProps()
+    BRepGProp.VolumeProperties_s(shape, vp)
+    sp = GProp_GProps()
+    BRepGProp.SurfaceProperties_s(shape, sp)
+    box = Bnd_Box()
+    _ocp_add_bbox(shape, box)
+    x1, y1, z1, x2, y2, z2 = _ocp_bbox_bounds(box)
+    try:
+        valid = bool(BRepCheck_Analyzer(shape).IsValid())
+    except Exception:
+        valid = False
+    return {
+        "available": True,
+        "valid": valid,
+        "volume_mm3": round(float(vp.Mass()), 2),
+        "area_mm2": round(float(sp.Mass()), 2),
+        "faces": _count_topology(shape, TopAbs_FACE),
+        "edges": _count_topology(shape, TopAbs_EDGE),
+        "solids": _count_topology(shape, TopAbs_SOLID),
+        "bbox": [round(float(v), 3) for v in (x1, y1, z1, x2, y2, z2)],
+    }
+
+
+def solid_stats(part: PartModel) -> dict:
+    """实体体检：体积/面积/包围盒/面数/拓扑有效性（带缓存）。"""
+    if not HAS_OCP:
+        return {"available": False, "reason": "未安装 OpenCASCADE (cadquery-ocp)"}
+    key = _shape_key(part)
+    with _LOCK:
+        if key in _STATS_CACHE:
+            return dict(_STATS_CACHE[key])
+    shape = get_cached_shape(part)
+    if shape is None:
+        return {"available": False, "reason": "实体构建失败（特征拓扑异常）"}
+    try:
+        stats = _stats_of_shape(shape)
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        return {"available": False, "reason": "实体统计失败"}
+    with _LOCK:
+        _STATS_CACHE[key] = stats
+        _STATS_CACHE.move_to_end(key)
+        while len(_STATS_CACHE) > _SHAPE_MAX:
+            _STATS_CACHE.popitem(last=False)
+    return dict(stats)
+
+
+def tessellate_part(part: PartModel, deflection: float = 0.15) -> dict:
+    """BRepMesh 三角化：给前端 3D 显示用的 positions / normals / indices。"""
+    if not HAS_OCP:
+        return {"available": False, "reason": "未安装 OpenCASCADE (cadquery-ocp)"}
+    deflection = max(0.02, min(1.0, float(deflection)))
+    key = f"{_shape_key(part)}|{deflection:.3f}"
+    with _LOCK:
+        if key in _MESH_CACHE:
+            _MESH_CACHE.move_to_end(key)
+            return _MESH_CACHE[key]
+    shape = get_cached_shape(part)
+    if shape is None:
+        return {"available": False, "reason": "实体构建失败（特征拓扑异常）"}
+    try:
+        import numpy as np
+
+        BRepMesh_IncrementalMesh(shape, deflection, False, 0.5, True)
+        positions: list[float] = []
+        indices: list[int] = []
+        exp = TopExp_Explorer(shape, TopAbs_FACE)
+        while exp.More():
+            face = _ocp_face(exp.Current())
+            loc = TopLoc_Location()
+            tri = getattr(BRep_Tool, "Triangulation", None) or getattr(BRep_Tool, "Triangulation_s")
+            tri = tri(face, loc) if callable(tri) else None
+            if tri is not None:
+                trsf = loc.Transformation()
+                base = len(positions) // 3
+                for i in range(1, tri.NbNodes() + 1):
+                    p = tri.Node(i).Transformed(trsf)
+                    positions.extend([p.X(), p.Y(), p.Z()])
+                reversed_face = face.Orientation() == TopAbs_REVERSED
+                for ti in range(1, tri.NbTriangles() + 1):
+                    n1, n2, n3 = tri.Triangle(ti).Get()
+                    if reversed_face:
+                        n2, n3 = n3, n2
+                    indices.extend([base + n1 - 1, base + n2 - 1, base + n3 - 1])
+            exp.Next()
+
+        pos = np.asarray(positions, dtype=np.float64).reshape(-1, 3)
+        idx = np.asarray(indices, dtype=np.int64).reshape(-1, 3)
+        if len(idx) > 0:
+            v0 = pos[idx[:, 0]]
+            v1 = pos[idx[:, 1]]
+            v2 = pos[idx[:, 2]]
+            fn = np.cross(v1 - v0, v2 - v0)
+            normals = np.zeros_like(pos)
+            for k in range(3):
+                np.add.at(normals, idx[:, k], fn)
+            lens = np.linalg.norm(normals, axis=1, keepdims=True)
+            lens[lens < 1e-12] = 1.0
+            normals = normals / lens
+        else:
+            normals = np.zeros_like(pos)
+
+        out = {
+            "available": True,
+            "deflection": deflection,
+            "vertex_count": int(len(pos)),
+            "triangle_count": int(len(idx)),
+            "positions": np.round(pos, 3).ravel().tolist(),
+            "normals": np.round(normals, 3).ravel().tolist(),
+            "indices": idx.ravel().tolist(),
+        }
+        with _LOCK:
+            _MESH_CACHE[key] = out
+            _MESH_CACHE.move_to_end(key)
+            while len(_MESH_CACHE) > _MESH_MAX:
+                _MESH_CACHE.popitem(last=False)
+        return out
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        return {"available": False, "reason": "三角化失败"}
+
+
+def solid_payload(part: PartModel, deflection: float = 0.15) -> dict:
+    """给 /api/solid/mesh 的合并返回：stats + mesh。"""
+    stats = solid_stats(part)
+    if not stats.get("available"):
+        return {"available": False, "reason": stats.get("reason"), "stats": stats}
+    mesh = tessellate_part(part, deflection)
+    return {
+        "available": bool(mesh.get("available")),
+        "stats": stats,
+        "mesh": mesh,
+    }

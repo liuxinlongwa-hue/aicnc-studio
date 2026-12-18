@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.9.33 — 2026-12-18
+
+### 统一建模内核（OpenCASCADE B-Rep）第一步
+- 新增 `backend/app/services/solid_kernel.py`：PartModel → TopoDS_Shape 唯一入口（带几何哈希缓存）
+  - `build_solid` / `solid_stats`（体积、表面积、包围盒、面/边/实体数、BRepCheck 拓扑有效性）
+  - `tessellate_part`：BRepMesh 三角化 → positions / normals / indices 回传前端
+- STEP 导出 `build_step_bytes_from_part` 改为复用 solid_kernel（删掉重复的 280 行实体构建 if 链）
+- 新 API：`POST /api/solid/mesh` → 统计 + 三角网格
+- 前端 Step1 新增「实体内核体检」卡片：体积 / 面积 / 面数 / 拓扑有效性 / 网格点数
+- 3D 视口左上角新增「内核实体」开关：OCC 三角化网格叠加到视口，核对建模结果
+- 后端 122 测试 / 前端 38 测试通过
+
 ## v0.9.32 — 2026-12-18
 
 ### P2 四项

@@ -26,6 +26,7 @@ import type {
   ImageAnalyzeResponse,
   PartModel,
   PartShape,
+  SolidMeshResponse,
   ToolItem,
 } from '../types/cnc';
 import {
@@ -55,6 +56,9 @@ interface Step1ImportProps {
   onSelectFeature: (id: string) => void;
   onOpenSketch?: () => void;
   onStartBlankSketch?: () => void;
+  solidKernel?: SolidMeshResponse | null;
+  solidKernelBusy?: boolean;
+  onRunSolidKernel?: () => void;
 }
 
 type Step1Tab = 'prompt' | 'engrave' | 'import';
@@ -121,6 +125,9 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
   onSelectFeature,
   onOpenSketch,
   onStartBlankSketch,
+  solidKernel = null,
+  solidKernelBusy = false,
+  onRunSolidKernel,
 }) => {
   const imgInputRef = useRef<HTMLInputElement | null>(null);
   const cadInputRef = useRef<HTMLInputElement | null>(null);
@@ -1487,6 +1494,45 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
         </div>
       )}
 
+      {/* ==================== OpenCASCADE 实体内核体检（统一 B-Rep：体积/面积/面数/有效性） ==================== */}
+      {onRunSolidKernel && (
+        <div className="mt-2 rounded-md border border-sky-200 bg-sky-50/60 px-2.5 py-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[11px] font-semibold text-sky-900">
+              实体内核体检 <span className="font-normal text-sky-700">OpenCASCADE B-Rep</span>
+            </div>
+            <button
+              type="button"
+              onClick={onRunSolidKernel}
+              disabled={solidKernelBusy}
+              className="h-6 px-2 rounded bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-[10.5px] font-medium"
+            >
+              {solidKernelBusy ? '内核计算中…' : solidKernel ? '重新体检' : '运行内核体检'}
+            </button>
+          </div>
+          {!solidKernel && !solidKernelBusy && (
+            <div className="mt-1 text-[10.5px] text-sky-800/80">
+              把当前特征树交给后端 OCC 建成同一个精确 B-Rep 实体，并三角化回传 3D 视口（视口左上角出现「内核实体」按钮可叠加查看）。
+            </div>
+          )}
+          {solidKernel && !solidKernel.available && (
+            <div className="mt-1 text-[10.5px] text-red-700">内核不可用：{solidKernel.reason ?? '未知原因'}</div>
+          )}
+          {solidKernel?.available && solidKernel.stats && (
+            <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 text-[10.5px] text-sky-900 num-mono">
+              <span>体积 {((solidKernel.stats.volume_mm3 ?? 0) / 1000).toFixed(2)} cm³</span>
+              <span>表面积 {(solidKernel.stats.area_mm2 ?? 0).toFixed(0)} mm²</span>
+              <span>面 {solidKernel.stats.faces} · 边 {solidKernel.stats.edges} · 实体 {solidKernel.stats.solids}</span>
+              <span className={solidKernel.stats.valid ? 'text-emerald-700' : 'text-red-600'}>
+                {solidKernel.stats.valid ? '✓ 拓扑有效 (BRepCheck)' : '✗ 拓扑无效'}
+              </span>
+              <span className="col-span-2">
+                网格 {solidKernel.mesh?.vertex_count ?? 0} 点 / {solidKernel.mesh?.triangle_count ?? 0} 三角面
+              </span>
+            </div>
+          )}
+        </div>
+      )}
       {/* ==================== 可折叠精简底栏：手动微调外形与尺寸（默认收起，不占 AI 建模空间） ==================== */}
       <div className="border-t border-[#dde3ec] pt-2">
         <button

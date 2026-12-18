@@ -501,6 +501,11 @@ class PlanRequest(BaseModel):
     custom_gcode: Optional[CustomGCode] = None
 
 
+class SolidMeshRequest(BaseModel):
+    part: PartModel
+    deflection: float = 0.15
+
+
 class PlanResponse(BaseModel):
     machine: MachineProfile
     material: MaterialPreset

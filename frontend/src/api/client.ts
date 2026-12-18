@@ -25,6 +25,7 @@ import type {
   ToolChangeMode,
   ToolItem,
   CustomGCode,
+  SolidMeshResponse,
 } from '../types/cnc';
 
 
@@ -163,6 +164,15 @@ export async function exportZipBundle(payload: {
   }
   return resp.blob();
 }
+
+export async function fetchSolidMesh(part: PartModel, deflection = 0.15): Promise<SolidMeshResponse> {
+  return requestJson<SolidMeshResponse>(`${API_BASE}/solid/mesh`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ part, deflection }),
+  });
+}
+
 
 export async function exportRealStep(part: PartModel): Promise<Blob> {
   const resp = await fetch(`${API_BASE}/export/step`, {

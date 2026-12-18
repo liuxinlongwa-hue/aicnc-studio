@@ -4,6 +4,7 @@ import {
   exportRealStep,
   exportZipBundle,
   fetchPresets,
+  fetchSolidMesh,
   fetchServerAIStatus,
   generatePlan,
   optimizeParamsWithAI,
@@ -34,6 +35,7 @@ import type {
   SelectedGeomRef,
   ServerAIStatus,
   SketchPlaneContext,
+  SolidMeshResponse,
   ToolChangeMode,
   ToolItem,
   ToolpathSegment,
@@ -281,6 +283,8 @@ export default function App() {
   const [overrides, setOverrides] = useState<OperationOverride[]>(() => initialSaved?.overrides ?? []);
   const [globalCut, setGlobalCut] = useState<GlobalCutParams>(() => initialSaved?.globalCut ?? {});
   const [customGcode, setCustomGcode] = useState<CustomGCode>(() => initialSaved?.customGcode ?? {});
+  const [solidKernel, setSolidKernel] = useState<SolidMeshResponse | null>(null);
+  const [solidKernelBusy, setSolidKernelBusy] = useState(false);
 
   const [plan, setPlan] = useState<PlanResponse | null>(null);
   const [planLoading, setPlanLoading] = useState(false);
@@ -673,6 +677,32 @@ export default function App() {
     },
     [selectedFeatureIds, updatePartWithHistory, showGlobalToast],
   );
+
+  const runSolidKernelCheck = useCallback(async () => {
+    const cur = partRef.current;
+    if (!cur) return;
+    setSolidKernelBusy(true);
+    try {
+      const res = await fetchSolidMesh(cur);
+      setSolidKernel(res);
+      if (res.available) {
+        const st = res.stats;
+        showGlobalToast(`OCC 内核实体 OK：${((st?.volume_mm3 ?? 0) / 1000).toFixed(1)} cm³ · ${st?.faces ?? 0} 面`);
+      } else {
+        showGlobalToast(`内核实体构建失败：${res.reason ?? '未知原因'}`);
+      }
+    } catch (e) {
+      setSolidKernel({ available: false, reason: e instanceof Error ? e.message : String(e) });
+      showGlobalToast('内核体检失败，请检查后端 8000 端口');
+    } finally {
+      setSolidKernelBusy(false);
+    }
+  }, [showGlobalToast]);
+
+  // 零件几何变了 → 旧的内核网格/统计立即作废，避免显示过期实体
+  useEffect(() => {
+    setSolidKernel(null);
+  }, [part]);
 
   const handleOpenSketchOnPlane = useCallback((plane: SketchPlaneContext | null) => {
     setActiveSketchPlane(plane);
@@ -2041,6 +2071,7 @@ export default function App() {
             onDeleteBody={handleDeleteBody}
             onRestoreStock={handleRestoreStock}
             onJumpToStock={() => handleSelectTab(2)}
+            kernelMesh={solidKernel?.mesh ?? null}
           />
 
           {/* Fusion 360 风格 2D 参数化草图画板覆盖层（仅在建模阶段点击「2D 草图绘制」或选中某面「在此面新建 2D 草图」开启） */}
@@ -2359,6 +2390,9 @@ export default function App() {
                 onSelectFeature={(fid) => handleToggleFeature(fid, false)}
                 onOpenSketch={handleRequestSketchEntry}
                 onStartBlankSketch={handleStartBlankSketch}
+                solidKernel={solidKernel}
+                solidKernelBusy={solidKernelBusy}
+                onRunSolidKernel={runSolidKernelCheck}
               />
             )}
             {currentStep === 2 && (
