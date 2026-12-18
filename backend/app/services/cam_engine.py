@@ -2250,8 +2250,13 @@ def _build_operation_toolpath(
 
 
         wall_al = feature.wall_finish_allowance if op.anti_witness_mark else 0.0
-        pw = max(d + 0.4, (feature.length or 30.0) - d - wall_al * 2.0)
-        ph = max(d + 0.4, (feature.width or 20.0) - d - wall_al * 2.0)
+        if op.op_type == "slot_mill":
+            # 直槽：刀心轨迹只能铺 (槽宽 − 刀径)；原 max(d + 0.4) 的夹取会把窄槽撑大 → 实际切出来比设计宽一圈
+            pw = max(0.2, (feature.length or 30.0) - d - wall_al * 2.0)
+            ph = max(0.2, (feature.width or 20.0) - d - wall_al * 2.0)
+        else:
+            pw = max(d + 0.4, (feature.length or 30.0) - d - wall_al * 2.0)
+            ph = max(d + 0.4, (feature.width or 20.0) - d - wall_al * 2.0)
         half_w = max(0.2, pw / 2.0)
         half_h = max(0.2, ph / 2.0)
         layers = max(1, math.ceil(abs(z_bottom) / ap))
