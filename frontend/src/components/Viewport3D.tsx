@@ -3071,7 +3071,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         }
         // 跨边界孔洞：Sutherland-Hodgman 裁剪到矩形内再当 hole 加进去（不能直接加 → earcut 会炸三角翼）
         let poly: Array<[number, number]> = hpPts.map((q) => [q.x, q.y]);
-        const HX = sw / 2 - 0.01, HY = sh / 2 - 0.01;
+        const HX = sw / 2, HY = sh / 2;
         const planes: Array<[number, number, number]> = [[1, 0, HX], [-1, 0, HX], [0, 1, HY], [0, -1, HY]];
         for (const [nx, ny, c] of planes) {
           const inp = poly; poly = [];
@@ -3653,14 +3653,17 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           group.add(hbMesh);
         }
       } else if ((feat.type === 'pocket' || feat.type === 'slot') && feat.length && feat.width) {
+        const _hasPolyPts = !!(feat.polygon_points && feat.polygon_points.length >= 3);
         const dep = Math.min(lz - 0.1, feat.depth);
         const [px, , pz] = toThree(feat.x, feat.y, 0);
         const hw = feat.length / 2;
         const hh = feat.width / 2;
         const refId = `face_pocket_${feat.id}`;
         const isSel = selectedGeomIds.has(refId);
-        const pGeo = new THREE.PlaneGeometry(Math.max(2, feat.length - 0.6), Math.max(2, feat.width - 0.6));
-        pGeo.rotateX(-Math.PI / 2);
+        const pGeo = _hasPolyPts
+          ? (() => { const g0 = new THREE.ShapeGeometry(createPolygonShapeCCW(feat.polygon_points!, feat.x, feat.y), 20); g0.rotateX(-Math.PI / 2); return g0; })()
+          : new THREE.PlaneGeometry(Math.max(2, feat.length - 0.6), Math.max(2, feat.width - 0.6));
+        if (!_hasPolyPts) pGeo.rotateX(-Math.PI / 2);
         const pMesh = new THREE.Mesh(
           pGeo,
           new THREE.MeshBasicMaterial({
@@ -3720,7 +3723,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           { key: 'left', label: '左内壁', w: Math.round(Math.max(2, feat.width - 0.6) * 100) / 100, pos: [px - hw + 0.08, -dep / 2, pz], rotY: Math.PI / 2, normal: [1, 0, 0] },
           { key: 'right', label: '右内壁', w: Math.round(Math.max(2, feat.width - 0.6) * 100) / 100, pos: [px + hw - 0.08, -dep / 2, pz], rotY: -Math.PI / 2, normal: [-1, 0, 0] },
         ];
-        for (const iw of (feat.type === 'slot' ? [] : innerWalls)) {
+        for (const iw of (feat.type === 'slot' || _hasPolyPts ? [] : innerWalls)) {
           const wRefId = `face_pocket_wall_${feat.id}`;  // 整圈侧壁：4 面共用同一个 geomRef（点击任意一面 = 选中整圈侧壁）
           const wSel = selectedGeomIds.has(wRefId);
           const wGeo = new THREE.PlaneGeometry(iw.w, Math.max(1, dep - 0.2));
@@ -4061,6 +4064,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           group.add(bTor);
         }
       } else if ((feat.type === 'pocket' || feat.type === 'slot') && feat.length && feat.width) {
+        const _hasPolyPts = !!(feat.polygon_points && feat.polygon_points.length >= 3);
         const hw = feat.length / 2;
         const hh = feat.width / 2;
         const dep = Math.min(lz - 0.1, feat.depth);
@@ -4075,7 +4079,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         // slot 的圆角弧用真实 corner_radius → 直线顶口边也要按同样半径截断，否则直线会伸进圆弧里出现方角缺口
         const edgeTrim = feat.type === 'slot' ? Math.min(feat.corner_radius ?? 0, hw * 0.99, hh * 0.99) : rIn;
         // 长圆槽（slot）两端是半圆弧，没有「4 个内角」：别建内角拾取体，否则点槽口边会误选成内角
-        for (const pc of (feat.type === 'slot' ? [] : pkCorners)) {
+        for (const pc of (feat.type === 'slot' || _hasPolyPts ? [] : pkCorners)) {
           const cRefId = `corner_pocket_${feat.id}_${pc.key}`;
           const cSel = selectedGeomIds.has(cRefId);
           const inset = rIn > 0.2 ? rIn * 0.293 : 0;
@@ -4120,7 +4124,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           { key: 'left', label: '顶口左边', a: [feat.x - hw, feat.y - hh + edgeTrim], b: [feat.x - hw, feat.y + hh - edgeTrim] },
           { key: 'right', label: '顶口右边', a: [feat.x + hw, feat.y - hh + edgeTrim], b: [feat.x + hw, feat.y + hh - edgeTrim] },
         ];
-        for (const pe of (feat.type === 'slot' ? [] : pkEdges)) {
+        for (const pe of (feat.type === 'slot' || _hasPolyPts ? [] : pkEdges)) {
           const eRefId = `edge_pocket_rim_${feat.id}`;  // 顶口整圈边：4 直边 + 4 圆角弧边共用一个 geomRef
           const eSel = selectedGeomIds.has(eRefId);
           const [ax, , az] = toThree(pe.a[0], pe.a[1], 0);
@@ -4166,7 +4170,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         }
 
         // 长圆槽两端的圆角弧边：slot 的圆角端没有直线「顶口边」，之前点它只能点到内壁 → 补 4 段弧顶边拾取
-        if (feat.type === 'slot') {
+        if (feat.type === 'slot' && !_hasPolyPts) {
           const rc = Math.min(feat.corner_radius ?? 0, hh * 0.99, hw * 0.99);
           if (rc > 0.15) {
             // 整圈连续顶口边（4 直边 + 4 圆角弧一次成环）→ 单个 TubeGeometry，无拼接缝
@@ -4265,6 +4269,41 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             pickablesOverlayRef.current.push(wRibMesh);
             group.add(wRibMesh);
           }
+        }
+        if (_hasPolyPts) {
+          const polyPts = feat.polygon_points!;
+          const dep2 = Math.min(lz - 0.1, feat.depth);
+          let ccx = 0, ccy = 0;
+          for (const [qx, qy] of polyPts) { ccx += qx; ccy += qy; }
+          ccx /= polyPts.length; ccy /= polyPts.length;
+          const shrunk = polyPts.map(([qx, qy]) => {
+            const dx = qx - ccx, dy = qy - ccy;
+            const dlen = Math.hypot(dx, dy) || 1;
+            const fct = Math.max(0.2, 1 - 0.08 / dlen);
+            return [ccx + dx * fct, ccy + dy * fct] as [number, number];
+          });
+          const wPos: number[] = [];
+          const wIdx: number[] = [];
+          for (const [qx, qy] of shrunk) {
+            const [txq, , tzq] = toThree(qx, qy, 0);
+            wPos.push(txq, 0, tzq, txq, -dep2, tzq);
+          }
+          for (let i = 0; i < polyPts.length; i++) { const a = i * 2, b = ((i + 1) % polyPts.length) * 2; wIdx.push(a, b, b + 1, a, b + 1, a + 1); }
+          const wg = new THREE.BufferGeometry();
+          wg.setAttribute('position', new THREE.Float32BufferAttribute(wPos, 3));
+          wg.setIndex(wIdx); wg.computeVertexNormals();
+          const pSel = selectedGeomIds.has(`face_pocket_wall_${feat.id}`);
+          const wm = new THREE.Mesh(wg, new THREE.MeshBasicMaterial({ color: pSel ? '#2563eb' : '#06b6d4', transparent: true, opacity: pSel ? 0.42 : pickFilter === 'face' ? 0.08 : 0.002, side: THREE.DoubleSide, depthWrite: false }));
+          wm.userData = { geomRef: { id: `face_pocket_wall_${feat.id}`, kind: 'face', label: `${feat.name} 型腔整圈侧壁`, position: [feat.x, feat.y, -dep2 / 2], normal: [0, 0, 1], size_hint: `多边形内壁 × 深 ${dep2}mm`, linked_feature_id: feat.id } as SelectedGeomRef, pickPriority: 16, hoverTitle: `型腔侧壁（整圈）：${feat.name}`, hoverSubtitle: `多边形内壁 · 深 ${dep2}mm · 单击选中整圈侧壁` };
+          pickablesOverlayRef.current.push(wm);
+          group.add(wm);
+          const rimPts = polyPts.map(([qx, qy]) => { const [txq, , tzq] = toThree(qx, qy, 0); return new THREE.Vector3(txq, 0.22, tzq); });
+          const rimCurve = new THREE.CatmullRomCurve3(rimPts, true, 'centripetal');
+          const rSel = selectedGeomIds.has(`edge_pocket_rim_${feat.id}`);
+          const rm = new THREE.Mesh(new THREE.TubeGeometry(rimCurve, Math.max(24, polyPts.length * 2), 0.35, 6, true), new THREE.MeshBasicMaterial({ color: rSel ? '#2563eb' : '#f59e0b', transparent: true, opacity: rSel ? 0.95 : pickFilter === 'edge' ? 0.68 : 0.002 }));
+          rm.userData = { geomRef: { id: `edge_pocket_rim_${feat.id}`, kind: 'edge', label: `${feat.name} 顶口整圈边`, position: [feat.x, feat.y, 0], size_hint: `多边形顶口整圈边`, current_chamfer: feat.chamfer ?? 0, linked_feature_id: feat.id } as SelectedGeomRef, pickPriority: 11, hoverTitle: `型腔顶边（整圈）：${feat.name}`, hoverSubtitle: `多边形顶口整圈边 · 单击/多选可让 AI 倒斜角或修改` };
+          pickablesOverlayRef.current.push(rm);
+          group.add(rm);
         }
       } else if (feat.type === 'boss' && feat.depth > 0.1) {
         const bw = feat.diameter ?? feat.length ?? 20;

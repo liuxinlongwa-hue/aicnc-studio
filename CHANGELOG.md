@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.99 — 2026-12-19
+
+### polygon 轮廓的型腔/槽：侧壁、顶口边也按真实轮廓 + 去贴边细线
+- 上版只把顶面挖洞改成 polygon_points 真实轮廓；侧壁 ribbon / 顶口圆边仍按 length×width 矩形
+- 现在 polygon 特征：floor 用 createPolygonShapeCCW 真形状；矩形内壁/角/边/槽 ribbon 全部跳过；新增 polygon 整圈侧壁 ribbon（内缩 0.08）+ 顶口整圈边 tube
+- 跨边界裁剪 HX 从 sw/2-0.01 → sw/2（不然边界留 0.01mm 细条线）
+
 ## v0.9.98 — 2026-12-19
 
 ### 顶面挖洞按 polygon_points 真实弧形轮廓（之前用 length×width 矩形）
