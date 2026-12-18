@@ -1131,6 +1131,15 @@ def _depth_layer_zs(z_bottom: float, ap: float, z_top: float = 0.0) -> list[floa
     return [round(z_top - total * i / n, 3) for i in range(1, n + 1)]
 
 
+def _through_breakthrough(part: PartModel) -> float:
+    """穿通余量（超过板底多少 mm）：够「破边」就行，不做多余空切。
+
+    旧版固定 1.2mm：在 FluidNC step_down=0.2 时，板底以下要空切 6 整层（实测 544 段 / 2.9m 空行程）。
+    现在按板厚 5% 取，0.2~0.5mm。
+    """
+    return round(min(0.5, max(0.2, (part.thickness_z or 0.0) * 0.05)), 2)
+
+
 def _build_operation_toolpath(
     op: OperationPlan,
     feature: FeatureItem,
@@ -1148,7 +1157,7 @@ def _build_operation_toolpath(
         z_bottom = 0.0
     elif feature.through:
         # through 归一：既然标了「通」，深度就按板厚算（改过板厚/直径后 depth 还是旧值也不会切一半）
-        z_bottom = -(max(feature.depth or 0.0, part.thickness_z) + 1.2)
+        z_bottom = -(max(feature.depth or 0.0, part.thickness_z) + _through_breakthrough(part))
     else:
         z_bottom = -(feature.depth or 0.0)
     d = max(op.tool_diameter, 1.0)
@@ -3668,7 +3677,7 @@ def generate_operations_and_toolpaths(
 
         drill_mode, peck_q = "", 0.0
         if is_drill:
-            drill_depth = (max(feat.depth or 0.0, part.thickness_z) if feat.through else (feat.depth or 0.0)) + (1.2 if feat.through else 0.0)
+            drill_depth = (max(feat.depth or 0.0, part.thickness_z) if feat.through else (feat.depth or 0.0)) + (_through_breakthrough(part) if feat.through else 0.0)
             drill_mode, peck_q = _drill_cycle(tool.diameter, drill_depth, material.id)
         if cool_notes:
             msgs = list(msgs) + cool_notes
