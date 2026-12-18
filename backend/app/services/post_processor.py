@@ -598,7 +598,14 @@ def generate_gcode_files(
     include_dry_run_trace: bool = False,
     include_soft_jaw_fixture: bool = False,
     use_hsm_smoothing: bool = False,
+    custom_gcode: Optional[object] = None,
 ) -> list[GCodeFileOutput]:
+    def _custom_gc_lines(attr: str) -> list[str]:
+        txt = getattr(custom_gcode, attr, None) if custom_gcode is not None else None
+        if not txt:
+            return []
+        return [ln.rstrip() for ln in str(txt).replace("\r\n", "\n").split("\n") if ln.strip()]
+
     eff_segments = (
         _rotate_segments_for_fluidnc(segments, work_rotation_deg)
         if is_simple_controller(machine) and abs(work_rotation_deg) > 1e-4
@@ -637,6 +644,7 @@ def generate_gcode_files(
             title = f"STEP {file_idx:02d} T{t_num:02d} {d_str} MANUAL SETUP"
 
             lines = _build_header(prog_no, title, machine, material, part, max_safe_z, work_rotation_deg, use_hsm_smoothing)
+            lines.extend(_custom_gc_lines("header"))
             group_segs = [s for op in ops_in_group for s in seg_by_op.get(op.id, [])]
             g_min_z = min((min(s.z1, s.z2) for s in group_segs), default=0.0)
             req_stickout = round(abs(min(0.0, g_min_z)) + 4.0, 1)
@@ -667,6 +675,7 @@ def generate_gcode_files(
                     active_cool = op.coolant_mode
                 lines.extend(_emit_op_body(op, seg_by_op.get(op.id, []), machine))
 
+            lines.extend(_custom_gc_lines("footer"))
             lines.extend(_build_footer(machine, max_safe_z, work_rotation_deg, use_hsm_smoothing))
             lines = _apply_line_numbers(lines, use_line_numbers)
             content = "\n".join(lines) + "\n"
@@ -687,6 +696,7 @@ def generate_gcode_files(
         prog_no = "O1001"
         safe_ctrl = controller_tag(machine, atc=(effective_mode == "atc"))
         lines = _build_header(prog_no, f"{part.name} ALL OPS ({effective_mode.upper()})", machine, material, part, max_safe_z, work_rotation_deg, use_hsm_smoothing)
+        lines.extend(_custom_gc_lines("header"))
 
         current_tool: int | None = None
         active_rpm: int | None = None
@@ -741,6 +751,7 @@ def generate_gcode_files(
 
             lines.extend(_emit_op_body(op, seg_by_op.get(op.id, []), machine))
 
+        lines.extend(_custom_gc_lines("footer"))
         lines.extend(_build_footer(machine, max_safe_z, work_rotation_deg, use_hsm_smoothing))
         lines = _apply_line_numbers(lines, use_line_numbers)
         content = "\n".join(lines) + "\n"

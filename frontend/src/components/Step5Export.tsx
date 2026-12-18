@@ -7,7 +7,8 @@ import {
   RotateCw,
   ShieldAlert,
 } from 'lucide-react';
-import type { PlanResponse } from '../types/cnc';
+import { GCodePreview } from './GCodePreview';
+import type { CustomGCode, PlanResponse } from '../types/cnc';
 
 interface Step5ExportProps {
   plan: PlanResponse | null;
@@ -26,6 +27,8 @@ interface Step5ExportProps {
   onChangeIncludeDryRunTrace: (v: boolean) => void;
   onChangeIncludeSoftJawFixture: (v: boolean) => void;
   onDownloadZip: () => Promise<void>;
+  customGcode?: CustomGCode;
+  onChangeCustomGcode?: (v: CustomGCode) => void;
 }
 
 export const Step5Export: React.FC<Step5ExportProps> = ({
@@ -45,6 +48,8 @@ export const Step5Export: React.FC<Step5ExportProps> = ({
   onChangeIncludeDryRunTrace,
   onChangeIncludeSoftJawFixture,
   onDownloadZip,
+  customGcode = {},
+  onChangeCustomGcode,
 }) => {
   const [activeFileIdx, setActiveFileIdx] = useState(0);
   const [downloading, setDownloading] = useState(false);
@@ -316,6 +321,38 @@ export const Step5Export: React.FC<Step5ExportProps> = ({
         </ul>
       </div>
 
+      {/* 自定义后处理（高级） */}
+      {onChangeCustomGcode && (
+        <details className="rounded-md border border-[#d5dce6] bg-white px-2.5 py-2 text-[11px]">
+          <summary className="cursor-pointer font-semibold text-slate-800">自定义后处理片段（高级）</summary>
+          <p className="mt-1 text-[10.5px] text-slate-500">
+            在程序头之后 / 程序尾之前追加你自己的 G 代码（如 M08 开切削液、M01 选择性暂停、G04 延时）。这些行会一起写进 .nc，并参与安全体检扫描。
+          </p>
+          <div className="mt-2 grid gap-2">
+            <label className="block">
+              <span className="text-[10px] text-slate-500">程序开头追加</span>
+              <textarea
+                value={customGcode.header ?? ''}
+                onChange={(e) => onChangeCustomGcode({ ...customGcode, header: e.target.value })}
+                rows={2}
+                placeholder="例如：M08 ( 开切削液 )"
+                className="mt-0.5 w-full px-2 py-1.5 rounded border border-[#cfd7e3] bg-white num-mono text-[10.5px] text-slate-800"
+              />
+            </label>
+            <label className="block">
+              <span className="text-[10px] text-slate-500">程序结尾追加</span>
+              <textarea
+                value={customGcode.footer ?? ''}
+                onChange={(e) => onChangeCustomGcode({ ...customGcode, footer: e.target.value })}
+                rows={2}
+                placeholder="例如：M09 ( 关切削液 )"
+                className="mt-0.5 w-full px-2 py-1.5 rounded border border-[#cfd7e3] bg-white num-mono text-[10.5px] text-slate-800"
+              />
+            </label>
+          </div>
+        </details>
+      )}
+
       {/* G 代码文件标签预览 */}
       {files.length > 0 && activeFile && (
         <div className="rounded-md border border-[#d5dce6] bg-white overflow-hidden">
@@ -355,9 +392,7 @@ export const Step5Export: React.FC<Step5ExportProps> = ({
             <span className="num-mono shrink-0 ml-2">{activeFile.line_count} 行</span>
           </div>
 
-          <pre className="p-2.5 bg-[#12151a] text-slate-100 num-mono text-[10.5px] leading-relaxed max-h-56 overflow-auto">
-            {activeFile.content}
-          </pre>
+<GCodePreview content={activeFile.content} />
         </div>
       )}
     </div>

@@ -24,6 +24,7 @@ import type {
   TextToCADResponse,
   ToolChangeMode,
   ToolItem,
+  CustomGCode,
 } from '../types/cnc';
 
 
@@ -108,6 +109,7 @@ export function generatePlan(
     tools: ToolItem[];
     overrides: OperationOverride[];
     global_cut?: GlobalCutParams | null;
+  custom_gcode?: CustomGCode | null;
   },
   options?: GeneratePlanOptions,
 ): Promise<PlanResponse> {
@@ -149,6 +151,7 @@ export async function exportZipBundle(payload: {
   tools: ToolItem[];
   overrides: OperationOverride[];
   global_cut?: GlobalCutParams | null;
+  custom_gcode?: CustomGCode | null;
 }): Promise<Blob> {
   const resp = await fetch(`${API_BASE}/export-zip`, {
     method: 'POST',

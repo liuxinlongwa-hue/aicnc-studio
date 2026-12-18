@@ -490,6 +490,30 @@ export class StockSimulator {
    * 精确推进到第 segIdx 条刀路的段内比例 frac ∈ [0, 1]：
    * 真正做到「刀走到哪里，金属就正好切到哪里」，绝不提前把整排材料切掉！
    */
+  /**
+   * 仿真 3D 刀体碰撞查询：以 (x, y) 为圆心、半径 [rIn, rOut] 的圆环范围内，
+   * 返回现存毛坯的最高顶面 Z（没有毛坯时返回 -Infinity）。
+   */
+  maxTopAround(x: number, y: number, rIn: number, rOut: number): number {
+    const ix0 = Math.max(0, Math.floor((x - rOut - this.xMin) / this.dx));
+    const ix1 = Math.min(this.cols - 1, Math.ceil((x + rOut - this.xMin) / this.dx));
+    const iy0 = Math.max(0, Math.floor((y - rOut - this.yMin) / this.dy));
+    const iy1 = Math.min(this.rows - 1, Math.ceil((y + rOut - this.yMin) / this.dy));
+    let best = -Infinity;
+    for (let iy = iy0; iy <= iy1; iy++) {
+      const py = this.yMin + iy * this.dy;
+      for (let ix = ix0; ix <= ix1; ix++) {
+        const idx = iy * this.cols + ix;
+        if (this.present[idx] === 0) continue;
+        const px = this.xMin + ix * this.dx;
+        const d = Math.hypot(px - x, py - y);
+        if (d < rIn || d > rOut) continue;
+        if (this.zTop[idx] > best) best = this.zTop[idx];
+      }
+    }
+    return best;
+  }
+
   syncToCursor(
     segments: ToolpathSegment[],
     segIdx: number,

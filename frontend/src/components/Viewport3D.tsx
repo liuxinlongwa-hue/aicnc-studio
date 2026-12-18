@@ -566,6 +566,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const [simPathMode, setSimPathMode] = useState<'tail' | 'remaining' | 'all' | 'hidden'>('tail');
   const [simAuditMode, setSimAuditMode] = useState(false);
   const [simAuditResult, setSimAuditResult] = useState<DeviationAuditResult | null>(null);
+  const [simToolCollision, setSimToolCollision] = useState<string | null>(null);
+  const simToolCollisionRef = useRef<string | null>(null);
   const [multiSelectMode, setMultiSelectMode] = useState(false);
   const [pickFilter, setPickFilter] = useState<PickFilterMode>('auto');
   const [navMode, setNavMode] = useState<NavMode>('fusion');
@@ -4599,6 +4601,29 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     toolMesh.visible = true;
     toolMesh.position.set(simCursor.x, simCursor.z, -simCursor.y);
     needsRenderRef.current = true;
+    // ---- 仿真 3D 刀体碰撞：刀柄（比刀刃粗的部分）是否撞到还没切掉的毛坯 ----
+    {
+      const simStock = stockSimRef.current;
+      const cutR = activeTool ? activeTool.diameter / 2 : 0;
+      const shankD =
+        activeTool?.shank_diameter && activeTool.shank_diameter > activeTool.diameter
+          ? activeTool.shank_diameter
+          : activeTool?.diameter ?? 0;
+      const shankR = shankD / 2;
+      let label: string | null = null;
+      if (useDexelStock && simStock && activeTool && shankR > cutR + 0.05) {
+        const zShankBottom = simCursor.z + (activeTool.flute_length || 0);
+        const top = simStock.maxTopAround(simCursor.x, simCursor.y, cutR + 0.05, shankR + 0.05);
+        if (Number.isFinite(top) && top > zShankBottom + 0.15) {
+          label = `刀柄 Ø${(shankR * 2).toFixed(1)} 在 Z=${simCursor.z.toFixed(1)} 撞到毛坯（毛坯顶 Z=${top.toFixed(1)}）`;
+        }
+      }
+      if (simToolCollisionRef.current !== label) {
+        simToolCollisionRef.current = label;
+        setSimToolCollision(label);
+      }
+    }
+
   }, [
     toolpathSegments,
     showToolpaths,
@@ -4917,6 +4942,12 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           {hoverInfo.subtitle && (
             <div className="text-[10.5px] text-slate-300 mt-0.5">{hoverInfo.subtitle}</div>
           )}
+        </div>
+      )}
+
+      {isSimMode && simToolCollision && (
+        <div className="absolute bottom-16 left-1/2 -translate-x-1/2 z-20 rounded-md bg-red-600 text-white text-[11px] font-semibold px-3 py-1.5 shadow-xl pointer-events-none">
+          ⚠ 3D 刀体碰撞：{simToolCollision}
         </div>
       )}
 

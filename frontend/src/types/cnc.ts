@@ -647,3 +647,8 @@ export interface AgentPlanResponse {
   rounds: number;
   suggested_settings: AgentSettings;
 }
+
+export interface CustomGCode {
+  header?: string;
+  footer?: string;
+}

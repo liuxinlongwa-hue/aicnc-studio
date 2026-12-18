@@ -471,6 +471,12 @@ class SetupSheet(BaseModel):
     operator_reminders: list[str]
 
 
+class CustomGCode(BaseModel):
+    """高级：自定义 G 代码片段（会进入 G 代码、并参与安检扫描）"""
+    header: str = ""  # 程序头之后追加
+    footer: str = ""  # 程序尾之前追加
+
+
 class PlanRequest(BaseModel):
     part: PartModel
     machine_id: str = "mitsubishi_m70_manual"
@@ -492,6 +498,7 @@ class PlanRequest(BaseModel):
     tools: list[ToolItem] = Field(default_factory=list)
     overrides: list[OperationOverride] = Field(default_factory=list)
     global_cut: Optional[GlobalCutParams] = None
+    custom_gcode: Optional[CustomGCode] = None
 
 
 class PlanResponse(BaseModel):

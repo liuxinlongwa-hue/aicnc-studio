@@ -165,6 +165,7 @@ def build_plan(req: PlanRequest):
         include_dry_run_trace=req.include_dry_run_trace,
         include_soft_jaw_fixture=req.include_soft_jaw_fixture,
         use_hsm_smoothing=req.use_hsm_smoothing,
+        custom_gcode=req.custom_gcode,
     )
     safety_checks, can_export = lint_gcode_and_plan(
         part=req.part,

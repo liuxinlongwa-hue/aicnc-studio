@@ -22,6 +22,7 @@ import type {
   FeatureReviewResponse,
   GlobalCommandResponse,
   GlobalCutParams,
+  CustomGCode,
   HistorySnapshot,
   MachineOverride,
   MachineProfile,
@@ -82,6 +83,7 @@ interface SavedWorkspace {
   tools?: ToolItem[];
   overrides?: OperationOverride[];
   globalCut?: GlobalCutParams;
+  customGcode?: CustomGCode;
   currentStep?: number;
   useArcs?: boolean;
   useLineNumbers?: boolean;
@@ -278,6 +280,7 @@ export default function App() {
   const [useHsmSmoothing, setUseHsmSmoothing] = useState<boolean>(() => initialSaved?.useHsmSmoothing ?? false);
   const [overrides, setOverrides] = useState<OperationOverride[]>(() => initialSaved?.overrides ?? []);
   const [globalCut, setGlobalCut] = useState<GlobalCutParams>(() => initialSaved?.globalCut ?? {});
+  const [customGcode, setCustomGcode] = useState<CustomGCode>(() => initialSaved?.customGcode ?? {});
 
   const [plan, setPlan] = useState<PlanResponse | null>(null);
   const [planLoading, setPlanLoading] = useState(false);
@@ -379,6 +382,7 @@ export default function App() {
           tools,
           overrides,
           globalCut,
+          customGcode,
           currentStep,
           useArcs,
           useLineNumbers,
@@ -409,6 +413,7 @@ export default function App() {
     tools,
     overrides,
     globalCut,
+    customGcode,
     currentStep,
     useArcs,
     useLineNumbers,
@@ -451,6 +456,7 @@ export default function App() {
           tools,
           overrides,
           global_cut: globalCut,
+          custom_gcode: customGcode,
         }, { signal: planController.signal });
         if (!cancelled) {
           setPlan(res);
@@ -491,6 +497,7 @@ export default function App() {
     tools,
     overrides,
     globalCut,
+    customGcode,
     planReloadNonce,
   ]);
 
@@ -1681,6 +1688,7 @@ export default function App() {
       tools,
       overrides,
       global_cut: globalCut,
+      custom_gcode: customGcode,
     });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -2437,6 +2445,8 @@ export default function App() {
                 workRotationDeg={workRotationDeg}
                 includeDryRunTrace={includeDryRunTrace}
                 includeSoftJawFixture={includeSoftJawFixture}
+                customGcode={customGcode}
+                onChangeCustomGcode={setCustomGcode}
                 onChangeUseArcs={setUseArcs}
                 onChangeUseLineNumbers={setUseLineNumbers}
                 onChangeUseHsmSmoothing={setUseHsmSmoothing}

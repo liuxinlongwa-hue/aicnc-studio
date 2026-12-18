@@ -13,6 +13,7 @@ import type {
   StockShape,
   ToolChangeMode,
 } from '../types/cnc';
+import { ClampingWizard } from './ClampingWizard';
 import { RichTooltip } from './RichTooltip';
 
 interface Step2MachineStockProps {
@@ -1121,6 +1122,8 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
             ))}
           </select>
         </div>
+
+        <ClampingWizard part={part} onChangePart={onChangePart} />
 
         {/* 虎钳 / 压板禁区（实时显示在 3D 画布并参与硬碰撞安检） */}
         <div className="pt-2 border-t border-slate-100">
