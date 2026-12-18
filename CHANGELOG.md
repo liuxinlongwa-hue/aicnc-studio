@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.63 — 2026-12-18
+
+### 材料标准文案中文化（去英文）
+- vc_range_text：去掉 SFM 与英文材料名 → 「6061 铝合金：线速 244–305 m/min」
+- fz_range_text：去掉英寸括号 → 「Ø6 刀 0.076–0.127 mm/齿」
+- recommended_tool：TiAlN/AlTiN → 氮化钛铝涂层；DLC → 类金刚石涂层
+- docs/CUTTING_STANDARDS.md 表格材料名中文化
+
 ## v0.9.62 — 2026-12-18
 
 ### 材料切削标准库：22 条公开数据 + 推荐刀具/刃数/线速/每齿进给
