@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.107 — 2026-12-20
+
+### 自适应摆线 pocket 的超边内尖角残料修复
+- pocket_strategy='adaptive' 的许可区并上「边界开口」区（工件矩形 − (工件矩形−型腔).buffer(刀半径, round)）→ 摆线行/精修环可排到边界内角
+- 新增回归测试 test_clipped_circle_pocket_adaptive_strategy_residual_below_one_mm2：刀心不越界且 max(x)>49.5，残料 0.1255 mm²
+- 161 条测试通过
+
 ## v0.9.106 — 2026-12-20
 
 ### sketch_clipped 型腔内尖角残料：Shapely 边界开口许可区

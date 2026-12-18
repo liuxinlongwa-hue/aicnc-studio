@@ -1960,6 +1960,20 @@ def _build_operation_toolpath(
                     _ad_wall = feature.wall_finish_allowance if op.anti_witness_mark else 0.0
                     _ad_rough = _ad_poly.buffer(-(_ad_tool_r + _ad_wall), join_style="round", quad_segs=16)
                     _ad_fin_region = _ad_poly.buffer(-_ad_tool_r, join_style="round", quad_segs=16)
+                    if getattr(feature, "sketch_clipped", False):
+                        # 与常规环切同一思路：sketch_clipped 裁出的工件边界是「开口」不是刀壁，
+                        # 裁剪后轮廓贴到工件边界时，许可区并上
+                        # 工件矩形 − (工件矩形 − 型腔).buffer(刀半径) → 刀心可到边界为止，但不越界。
+                        from shapely.geometry import box as _sbox
+
+                        _ad_rect = _sbox(-ox, -oy, part.length_x - ox, part.width_y - oy)
+                        if _ad_poly.distance(_ad_rect.boundary) <= 1e-6:
+                            _ad_keep = _ad_rect.difference(_ad_poly)
+                            _ad_edge_open = _ad_rect.difference(
+                                _ad_keep.buffer(_ad_tool_r, join_style="round", quad_segs=16)
+                            )
+                            _ad_rough = _ad_rough.union(_ad_edge_open)
+                            _ad_fin_region = _ad_fin_region.union(_ad_edge_open)
                     _ad_loop_r = max(0.35, min(_ad_tool_r, 0.45 * d))
                     _ad_core = _ad_rough.buffer(-_ad_loop_r, join_style="round", quad_segs=8)
 
