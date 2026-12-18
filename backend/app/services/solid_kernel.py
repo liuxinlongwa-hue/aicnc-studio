@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import threading
 from collections import OrderedDict
 
@@ -52,6 +53,22 @@ def _ocp_bbox_bounds(bbox) -> tuple[float, float, float, float, float, float]:
     pmax = bbox.CornerMax()
     return (pmin.X(), pmin.Y(), pmin.Z(), pmax.X(), pmax.Y(), pmax.Z())
 
+
+def _rounded_rect_pts(cx, cy, w, h, r, seg=8):
+    """圆角矩形轮廓点（逆时针），用于 OCC 面棱柱。"""
+    hw, hh = float(w) / 2.0, float(h) / 2.0
+    rr = max(0.01, min(float(r), hw - 0.01, hh - 0.01))
+    pts = []
+    for ccx, ccy, a0 in (
+        (cx + hw - rr, cy + hh - rr, 0.0),
+        (cx - hw + rr, cy + hh - rr, math.pi / 2),
+        (cx - hw + rr, cy - hh + rr, math.pi),
+        (cx + hw - rr, cy - hh + rr, math.pi * 1.5),
+    ):
+        for i in range(seg + 1):
+            ang = a0 + (math.pi / 2.0) * i / seg
+            pts.append((ccx + rr * math.cos(ang), ccy + rr * math.sin(ang)))
+    return pts
 
 def build_solid(part: PartModel):
     """PartModel → 精确 TopoDS_Shape（唯一几何真相）。未装 OCP 或构建失败返回 None。"""
@@ -147,6 +164,16 @@ def build_solid(part: PartModel):
                     p_face = BRepBuilderAPI_MakeFace(poly.Wire()).Face()
                     prism = BRepPrimAPI_MakePrism(p_face, gp_Vec(0.0, 0.0, f.depth + 1.0)).Shape()
                     solid = BRepAlgoAPI_Cut(solid, prism).Shape()
+                elif f.length and f.width and (f.corner_radius or 0.0) > 0.05:
+                    # 圆角型腔/腰形槽：按 corner_radius 造圆角矩形棱柱（原来按直角方盒，体积/网格都不对）
+                    _rpts = _rounded_rect_pts(f.x, f.y, f.length, f.width, f.corner_radius)
+                    poly_r = BRepBuilderAPI_MakePolygon()
+                    for _rx, _ry in _rpts:
+                        poly_r.Add(gp_Pnt(_rx, _ry, -f.depth))
+                    poly_r.Close()
+                    _rf = BRepBuilderAPI_MakeFace(poly_r.Wire()).Face()
+                    _rp = BRepPrimAPI_MakePrism(_rf, gp_Vec(0.0, 0.0, f.depth + 1.0)).Shape()
+                    solid = BRepAlgoAPI_Cut(solid, _rp).Shape()
                 elif f.length and f.width:
                     box = BRepPrimAPI_MakeBox(
                         gp_Pnt(f.x - f.length / 2.0, f.y - f.width / 2.0, -f.depth),

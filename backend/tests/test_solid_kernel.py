@@ -40,6 +40,13 @@ class TestSolidKernel(unittest.TestCase):
         self.assertAlmostEqual(st['volume_mm3'], expect, delta=expect * 0.01)
         self.assertTrue(st['valid'])
 
+    def test_rounded_pocket_volume(self) -> None:
+        feat = {'id': 'pk', 'name': 'p', 'type': 'pocket', 'x': 50, 'y': 25, 'length': 30, 'width': 20,
+                'depth': 5, 'corner_radius': 4, 'enabled': True}
+        st = sk.solid_stats(_box_part([feat]))
+        expect = 100 * 50 * 20 - 5 * (30 * 20 - (4 - math.pi) * 16)
+        self.assertAlmostEqual(st['volume_mm3'], expect, delta=expect * 0.002)
+        self.assertTrue(st['valid'])
     def test_tessellation_matches_box(self) -> None:
         mesh = sk.tessellate_part(_box_part(), 0.15)
         self.assertTrue(mesh['available'])
