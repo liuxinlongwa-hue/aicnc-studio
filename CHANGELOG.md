@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.109 — 2026-12-20
+
+### 仿真型腔侧壁锯齿：sketch_clipped 轮廓裁剪 + 顶口解析 rim 条带
+- 根因 1：型腔 liner 直接用 polygon_points（sketch_clipped 的带外扩清角段，超出工件）→ 半圆型腔仿真多出一圈 U 形悬空墙；改为 clipCavityLinerContour 裁回 [0,lx]×[0,ly]，与实体 CSG 一致
+- 根因 2：型腔 liner 只有竖直墙、没有圆孔那种顶口 rim → dexel aaRim 过渡带锯齿露在顶口；新增 buildCavityRimGeometry 沿轮廓外扩 0.82mm 斜接 rim（y=0.04，sketch_clipped 外扩点夹回工件边界，xray 隐藏）
+- 新增 frontend/src/utils/simCavityLiner.ts + simCavityLiner.test.ts（4 条回归）；前端 71、后端 171 全过
+
 ## v0.9.108 — 2026-12-20
 
 ### 圆弧离散锯齿全链路修：弦高 ≤0.01mm 自适应采样

@@ -12,6 +12,7 @@ const TP_FAT_LINE_MATS = new Set<LineMaterial>();
 const TOOLPATH_OP_PALETTE = ['#2563eb', '#0891b2', '#16a34a', '#d97706', '#9333ea', '#dc2626', '#0284c7', '#4d7c0f', '#c026d3', '#0f766e'];
 import { clipPolygonToRect } from '../utils/clipPolygon';
 import { circlePolygonPoints } from '../utils/arcSampling';
+import { buildCavityRimGeometry, cavityRimWorldBounds, clipCavityLinerContour } from '../utils/simCavityLiner';
 import { Brush, Evaluator, SUBTRACTION, ADDITION } from 'three-bvh-csg';
 import {
   Box,
@@ -551,6 +552,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       through: boolean;
       wallMesh: THREE.Mesh;
       edgeRing: THREE.LineLoop;
+      rimMesh: THREE.Mesh;
     }>
   >([]);
   const toolpathGroupRef = useRef<THREE.Group | null>(null);
@@ -4541,6 +4543,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       through: boolean;
       wallMesh: THREE.Mesh;
       edgeRing: THREE.LineLoop;
+      rimMesh: THREE.Mesh;
     }> = [];
     const cavityWallMat = new THREE.MeshStandardMaterial({
       color: new THREE.Color(0.22, 0.72, 0.50),
@@ -4556,7 +4559,11 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       if (!f.enabled || f.sketch_plane_is_side || (f.type !== 'pocket' && f.type !== 'slot')) continue;
       let contourPts: Array<[number, number]> = [];
       if (f.polygon_points && f.polygon_points.length >= 3) {
-        contourPts = f.polygon_points.map(([px, py]) => [px - ox, -(py - oy)]);
+        // sketch_clipped 的 polygon_points 带外扩清角段（超出工件）；仿真 liner 必须裁回工件矩形，
+        // 与实体 CSG（clipPolygonToPartRect）一致，否则侧壁会悬空画到工件外（半圆型腔的 U 形尾巴）。
+        contourPts = clipCavityLinerContour(f.polygon_points, f.sketch_clipped, part.length_x, part.width_y).map(
+          ([px, py]) => [px - ox, -(py - oy)],
+        );
       } else if (f.length && f.width) {
         const s = createRoundedRectShape(
           f.length,
@@ -4597,12 +4604,27 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       edgeRing.visible = false;
       simGroup.add(edgeRing);
 
+      // 顶口 rim 条带：把 dexel 高度场在切削边界外 ±aaRim 的离散过渡带盖住。
+      // 圆孔 liner 有 RingGeometry rim，而型腔 liner 之前只有竖直墙 → 顶口那圈「锯齿/阶梯」仍露在外面。
+      // 这里沿真实轮廓外扩 0.82mm（与圆孔 rim 一致），sketch_clipped 沿工件边界时夹回边界内。
+      const rimData = buildCavityRimGeometry(contourPts, {
+        clipBounds: f.sketch_clipped ? cavityRimWorldBounds(part.length_x, part.width_y, ox, oy) : null,
+      });
+      const rimGeo = new THREE.BufferGeometry();
+      rimGeo.setAttribute('position', new THREE.Float32BufferAttribute(rimData.positions, 3));
+      rimGeo.setIndex(rimData.indices);
+      rimGeo.computeVertexNormals();
+      const rimMesh = new THREE.Mesh(rimGeo, holeRimMat);
+      rimMesh.visible = false;
+      simGroup.add(rimMesh);
+
       cavityLiners.push({
         featureId: f.id,
         maxDepth: f.through ? part.thickness_z : Math.min(part.thickness_z, f.depth),
         through: Boolean(f.through),
         wallMesh,
         edgeRing,
+        rimMesh,
       });
     }
     simCavityLinersRef.current = cavityLiners;
@@ -4624,6 +4646,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       for (const c of cavityLiners) {
         c.wallMesh.geometry.dispose();
         c.edgeRing.geometry.dispose();
+        c.rimMesh.geometry.dispose();
       }
       simHoleLinersRef.current = [];
       simCavityLinersRef.current = [];
@@ -4660,6 +4683,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       for (const c of simCavityLinersRef.current) {
         c.wallMesh.visible = false;
         c.edgeRing.visible = false;
+        c.rimMesh.visible = false;
       }
     }
     const mat = mesh.material as THREE.MeshStandardMaterial;
@@ -5010,6 +5034,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         for (const c of cavLiners) {
           c.wallMesh.visible = false;
           c.edgeRing.visible = false;
+          c.rimMesh.visible = false;
         }
       } else {
         // 统计每个孔/型腔/槽特征截至当前刀路段的最大切削深度
@@ -5059,9 +5084,11 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             c.wallMesh.scale.set(1, d, 1);
             c.wallMesh.position.y = 0;
             c.edgeRing.visible = true;
+            c.rimMesh.visible = shadingMode !== 'xray';
           } else {
             c.wallMesh.visible = false;
             c.edgeRing.visible = false;
+            c.rimMesh.visible = false;
           }
         }
       }
