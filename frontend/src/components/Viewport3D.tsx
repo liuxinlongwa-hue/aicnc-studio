@@ -3981,7 +3981,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         ];
         // 型腔 4 个内竖直圆角（在「角」模式高亮绿柱，选中亮蓝）
         const rIn = Math.min(feat.corner_radius ?? 0, hw * 0.45, hh * 0.45);
-        for (const pc of pkCorners) {
+        // 长圆槽（slot）两端是半圆弧，没有「4 个内角」：别建内角拾取体，否则点槽口边会误选成内角
+        for (const pc of (feat.type === 'slot' ? [] : pkCorners)) {
           const cRefId = `corner_pocket_${feat.id}_${pc.key}`;
           const cSel = selectedGeomIds.has(cRefId);
           const inset = rIn > 0.2 ? rIn * 0.293 : 0;
