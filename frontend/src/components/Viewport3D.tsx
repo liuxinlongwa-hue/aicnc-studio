@@ -4174,15 +4174,15 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           if (rc > 0.15) {
             const wLoop: Array<[number, number]> = [];
             const addW = (px: number, py: number) => { wLoop.push([px, py]); };
-            const xl2 = feat.x - hw, xr2 = feat.x + hw, yf2 = feat.y - hh, yb2 = feat.y + hh;
-            addW(xl2 + rc, yf2); addW(xr2 - rc, yf2);
-            for (let i = 1; i <= 12; i++) { const a = -Math.PI / 2 + (Math.PI / 2) * (i / 12); addW(xr2 - rc + rc * Math.cos(a), yf2 + rc + rc * Math.sin(a)); }
-            addW(xr2, yb2 - rc);
-            for (let i = 1; i <= 12; i++) { const a = (Math.PI / 2) * (i / 12); addW(xr2 - rc + rc * Math.cos(a), yb2 - rc + rc * Math.sin(a)); }
-            addW(xl2 + rc, yb2);
-            for (let i = 1; i <= 12; i++) { const a = Math.PI / 2 + (Math.PI / 2) * (i / 12); addW(xl2 + rc + rc * Math.cos(a), yb2 - rc + rc * Math.sin(a)); }
-            addW(xl2, yf2 + rc);
-            for (let i = 1; i <= 11; i++) { const a = Math.PI + (Math.PI / 2) * (i / 12); addW(xl2 + rc + rc * Math.cos(a), yf2 + rc + rc * Math.sin(a)); }
+            const wIn = 0.08, rcw = Math.max(0.05, rc - wIn); const xl2 = feat.x - hw + wIn, xr2 = feat.x + hw - wIn, yf2 = feat.y - hh + wIn, yb2 = feat.y + hh - wIn;
+            addW(xl2 + rcw, yf2); addW(xr2 - rcw, yf2);
+            for (let i = 1; i <= 12; i++) { const a = -Math.PI / 2 + (Math.PI / 2) * (i / 12); addW(xr2 - rcw + rcw * Math.cos(a), yf2 + rcw + rcw * Math.sin(a)); }
+            addW(xr2, yb2 - rcw);
+            for (let i = 1; i <= 12; i++) { const a = (Math.PI / 2) * (i / 12); addW(xr2 - rcw + rcw * Math.cos(a), yb2 - rcw + rcw * Math.sin(a)); }
+            addW(xl2 + rcw, yb2);
+            for (let i = 1; i <= 12; i++) { const a = Math.PI / 2 + (Math.PI / 2) * (i / 12); addW(xl2 + rcw + rcw * Math.cos(a), yb2 - rcw + rcw * Math.sin(a)); }
+            addW(xl2, yf2 + rcw);
+            for (let i = 1; i <= 11; i++) { const a = Math.PI + (Math.PI / 2) * (i / 12); addW(xl2 + rcw + rcw * Math.cos(a), yf2 + rcw + rcw * Math.sin(a)); }
             const wN = wLoop.length;
             const wPos: number[] = [];
             const wIdx: number[] = [];
@@ -4213,12 +4213,12 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                 label: `${feat.name} 型腔整圈侧壁`,
                 position: [feat.x, feat.y, -dep / 2],
                 normal: [0, 0, 1],
-                size_hint: `整圈内壁 R${rc} × 深 ${dep}mm`,
+                size_hint: `整圈内壁 R${rcw} × 深 ${dep}mm`,
                 linked_feature_id: feat.id,
               } as SelectedGeomRef,
               pickPriority: 16,
               hoverTitle: `型腔侧壁（整圈）：${feat.name}`,
-              hoverSubtitle: `整圈连续内壁 R${rc} × 深 ${dep}mm · 单击选中整圈侧壁`,
+              hoverSubtitle: `整圈连续内壁 R${rcw} × 深 ${dep}mm · 单击选中整圈侧壁`,
             };
             pickablesOverlayRef.current.push(wRibMesh);
             group.add(wRibMesh);
