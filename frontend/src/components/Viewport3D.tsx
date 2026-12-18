@@ -11,7 +11,12 @@ const TP_FAT_LINE_MATS = new Set<LineMaterial>();
 // 按工序分色的调色板
 const TOOLPATH_OP_PALETTE = ['#2563eb', '#0891b2', '#16a34a', '#d97706', '#9333ea', '#dc2626', '#0284c7', '#4d7c0f', '#c026d3', '#0f766e'];
 import { clipPolygonToRect } from '../utils/clipPolygon';
-import { makeFacePlateGeometry, makeFacePlateHighlightMaterial } from '../utils/facePlateGeometry';
+import {
+  VIEWPORT_CAMERA_FAR,
+  VIEWPORT_CAMERA_NEAR,
+  makeFacePlateGeometry,
+  makeFacePlateHighlightMaterial,
+} from '../utils/facePlateGeometry';
 import { circlePolygonPoints } from '../utils/arcSampling';
 import { viewportGridPlacement } from '../utils/viewportGrid';
 import { buildCavityRimGeometry, cavityRimWorldBounds, clipCavityLinerContour, computeLinerCutDepths, currentTopSurfaceY, dedupeConsecutive } from '../utils/simCavityLiner';
@@ -930,8 +935,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     const camera = new THREE.PerspectiveCamera(
       34,
       container.clientWidth / Math.max(1, container.clientHeight),
-      0.5,
-      3000,
+      VIEWPORT_CAMERA_NEAR,
+      VIEWPORT_CAMERA_FAR,
     );
     camera.position.set(145, 135, 165);
     cameraRef.current = camera;
@@ -3183,12 +3188,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             : createRoundedRectShape(feat.length, feat.width, feat.corner_radius);
         const floorGeo = new THREE.ShapeGeometry(pShape, 20);
         floorGeo.rotateX(-Math.PI / 2);
-        const floorMat = new THREE.MeshBasicMaterial({
+        // 共面高亮统一材质：型腔/槽底面高亮片与真实腔底只差 0.08mm，必须带 polygonOffset 防 z-fight
+        const floorMat = makeFacePlateHighlightMaterial({
           color: accent || '#2563eb',
-          transparent: true,
           opacity: isSelected ? 0.34 : isOpHighlight ? 0.26 : 0.004,
-          side: THREE.DoubleSide,
-          depthWrite: false,
         });
         const [px, , pz] = toThree(feat.x, feat.y, 0);
         const floorMesh = new THREE.Mesh(floorGeo, floorMat);
@@ -3555,12 +3558,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           hbGeo.rotateX(-Math.PI / 2);
           const hbMesh = new THREE.Mesh(
             hbGeo,
-            new THREE.MeshBasicMaterial({
+            // 盲孔底面高亮片（y=-dep+0.12）与真实孔底共面 → 同用带 polygonOffset 的统一材质
+            makeFacePlateHighlightMaterial({
               color: hbSel ? '#2563eb' : '#06b6d4',
-              transparent: true,
               opacity: hbSel ? 0.52 : pickFilter === 'face' ? 0.15 : 0.002,
-              side: THREE.DoubleSide,
-              depthWrite: false,
             }),
           );
           hbMesh.position.set(hx, -dep + 0.12, hz);
@@ -3597,18 +3598,28 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         const hh = feat.width / 2;
         const refId = `face_pocket_${feat.id}`;
         const isSel = selectedGeomIds.has(refId);
+        // 圆角型腔底面拾取板必须跟着用圆角轮廓：方形 PlaneGeometry 的 4 个角会伸到圆角外的实体上，
+        // 即使有 polygonOffset，圆角处仍会与顶面/侧壁 z-fight（残留白边）。按 0.3mm 内缩后的 R 跟随。
+        const _bottomR = Math.max(0, (feat.corner_radius ?? 0) - 0.3);
         const pGeo = _hasPolyPts
           ? (() => { const g0 = new THREE.ShapeGeometry(createPolygonShapeCCW(feat.sketch_clipped ? clipPolygonToPartRect(feat.polygon_points!, lx, ly) : feat.polygon_points!, feat.x, feat.y), 20); g0.rotateX(-Math.PI / 2); return g0; })()
-          : new THREE.PlaneGeometry(Math.max(2, feat.length - 0.6), Math.max(2, feat.width - 0.6));
-        if (!_hasPolyPts) pGeo.rotateX(-Math.PI / 2);
+          : _bottomR > 0.05
+            ? (() => {
+                const g0 = new THREE.ShapeGeometry(
+                  createRoundedRectShape(Math.max(2, feat.length - 0.6), Math.max(2, feat.width - 0.6), _bottomR),
+                  20,
+                );
+                g0.rotateX(-Math.PI / 2);
+                return g0;
+              })()
+            : new THREE.PlaneGeometry(Math.max(2, feat.length - 0.6), Math.max(2, feat.width - 0.6)).rotateX(-Math.PI / 2);
         const pMesh = new THREE.Mesh(
           pGeo,
-          new THREE.MeshBasicMaterial({
+          // 型腔/槽底面拾取板（y=-dep+0.14）与腔底共面：远视距下 0.14mm 抬升 < 深度分辨率，
+          // 必须与顶面拾取板一样带负 polygonOffset，否则选中蓝/悬停黄都会 z-fight 白斑闪动。
+          makeFacePlateHighlightMaterial({
             color: isSel ? '#2563eb' : '#06b6d4',
-            transparent: true,
             opacity: isSel ? 0.38 : pickFilter === 'face' ? 0.08 : 0.002,
-            side: THREE.DoubleSide,
-            depthWrite: false,
           }),
         );
         pMesh.position.set(px, -dep + 0.14, pz);
@@ -3712,12 +3723,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         bGeo.rotateX(-Math.PI / 2);
         const bMesh = new THREE.Mesh(
           bGeo,
-          new THREE.MeshBasicMaterial({
+          // 凸台顶面高亮片（y=+depth+0.14）与凸台顶面共面 → 同用带 polygonOffset 的统一材质
+          makeFacePlateHighlightMaterial({
             color: isSel ? '#2563eb' : '#06b6d4',
-            transparent: true,
             opacity: isSel ? 0.38 : pickFilter === 'face' ? 0.1 : 0.004,
-            side: THREE.DoubleSide,
-            depthWrite: false,
           }),
         );
         bMesh.position.set(px, feat.depth + 0.14, pz);

@@ -1,9 +1,16 @@
+/// <reference types="vite/client" />
 import { describe, expect, it } from 'vitest';
+import viewportSrc from '../components/Viewport3D.tsx?raw';
 import * as THREE from 'three';
 import type { FeatureItem, PartModel } from '../types/cnc';
 import {
+  FACE_PLATE_LIFT_MM,
   FACE_PLATE_POLYGON_OFFSET,
+  VIEWPORT_CAMERA_FAR,
+  VIEWPORT_CAMERA_NEAR,
   buildFacePlateShape,
+  depthPrecisionMm,
+  facePlateDepthLeadMm,
   holesConflict,
   makeFacePlateGeometry,
   makeFacePlateHighlightMaterial,
@@ -88,6 +95,39 @@ describe('holesConflict 几何冲突检测', () => {
     expect(holesConflict(circle(0, 0, 10), circle(0, 0, 3))).toBe(true);
     expect(holesConflict(circle(0, 0, 5), circle(10, 0, 5))).toBe(true); // 边界相切也算冲突
     expect(holesConflict([[0, 0], [10, 0], [10, 10], [0, 10]], [[4, 4], [14, 4], [14, 6], [4, 6]])).toBe(true);
+  });
+});
+
+describe('共面高亮统一材质（v0.9.117：500×500 型腔底面 白斑/闪动）', () => {
+  it('数值：视距 1100mm 的 24-bit 深度分辨率 ≈0.144mm > 0.14mm 抬升 → 只靠抬升必 z-fight', () => {
+    const eps = depthPrecisionMm(1100, VIEWPORT_CAMERA_NEAR, VIEWPORT_CAMERA_FAR);
+    expect(eps).toBeCloseTo(0.1442, 4);
+    // 用户截图实测场景：视距≈1100mm、型腔底面高亮板只抬 0.14mm 且没有 polygonOffset
+    // → 高亮板深度与真实腔底落在同一个深度量化桶里，白条随深度舍入闪动。
+    expect(eps).toBeGreaterThan(FACE_PLATE_LIFT_MM);
+    expect(FACE_PLATE_LIFT_MM / eps).toBeLessThan(1);
+  });
+
+  it('数值：统一材质 polygonOffset -4/-4 在 25~1200mm 全缩放范围都有 ≥2 个深度单位余量', () => {
+    for (let d = 25; d <= 1200; d += 25) {
+      const eps = depthPrecisionMm(d);
+      // 0.14 抬升（顶/底面、型腔底面板、凸台顶面）与最低的 0.08（特征型腔底面 overlay）都安全
+      expect(facePlateDepthLeadMm(d, FACE_PLATE_LIFT_MM)).toBeGreaterThan(eps * 2);
+      expect(facePlateDepthLeadMm(d, 0.08)).toBeGreaterThan(eps * 2);
+    }
+  });
+
+  it('Viewport3D：相机 near/far 引用同一常量，所有共面高亮层都走带 polygonOffset 的统一材质', () => {
+    const src = viewportSrc;
+    expect(src).toContain('VIEWPORT_CAMERA_NEAR');
+    expect(src).toContain('VIEWPORT_CAMERA_FAR');
+    expect(src).not.toMatch(/new THREE\.PerspectiveCamera\([^;]*\b0\.5\s*,\s*3000\b/s);
+    // 顶/底拾取板 + top_face + 型腔/槽底面 + 盲孔底面 + 凸台顶面 + 特征型腔底面
+    expect((src.match(/makeFacePlateHighlightMaterial\(/g) ?? []).length).toBeGreaterThanOrEqual(6);
+    // 曾经 z-fight 的型腔底面 / 盲孔底面拾取板不再裸建无 polygonOffset 的 MeshBasicMaterial
+    expect(src).not.toMatch(/const floorMat = new THREE\.MeshBasicMaterial\(/);
+    expect(src).not.toMatch(/hbGeo,\s*new THREE\.MeshBasicMaterial\(/);
+    expect(src).not.toMatch(/pGeo,\s*new THREE\.MeshBasicMaterial\(/);
   });
 });
 

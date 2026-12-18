@@ -283,12 +283,18 @@ export function makeFacePlateGeometry(
 }
 
 /**
- * 顶面/底面拾取板高亮材质的共同配置。
+ * 所有「与实体面共面」的半透明高亮片（顶/底拾取板、top_face overlay、型腔底面、
+ * 盲孔底面、凸台顶面、特征型腔底面……）共用的材质配置。
  *
  * 0.14mm 的抬升在相机距零件较远时不够深：depth 精度不足会让半透明拾取板和实体顶面
  * z-fight，表现为沿 earcut 三角网边的一条条白线（实测 600×200×20 选中顶面 608 个亮像素）。
  * 负 polygonOffset 把高亮板在深度上向相机偏一点（-1 就剩 1 个亮像素，-4 就 0 个），
  * 与 MSAA / 透明度无关，hover/selected 两种状态都适用。
+ *
+ * v0.9.116 只给了顶/底拾取板与 top_face overlay 加 polygonOffset；500×500 壳体
+ * 选中「型腔底面」时仍满屏白斑 —— 型腔底面板（y=-dep+0.14，无 polygonOffset）
+ * 和真实腔底（y=-dep）在 near=0.5 / far=3000、视距≈1100 时深度分辨率≈0.144mm，
+ * 正好大于 0.14mm 的抬升 → z-fight 闪动。所以现在所有共面高亮统一走这个材质工厂。
  */
 export const FACE_PLATE_POLYGON_OFFSET = {
   polygonOffset: true,
@@ -296,7 +302,44 @@ export const FACE_PLATE_POLYGON_OFFSET = {
   polygonOffsetUnits: -4,
 } as const;
 
-/** 顶/底拾取板高亮材质：半透明、不写深度、DoubleSide、带负 polygonOffset 防 z-fight 白线。 */
+/** 共面高亮默认抬升（mm）：高亮片贴在对应实体面之上这么多，再叠 polygonOffset。 */
+export const FACE_PLATE_LIFT_MM = 0.14;
+
+/** 视口透视相机固定 near/far：Viewport3D 建相机处与深度精度数字断言共用同一常量。 */
+export const VIEWPORT_CAMERA_NEAR = 0.5;
+export const VIEWPORT_CAMERA_FAR = 3000;
+
+/**
+ * 24-bit 深度缓冲在给定视距下的窗口深度分辨率（mm）。
+ * 透视投影深度非线性：Δz ≈ (far-near)·z² / (far·near·2^bits)。
+ * 两个共面高亮层的高低差若小于该值，深度测试结果会随深度量化来回翻转 → 白斑闪动。
+ * 例：near .5 / far 3000 时 z=1100mm 的分辨率 ≈0.144mm > 0.14mm 的抬升。
+ */
+export function depthPrecisionMm(
+  distance: number,
+  near = VIEWPORT_CAMERA_NEAR,
+  far = VIEWPORT_CAMERA_FAR,
+  depthBits = 24,
+): number {
+  const z = Math.max(near, distance);
+  return ((far - near) * z * z) / (far * near * Math.pow(2, depthBits));
+}
+
+/**
+ * 共面高亮板带上 polygonOffset 后的等效深度前移量（mm）。
+ * 保守按「1 个 polygonOffset 单位 ≈ 1 个 24-bit 深度 LSB」估算（再叠加抬升 lift）。
+ */
+export function facePlateDepthLeadMm(
+  distance: number,
+  lift = FACE_PLATE_LIFT_MM,
+  near = VIEWPORT_CAMERA_NEAR,
+  far = VIEWPORT_CAMERA_FAR,
+): number {
+  const eps = depthPrecisionMm(distance, near, far);
+  return lift + Math.abs(FACE_PLATE_POLYGON_OFFSET.polygonOffsetUnits) * eps;
+}
+
+/** 共面高亮材质：半透明、不写深度、DoubleSide、带负 polygonOffset 防 z-fight 白线。 */
 export function makeFacePlateHighlightMaterial(opts: { color: string; opacity: number }): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({
     color: opts.color,

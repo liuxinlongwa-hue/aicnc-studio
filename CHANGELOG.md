@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.117 — 2026-12-20
+
+### 型腔底面等共面高亮闪动（z-fight）
+- 用户截图是 500×500 壳体型腔底面（face_pocket_*）高亮，不是顶面；该拾取板材质没有 polygonOffset，深度分辨率 0.144mm > 0.14mm 抬升 → 同深度桶 z-fight 白条闪动
+- 6 处共面高亮材质统一用 makeFacePlateHighlightMaterial（-4/-4）；型腔底面拾取板按 corner_radius−0.3 圆角轮廓
+- 前端 119 tests(+3)，后端 204 OK
+
 ## v0.9.116 — 2026-12-20
 
 ### 20 特征后「花里胡哨」+ 顶面白线
