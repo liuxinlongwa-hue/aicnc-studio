@@ -2087,6 +2087,7 @@ export default function App() {
           )}
           <Viewport3D
             part={part}
+            onReplan={() => setPlanReloadNonce((n) => n + 1)}
             plan={plan}
             tools={tools}
             viewMode={viewMode}

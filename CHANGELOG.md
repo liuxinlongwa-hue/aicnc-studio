@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.9.47 — 2026-12-18
+
+### 修 bug：重算刀路后仿真还是旧结果（旧 checkpoint 没清）
+- `StockSimulator.reset()` 只重置 zTop，没清 checkpoints / checkpointStride
+- → 改参数 / 重算刀路后（进度还是 100%）大跳时会 restore「上一版刀路」的 zTop 快照 → 仿真还是旧结果
+  （例如 through 归一后 z 仍显示 -3.2 没打穿）
+- 修：reset() 里 checkpoints.clear(); checkpointStride = 0
+- 新增 materialRemovalReset.test.ts
+
+### 对账失败浮条：一键「🔄 重新算刀路」
+- 仿真对账失败时浮条上带「🔄 重新算刀路」按钮 → planReloadNonce++ 重新生成刀路并重新对账
+- 前端 58 测试通过
+
 ## v0.9.46 — 2026-12-18
 
 ### 所见即所得：仿真 100% 自动对账

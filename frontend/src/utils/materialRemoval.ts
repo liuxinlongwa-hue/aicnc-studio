@@ -432,6 +432,10 @@ export class StockSimulator {
     this.state.fill(0);
     this.curSegIdx = 0;
     this.curFrac = 0;
+    // 刀路变了 / 重算刀路后 reset()：旧刀路的 checkpoints 必须清掉！
+    // 否则大跳进度时会 restore 上一版刀路的 zTop 快照 → 仿真还是旧结果（例如改完刀具/板厚仍然「没打穿」）
+    this.checkpoints.clear();
+    this.checkpointStride = 0;
 
     const palette = this.getColors();
     const [r0, g0, b0] = palette[0];

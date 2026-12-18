@@ -216,6 +216,7 @@ interface Viewport3DProps {
   onToggleGeomRef?: (ref: SelectedGeomRef, multi: boolean) => void;
   onClearSelection: () => void;
   onChangeOrigin: (mode: OriginMode) => void;
+  onReplan?: () => void;
   toolpathSegments: ToolpathSegment[];
   simPlaying?: boolean;
   simSpeed?: number;
@@ -477,6 +478,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   onToggleGeomRef,
   onClearSelection,
   onChangeOrigin,
+  onReplan,
   toolpathSegments,
   simPlaying = false,
   simSpeed = 5,
@@ -5325,12 +5327,22 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
       {/* 仿真 100% 对账浮条：模型 vs 仿真结果 */}
       {isSimMode && simReconcile && (
-        <div className={`absolute top-12 left-1/2 -translate-x-1/2 z-20 px-3 py-1.5 rounded-lg shadow-lg border text-[11px] font-medium pointer-events-none ${
+        <div className={`absolute top-12 left-1/2 -translate-x-1/2 z-20 px-3 py-1.5 rounded-lg shadow-lg border text-[11px] font-medium ${
           simReconcile.ok
-            ? 'bg-emerald-50/95 border-emerald-300 text-emerald-900'
+            ? 'bg-emerald-50/95 border-emerald-300 text-emerald-900 pointer-events-none'
             : 'bg-amber-50/95 border-amber-400 text-amber-950'
         }`}>
           {simReconcile.message}
+          {!simReconcile.ok && onReplan && (
+            <button
+              type="button"
+              onClick={() => onReplan()}
+              className="ml-2 underline font-semibold hover:text-amber-700"
+              title="刀路可能是旧版本算的 / 改了参数没重算 → 点此重新生成刀路"
+            >
+              🔄 重新算刀路
+            </button>
+          )}
         </div>
       )}
 
