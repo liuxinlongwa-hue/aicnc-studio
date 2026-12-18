@@ -25,6 +25,7 @@ from app.models.schemas import (
 )
 from app.services.ai_service import (
     _extract_json_block,
+    _material_std_ctx,
     _post_chat_completions_with_retry,
     _reasoning_effort_for,
     _resolve_effective_config,
@@ -240,7 +241,7 @@ def _agent_system_prompt(max_rounds: int) -> str:
         "settings 可建议修改的后处理/排程项仅限：use_arcs, use_line_numbers, use_hsm_smoothing, "
         "include_flip_setup, work_rotation_deg, include_dry_run_trace, include_soft_jaw_fixture, "
         "minimize_tool_changes, cut_aggressiveness, tool_change_mode；未要求时不要改 settings。\n"
-        "硬性要求：必须根据上下文 evaluation.errors 的真实原因修，不要瞎改；未要求时不得删除既有特征；"
+        "硬性要求：必须根据上下文 evaluation.errors 的真实原因修，不要瞎改；推荐/调整参数时参考 material 的标准切削数据（vc_range_text / fz_range_text / recommended_flutes / recommended_tool / ap_ratio_* / ae_ratio_*），并随 machine.category（industrial 工业机 / desktop 桌面机）修正；未要求时不得删除既有特征；"
         "可参考 evaluation.checks 的 detail 与 evaluation.operations 的刀具悬伸/刃长/刀柄直径判断是换刀、减切深还是改工艺。"
         "每轮只做最小必要修改；如果已经 can_export=true 且 errors 为空，返回 done=true 且 operations=[]、"
         "overrides=[]；如果用户目标含糊到必须先问问题，返回 done=false、operations=[]、question 填短问题。"
@@ -294,8 +295,10 @@ async def run_process_agent(
                     "name": machine.name, "category": machine.category, "has_atc": machine.has_atc,
                     "max_rpm": machine.max_rpm, "min_rpm": machine.min_rpm,
                     "spindle_kw": machine.spindle_kw, "controller": machine.controller,
+                    "spindle_type": machine.spindle_type, "rigidity_factor": machine.rigidity_factor,
+                    "coolant_mode": machine.coolant_mode,
                 },
-                "material": {"name": material.name, "code": material.code},
+                "material": _material_std_ctx(material),
                 "tools": [
                     {"id": t.id, "t_number": t.t_number, "name": t.name, "type": t.type,
                      "diameter": t.diameter, "flute_length": t.flute_length, "stickout": t.stickout}

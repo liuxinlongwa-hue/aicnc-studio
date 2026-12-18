@@ -71,6 +71,26 @@ VALID_MATERIAL_IDS = (
     "wood_mdf",
 )
 
+def _material_std_ctx(material: MaterialPreset) -> dict:
+    """AI 上下文用的材料标准切削数据：线速/每齿进给/推荐刃数/推荐刀具 + 切深切宽比例。"""
+    return {
+        "name": material.name,
+        "code": material.code,
+        "vc_carbide_m_min": material.vc_carbide_m_min,
+        "vc_drill_m_min": material.vc_drill_m_min,
+        "fz_base_mm": material.fz_base_mm,
+        "ap_ratio_industrial": material.ap_ratio_industrial,
+        "ae_ratio_industrial": material.ae_ratio_industrial,
+        "ap_ratio_desktop": material.ap_ratio_desktop,
+        "ae_ratio_desktop": material.ae_ratio_desktop,
+        "specific_cutting_force_kc": material.specific_cutting_force_kc,
+        "recommended_flutes": material.recommended_flutes,
+        "recommended_tool": material.recommended_tool,
+        "vc_range_text": material.vc_range_text,
+        "fz_range_text": material.fz_range_text,
+    }
+
+
 PROVIDER_DEFAULT_URLS = {
     "deepseek": "https://api.deepseek.com",
     "openai": "https://api.openai.com/v1",
@@ -541,9 +561,13 @@ async def _call_live_llm_for_features(
             "category": machine.category,
             "has_atc": machine.has_atc,
             "max_rpm": machine.max_rpm,
+            "min_rpm": machine.min_rpm,
             "spindle_kw": machine.spindle_kw,
+            "spindle_type": machine.spindle_type,
+            "rigidity_factor": machine.rigidity_factor,
+            "coolant_mode": machine.coolant_mode,
         },
-        "material": {"name": material.name, "code": material.code},
+        "material": _material_std_ctx(material),
         "tools": [
             {
                 "t": t.t_number,
@@ -588,6 +612,7 @@ async def _call_live_llm_for_features(
 
     system_prompt = (
         "你是面向 CNC 新手的资深三轴 CAD 建模与 CAM 工艺审查专家（精通三菱 M60/M70 无刀库、FluidNC 桌面机、A3 钢钻铣、螺旋镗孔、局部倒圆角 R、局部倒斜角 C 与选面掏空）。\n"
+        "上下文 material 里带该材料的公开标准切削数据（vc_range_text 线速 / fz_range_text 每齿进给 / recommended_flutes 刃数 / recommended_tool 推荐刀）——给切削建议时必须以此为准，并结合 machine.category / spindle_kw / rigidity_factor 修正。\n"
         "用户可能在 3D 视口中选中了：已有特征（selected_features），和/或一个或多个几何面/边/角（selected_geom_refs，kind 为 face / edge / corner）。\n"
         "请结合对话历史与 recent_actions，精准理解“上一步 / 刚才那个 / 再往右移 10mm / 再加深 3mm / 改回之前尺寸”等多轮连续指令。\n"
         "【回复风格强约束】：\n"
@@ -2706,6 +2731,7 @@ async def optimize_cutting_params_with_ai(
             "请根据用户当前的【机床刚性/主轴功率与驱动类型/冷却方式】、【工件材料】和【每道工序所用刀具与特征】，"
             "给出稳妥、保守、绝不断刀不闷车的专业切削参数（尤其是每次 Z 下刀深度 step_down、径向步距 step_over、转速 rpm、平面进给 feed_xy、Z下刀进给 feed_z、顺/逆铣方向及去接刀纹/光刀策略）。\n"
             "原则：\n"
+            "0. 先看上下文 material 的标准切削数据：vc_range_text 线速 / fz_range_text 每齿进给 / recommended_flutes 刃数 / recommended_tool 推荐刀 / ap_ratio / ae_ratio；推荐的 rpm 须按 rpm=1000×Vc÷(π×D) 从标准线速算出，step_down/step_over 不得超出标准比例，再按 machine.category（industrial 工业机 / desktop 桌面机）+ spindle_kw + rigidity_factor 做保守修正。\n"
             "1. 首件与新手优先保守：飞面大刀盘切钢 Z 下刀应 ≤ 0.40~0.50mm；750W 伺服切 A3 钢 Ø6 立铣刀 Z 下刀 ≤ 0.18~0.25mm；304 不锈钢严禁干切且严禁每齿进给过低蹭刃硬化。\n"
             "2. 严格返回 JSON 对象（json_object 模式）：\n"
             "{\n"
@@ -2730,13 +2756,7 @@ async def optimize_cutting_params_with_ai(
                 "rigidity_factor": machine.rigidity_factor,
                 "coolant_mode": cool_cn,
             },
-            "material": {
-                "name": material.name,
-                "code": material.code,
-                "vc_carbide": material.vc_carbide_m_min,
-                "kc": material.specific_cutting_force_kc,
-                "coolant_advice": material.coolant_advice,
-            },
+            "material": {**_material_std_ctx(material), "coolant_advice": material.coolant_advice},
             "operations": [
                 {
                     "feature_id": o.feature_id,

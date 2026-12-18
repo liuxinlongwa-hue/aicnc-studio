@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.65 — 2026-12-18
+
+### AI（审查 / 参数优化 / 多步Agent）上下文注入材料标准数据 + 机床全参数
+- 新增 `_material_std_ctx()`：把 vc_range_text / fz_range_text / recommended_flutes / recommended_tool / ap_ratio / ae_ratio / kc 等塞进 AI 上下文
+- 三处 AI 上下文（特征审查、AI 参数优化、多步 Agent）统一改用它；并补全 machine 的 spindle_type / rigidity_factor / coolant_mode / min_rpm
+- 提示词加约束：推荐 rpm 由 1000×Vc÷(π×D) 算，step_down/step_over 不超标准比例，再按 machine.category（工业机/桌面机）+ spindle_kw + rigidity_factor 修正
+- 新增 test_ai_material_standard_ctx.py（3 条）；后端 143 测试
+
 ## v0.9.64 — 2026-12-18
 
 ### 修材料卡「线速 线速 …」重复前缀
