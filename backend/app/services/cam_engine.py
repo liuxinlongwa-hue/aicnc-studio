@@ -537,7 +537,7 @@ def _select_tool_for_feature(
                 chosen = max(end_mills, key=lambda t: t.diameter)
             if machine.category == "desktop" or machine.spindle_kw < 3.0:
                 msgs.append(f"当前主轴功率 {machine.spindle_kw}kW，自动避开大刀盘，改用 Ø{chosen.diameter:g} 涂层立铣刀轻载飞面。")
-                status = "warn" if is_steel else "ok"
+                # 【不是警告】自动改用立铣刀轻载飞面 → 只做提示，不把工序涂黄
             return chosen, "face_mill", status, msgs
         return None, "face_mill", "error", ["刀库缺少已启用的涂层立铣刀或面铣刀盘。"]
 
@@ -883,8 +883,7 @@ def _validate_tool_against_feature(
         if op_type == "face_mill":
             # 飞面刀盘是浅层轴向切削，不能按立铣刀“大刀径=重载”一刀切禁用。
             # 0.75kW 桌面机实测 Ø16 2刃刀盘飞面可行：系统已按小主轴自动压低飞面 ap（见 _calc_speeds_and_feeds）。
-            if status == "ok":
-                status = "warn"
+            # 【不是警告】已自动调整的补偿说明只做灰色提示，不再把工序/安检涂黄（用户反馈）
             if tool.diameter > 20.0:
                 msgs.append(f"轻载主轴（{machine.spindle_kw}kW）用 Ø{tool.diameter:g} 刀盘偏大：已把飞面 ap 压低，首次试切建议进给倍率 50%。")
             else:
@@ -896,7 +895,7 @@ def _validate_tool_against_feature(
                 status = "error"
                 msgs.append(f"当前主轴（{machine.spindle_kw}kW / 桌面刚性）加工 {material.name} 严禁使用 Ø{tool.diameter:g} 大刀。")
             elif status == "ok":
-                status = "warn"
+                # 【不是警告】已自动压低切深/进给，只是告知，不算 warn（用户反馈：不该报黄）
                 msgs.append(f"轻载主轴（{machine.spindle_kw}kW）加工 A3 钢：已自动压低切深与进给，请加强吹气/微量润滑。")
 
     if not msgs:

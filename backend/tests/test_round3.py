@@ -650,7 +650,8 @@ class TestDesktopFaceMill(unittest.TestCase):
         op = res["operations"][0]
         self.assertEqual(op["op_type"], "face_mill")
         self.assertEqual(op["tool_diameter"], 16.0)
-        self.assertEqual(op["status"], "warn")
+        # 自动压低飞面切深的说明只是提示 → 不再涂黄（status=ok，但 messages 里仍有说明）
+        self.assertEqual(op["status"], "ok")
         self.assertTrue(any("刀盘" in m for m in op["messages"]))
 
 
