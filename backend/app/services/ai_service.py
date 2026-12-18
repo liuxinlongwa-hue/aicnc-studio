@@ -15,6 +15,8 @@ import httpx
 from dotenv import load_dotenv
 
 from app.data.presets import DEFAULT_BLANK_PART, MATERIALS
+from app.services.sketch_solver import solve_sketch_constraints
+from app.services.feature_links import propagate_feature_links
 from app.models.schemas import (
     AIChatTurn,
     AIOpParamRecommendation,
@@ -2123,6 +2125,8 @@ async def build_part_from_prompt(
             "     • `set_part_edges`: `{\"op\":\"set_part_edges\",\"edge_fillet\":8,\"corner_fillets\":{\"fr\":10},\"top_fillet\":3,\"top_edge_fillets\":{\"top_front\":2},\"edge_chamfer\":1}`\n"
             "     • `set_part_dimensions`: `{\"op\":\"set_part_dimensions\",\"length_x\":120,\"width_y\":80,\"thickness_z\":20,\"material_id\":\"al_6061\"}`\n"
             "     • `duplicate_feature` / `array_feature` / `mirror_feature`: 复制、线性阵列、镜像已有特征；例：{\"op\":\"array_feature\",\"feature_id\":\"...\",\"count\":3,\"spacing\":20,\"angle_deg\":0}。\n"
+            "     • `boolean_features`: 通用布尔，对两个多边形/矩形/圆特征做并 union / 差 difference / 交 intersect：{\"op\":\"boolean_features\",\"target_id\":\"...\",\"tool_id\":\"...\",\"mode\":\"union\"}。\n"
+            "     • 父子联动：feature 可设 \"parent_id\":\"<父特征id>\" + \"link_position\":true（父移动时跟随位移）/ \"link_diameter\":true（跟随父孔直径）；父特征变化后子特征自动同步。\n"
             "   - 若为全新建件（无 current_part 或用户明确重做整块毛坯），除常规 `part.features` 外，也可在 `part.parametric_specs` 放入上述 `spec` 数组，系统内核会自动编译为精确几何。\n"
             "【扩展能力（可直接使用）】：\n"
             "   • 型腔开粗：在 pocket feature 上加 \"pocket_strategy\": \"adaptive\"（自适应摆线小切宽）或 \"ring\"（默认常规环切）。\n"
@@ -2297,6 +2301,9 @@ async def build_part_from_prompt(
                     part, op_logs = apply_atomic_operations(base_target, raw_ops)
                     summary_txt = str(parsed.get("summary") or f"已更新 {part.name}（{len(part.features)} 个特征）")
                     part, san_notes = _sanitize_ai_part(part)
+                    part, _sk_notes = solve_sketch_constraints(part)
+                    part, _lk_notes = propagate_feature_links(part, current_part)
+                    san_notes = san_notes + _sk_notes + _lk_notes
                     part, repair_notes = verify_and_repair_part_consistency(part, summary_txt, prompt)
                     part = _sync_sketches_with_features(part)
                     parsed_steps = list(parsed.get("parsed_steps") or op_logs or [f"共 {len(part.features)} 个特征"])[:3]
@@ -2463,6 +2470,9 @@ async def build_part_from_prompt(
                             part.features.extend(compile_parametric_spec(sp, part, id_prefix=f"f_ps{s_idx}"))
                 summary_txt = str(parsed.get("summary") or f"已更新 {part.name}（{len(part.features)} 个特征）")
                 part, san_notes = _sanitize_ai_part(part)
+                part, _sk_notes = solve_sketch_constraints(part)
+                part, _lk_notes = propagate_feature_links(part, current_part)
+                san_notes = san_notes + _sk_notes + _lk_notes
                 part, repair_notes = verify_and_repair_part_consistency(part, summary_txt, prompt)
                 part = _sync_sketches_with_features(part)
                 if current_part is not None:

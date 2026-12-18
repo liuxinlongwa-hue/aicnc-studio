@@ -344,6 +344,33 @@ async def ai_build_from_prompt(req: TextToCADRequest):
     )
 
 
+class SketchSolveRequest(BaseModel):
+    part: PartModel
+
+
+class BooleanRequest(BaseModel):
+    part: PartModel
+    target_id: str
+    tool_id: str
+    mode: str = "union"
+
+
+@app.post("/api/sketch/solve")
+def sketch_solve(req: SketchSolveRequest):
+    """按 part.sketch_constraints 求解草图几何约束（水平/垂直/平行/垂直/等长/同心/重合/相切）。"""
+    from app.services.sketch_solver import solve_sketch_constraints
+    solved, notes = solve_sketch_constraints(req.part)
+    return {"part": solved.model_dump(), "notes": notes}
+
+
+@app.post("/api/model/boolean")
+def model_boolean(req: BooleanRequest):
+    """通用布尔：对两个多边形/矩形特征的并集 union / 差集 difference / 交集 intersect。"""
+    from app.services.boolean_ops import boolean_combine
+    out, notes = boolean_combine(req.part, req.target_id, req.tool_id, req.mode)
+    return {"part": out.model_dump(), "notes": notes}
+
+
 @app.post("/api/ai/build-from-prompt/stream")
 async def ai_build_from_prompt_stream(req: TextToCADRequest):
     """AI 建模流式版：NDJSON 事件 — {"type":"delta","text":...} 逐 token，最后 {"type":"result","data": TextToCADResponse}。"""

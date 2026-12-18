@@ -1025,6 +1025,14 @@ def apply_atomic_operations(
             part.features.extend(copies)
             logs.append(f"已生成 {len(copies)} 个「{src.name}」副本")
 
+        elif kind == "boolean_features":
+            try:
+                from app.services.boolean_ops import boolean_combine
+                part, _bn = boolean_combine(part, str(op.get("target_id") or ""), str(op.get("tool_id") or ""), str(op.get("mode") or "union"))
+                logs.extend(_bn)
+            except Exception as _be:  # noqa: BLE001
+                logs.append(f"布尔失败: {_be}")
+
     return part, logs
 
 

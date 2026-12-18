@@ -32,7 +32,7 @@ import {
   Trash2,
   Undo2,
 } from 'lucide-react';
-import { assistSketchWithAI } from '../api/client';
+import { assistSketchWithAI, solveSketchConstraints } from '../api/client';
 import type {
   AIChatMessage,
   AIChatTurn,
@@ -258,6 +258,27 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [aiNotice, setAiNotice] = useState<{ text: string; actions?: string[]; provider: string } | null>(null);
+
+  const applySketchConstraint = async (kind: string) => {
+    const single = kind === 'horizontal' || kind === 'vertical';
+    if (selectedIds.length < (single ? 1 : 2)) {
+      showToast(single ? '先选中 1 条直线（水平/垂直）' : '先选中 2 个图元（平行/垂直90°/等长/同心/重合/相切）');
+      return;
+    }
+    const c = {
+      id: `c_${Date.now()}_${Math.floor(Math.random() * 9999)}`,
+      kind,
+      a: selectedIds[0],
+      b: single ? null : selectedIds[1],
+    } as any;
+    try {
+      const res = await solveSketchConstraints({ ...part, sketch_constraints: [...(part.sketch_constraints ?? []), c] });
+      onChangePart(res.part, `草图约束 ${kind}`);
+      if (res.notes?.length) showToast(res.notes.join('；'));
+    } catch (e) {
+      showToast('约束求解失败: ' + String(e).slice(0, 80));
+    }
+  };
 
   const selectedId = selectedIds[0] ?? null;
   const selectedEntity = useMemo(
@@ -2583,6 +2604,27 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                 </button>
               );
             })}
+            <select
+              aria-label="草图几何约束"
+              title="先选图元：水平/垂直选1条直线；平行/垂直90°/等长/同心/重合/相切选2个图元"
+              className="h-6 px-1 rounded bg-[#252b35] text-slate-200 text-[10.5px]"
+              value=""
+              onChange={(e) => {
+                const v = e.target.value;
+                e.target.value = '';
+                if (v) void applySketchConstraint(v);
+              }}
+            >
+              <option value="">约束…</option>
+              <option value="horizontal">水平</option>
+              <option value="vertical">垂直</option>
+              <option value="parallel">平行</option>
+              <option value="perpendicular">垂直90°</option>
+              <option value="equal_length">等长</option>
+              <option value="concentric">同心</option>
+              <option value="coincident">重合</option>
+              <option value="tangent">相切</option>
+            </select>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">

@@ -288,6 +288,15 @@ export async function buildPartFromPromptStream(
 }
 
 
+export async function solveSketchConstraints(part: PartModel): Promise<{ part: PartModel; notes: string[] }> {
+  return requestJson<{ part: PartModel; notes: string[] }>(`${API_BASE}/sketch/solve`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ part }),
+  });
+}
+
+
 export function previewTextEngrave(payload: {
   text: string;
   font_size_mm: number;

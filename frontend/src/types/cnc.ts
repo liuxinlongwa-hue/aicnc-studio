@@ -98,6 +98,9 @@ export interface FeatureItem {
   sketch_plane_id?: string | null;
   sketch_plane_is_side?: boolean | null;
   sketch_clipped?: boolean | null;
+  parent_id?: string | null;
+  link_position?: boolean;
+  link_diameter?: boolean;
 }
 
 export interface SketchEntity {
@@ -121,6 +124,13 @@ export interface SketchEntity {
   linked_feature_id?: string | null;
   sketch_plane_id?: string | null;
   label?: string;
+}
+
+export interface SketchConstraint {
+  id: string;
+  kind: 'horizontal' | 'vertical' | 'parallel' | 'perpendicular' | 'equal_length' | 'concentric' | 'coincident' | 'tangent';
+  a: string;
+  b?: string | null;
 }
 
 export interface FixtureZone {
@@ -165,6 +175,7 @@ export interface PartModel {
   sketch_entities?: SketchEntity[];
   // 草图上的可编辑尺寸标注（持久化；编辑数值可驱动草图/3D/刀路）
   sketch_dimensions?: SketchDimensionItem[];
+  sketch_constraints?: SketchConstraint[];
   // 基准面（平行顶面、任意 Z 高度）
   datum_planes?: DatumPlane[];
   fixtures?: FixtureZone[];

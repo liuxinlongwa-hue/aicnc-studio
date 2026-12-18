@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.9.70 — 2026-12-18
+
+### 建模三件套 v1：草图几何约束求解 + 通用布尔 + 父子特征联动
+- 草图约束：`PartModel.sketch_constraints`，8 种（水平/垂直/平行/垂直90°/等长/同心/重合/相切）
+  - `sketch_solver.solve_sketch_constraints()` 3 轮不动点迭代；`POST /api/sketch/solve`
+  - SketchCanvas2D 工具栏加「约束…」下拉（选 1~2 个图元后选约束）
+- 通用布尔：`boolean_ops.boolean_combine()`（Shapely）union/difference/intersect
+  - `POST /api/model/boolean`；AI 原子操作 `boolean_features`
+- 父子特征联动：`FeatureItem.parent_id` + `link_position` / `link_diameter`
+  - `feature_links.propagate_feature_links()`；AI 建模流程里自动调用
+- AI prompt 补 3 项能力说明；新增 5 条测试
+
 ## v0.9.69 — 2026-12-18
 
 ### AI 建模流式返回 + 建模后自动 AI 参数建议

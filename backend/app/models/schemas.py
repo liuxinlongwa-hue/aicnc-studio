@@ -124,6 +124,10 @@ class FeatureItem(BaseModel):
     notes: str = ""
     # 用户 @ 提及指定用刀 / AI 按引用设的首选刀具（tool_id）
     preferred_tool_id: Optional[str] = None
+    # 父子特征联动：parent_id 指向父特征；link_position=true 跟随父特征位移；link_diameter=true 跟随父孔直径
+    parent_id: Optional[str] = None
+    link_position: bool = False
+    link_diameter: bool = False
     # 由哪个面的 2D 草图生成（face_top/face_front/face_left/...）；非顶/底面暂标红跳过
     sketch_plane_id: Optional[str] = None
     # 这个特征是否来自竖直侧面草图（True → 三轴暂不能侧向下刀，红标跳过）
@@ -155,6 +159,18 @@ class SketchEntity(BaseModel):
     linked_feature_id: Optional[str] = None
     sketch_plane_id: Optional[str] = None
     label: str = ""
+
+
+class SketchConstraint(BaseModel):
+    """2D 草图几何约束（sketch_solver 按此调整图元几何）。"""
+
+    id: str = ""
+    kind: Literal[
+        "horizontal", "vertical", "parallel", "perpendicular",
+        "equal_length", "concentric", "coincident", "tangent",
+    ]
+    a: str  # 图元 id（单图元约束，如 horizontal/vertical）
+    b: Optional[str] = None  # 第二个图元 id（双图元约束）
 
 
 class FixtureZone(BaseModel):
@@ -217,6 +233,7 @@ class PartModel(BaseModel):
     top_edge_fillets: dict[str, float] = Field(default_factory=dict)
     # 2D 参数化草图图元（中心线 / 矩形 / 圆 / 槽 / 多边形）
     sketch_entities: list[SketchEntity] = Field(default_factory=list)
+    sketch_constraints: list[SketchConstraint] = Field(default_factory=list)
     # 基准面（平行顶面、任意 Z 高度的水平面）→ 在该高度画草图
     datum_planes: list[DatumPlane] = Field(default_factory=list)
     fixtures: list[FixtureZone] = Field(default_factory=list)
