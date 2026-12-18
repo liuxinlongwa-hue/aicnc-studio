@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.74 — 2026-12-18
+
+### 修：3D 视口里零件「浮空」
+- 根因：工作台网格 grid.position.y 固定 -28（three.js 坐标），而零件底面在 -thickness（5mm 板 = -5）→ 与网格差 23mm 看着像浮空
+- 修：动画循环里把网格贴到零件/毛坯底面（zBottomWorld = min(-thickness, stock_top_allowance - stock_z) - 0.05）
+- 只改显示参照物，零件坐标不变（顶面 z=0 的约定没动）
+
 ## v0.9.73 — 2026-12-18
 
 ### 修：AI 参数优化 500 NameError（v0.9.66 引入）

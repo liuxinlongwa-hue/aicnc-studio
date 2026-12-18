@@ -1837,6 +1837,12 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       if (gridRef.current) {
         const gp = stateRef.current.part;
         const zBottomWorld = Math.min(-gp.thickness_z, gp.stock_top_allowance - gp.stock_z);
+        // 工作台网格贴住零件/毛坯底面（以前固定 y=-28 → 5mm 薄板悬空 23mm 看着像浮空）
+        const gy = zBottomWorld - 0.05;
+        if (Math.abs(gridRef.current.position.y - gy) > 0.01) {
+          gridRef.current.position.y = gy;
+          dirty = true;
+        }
         const wantGrid = camera.position.y > zBottomWorld - 1;
         if (gridRef.current.visible !== wantGrid) {
           gridRef.current.visible = wantGrid;
