@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.9.71 — 2026-12-18
+
+### 把建模三件套真正接进 AI（v0.9.70 只接了布尔）
+- 修：AI 全量返回 part 时 sketch_constraints 会被丢 → 现在解析 SketchConstraint 并自动求解
+- 修：FeatureItem 构造漏传 parent_id / link_position / link_diameter → 已补
+- 新增 atomic op `add_sketch_constraint`（AI 说「给这条线加水平约束」）
+- update_feature 支持 parent_id / link_position / link_diameter
+- prompt 补 sketch_constraints / add_sketch_constraint 说明
+- 新增 test_ai_new_modeling_ops.py 4 条（AI 端到端：布尔 / 加约束 / 父子字段 / 草图约束）
+
 ## v0.9.70 — 2026-12-18
 
 ### 建模三件套 v1：草图几何约束求解 + 通用布尔 + 父子特征联动

@@ -13,7 +13,7 @@ import math
 import re
 from typing import Any, Optional
 
-from app.models.schemas import FeatureItem, PartModel
+from app.models.schemas import FeatureItem, PartModel, SketchConstraint
 
 # 国标公制粗牙螺纹 -> 推荐底孔直径 (mm)
 METRIC_TAP_DRILL_MM: dict[str, float] = {
@@ -939,6 +939,12 @@ def apply_atomic_operations(
                     f.thread_spec = ts if ts in METRIC_TAP_DRILL_MM else None
                     if f.thread_spec:
                         f.diameter = METRIC_TAP_DRILL_MM[f.thread_spec]
+                if op.get("parent_id") is not None:
+                    f.parent_id = (str(op["parent_id"]).strip() or None)
+                if op.get("link_position") is not None:
+                    f.link_position = bool(op["link_position"])
+                if op.get("link_diameter") is not None:
+                    f.link_diameter = bool(op["link_diameter"])
                 if op.get("length") is not None:
                     f.length = max(0.5, round(float(op["length"]), 2))
                 if op.get("width") is not None:
@@ -1032,6 +1038,19 @@ def apply_atomic_operations(
                 logs.extend(_bn)
             except Exception as _be:  # noqa: BLE001
                 logs.append(f"布尔失败: {_be}")
+
+        elif kind == "add_sketch_constraint":
+            kk = str(op.get("kind") or "")
+            aa = str(op.get("a") or "")
+            bb = op.get("b")
+            if kk in ("horizontal", "vertical", "parallel", "perpendicular", "equal_length", "concentric", "coincident", "tangent") and aa:
+                cid = str(op.get("id") or f"sc_{len(part.sketch_constraints) + 1}")
+                part.sketch_constraints = list(part.sketch_constraints) + [
+                    SketchConstraint(id=cid, kind=kk, a=aa, b=str(bb) if bb else None)
+                ]
+                logs.append(f"已加草图约束 {kk}（{aa}" + (f" ↔ {bb})" if bb else "）"))
+            else:
+                logs.append("add_sketch_constraint 参数不合法")
 
     return part, logs
 

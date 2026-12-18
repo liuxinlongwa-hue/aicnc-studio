@@ -39,6 +39,7 @@ from app.models.schemas import (
     PartModel,
     SelectedGeomRef,
     SketchEntity,
+    SketchConstraint,
     TextToCADResponse,
     ToolItem,
 )
@@ -2127,6 +2128,8 @@ async def build_part_from_prompt(
             "     • `duplicate_feature` / `array_feature` / `mirror_feature`: 复制、线性阵列、镜像已有特征；例：{\"op\":\"array_feature\",\"feature_id\":\"...\",\"count\":3,\"spacing\":20,\"angle_deg\":0}。\n"
             "     • `boolean_features`: 通用布尔，对两个多边形/矩形/圆特征做并 union / 差 difference / 交 intersect：{\"op\":\"boolean_features\",\"target_id\":\"...\",\"tool_id\":\"...\",\"mode\":\"union\"}。\n"
             "     • 父子联动：feature 可设 \"parent_id\":\"<父特征id>\" + \"link_position\":true（父移动时跟随位移）/ \"link_diameter\":true（跟随父孔直径）；父特征变化后子特征自动同步。\n"
+            "     • `add_sketch_constraint`: 给 2D 草图加几何约束 → {\"op\":\"add_sketch_constraint\",\"kind\":\"horizontal|vertical|parallel|perpendicular|equal_length|concentric|coincident|tangent\",\"a\":\"草图图元id\",\"b\":\"第二个图元id(双图元)\"}；系统自动求解。\n"
+            "   - 草图几何约束：part.sketch_constraints 数组，每项 {\"id\":\"sc1\",\"kind\":\"horizontal|vertical|parallel|perpendicular|equal_length|concentric|coincident|tangent\",\"a\":\"草图图元id\",\"b\":\"第二个图元id(可选)\"}。也可用 operations add_sketch_constraint。\n"
             "   - 若为全新建件（无 current_part 或用户明确重做整块毛坯），除常规 `part.features` 外，也可在 `part.parametric_specs` 放入上述 `spec` 数组，系统内核会自动编译为精确几何。\n"
             "【扩展能力（可直接使用）】：\n"
             "   • 型腔开粗：在 pocket feature 上加 \"pocket_strategy\": \"adaptive\"（自适应摆线小切宽）或 \"ring\"（默认常规环切）。\n"
@@ -2421,6 +2424,9 @@ async def build_part_from_prompt(
                             engrave_font_size=max(3.0, float(rf.get("engrave_font_size", 8.0))),
                             notes=str(rf.get("notes", "")),
                             preferred_tool_id=str(rf["preferred_tool_id"]).strip() if rf.get("preferred_tool_id") else None,
+                            parent_id=str(rf["parent_id"]).strip() if rf.get("parent_id") else None,
+                            link_position=bool(rf.get("link_position", False)),
+                            link_diameter=bool(rf.get("link_diameter", False)),
                         )
                     )
 
@@ -2461,6 +2467,16 @@ async def build_part_from_prompt(
                     top_edge_fillets=dict(raw_p.get("top_edge_fillets") or (current_part.top_edge_fillets if current_part is not None else {})),
                     sketch_entities=list(current_part.sketch_entities) if current_part is not None else [],
                     features=feats,
+                    sketch_constraints=[
+                        SketchConstraint(
+                            id=str(c.get("id") or f"sc{_ci + 1}"),
+                            kind=c["kind"],
+                            a=str(c["a"]),
+                            b=str(c["b"]) if c.get("b") else None,
+                        )
+                        for _ci, c in enumerate(raw_p.get("sketch_constraints") or [])
+                        if isinstance(c, dict) and c.get("kind") in ("horizontal", "vertical", "parallel", "perpendicular", "equal_length", "concentric", "coincident", "tangent") and c.get("a")
+                    ],
                 )
                 # 支持新建件内联 parametric_specs（如六角阵列/弯曲弧槽/星形等直接由确定性内核编译）
                 raw_pspecs = raw_p.get("parametric_specs")
