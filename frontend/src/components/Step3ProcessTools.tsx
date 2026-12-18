@@ -106,6 +106,8 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
     }
   }
   const skippedOps = plan.operations.filter((op) => op.skipped);
+  const globalCutCount = Object.values(globalCut ?? {}).filter((v) => v !== null && v !== undefined).length;
+  const enabledToolCount = tools.filter((t) => t.enabled !== false).length;
 
   return (
     <div className="space-y-3.5">
@@ -115,7 +117,23 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
           <p className="text-xs text-slate-500 mt-1">
             共 {plan.operations.length} 道工序，换刀 <strong className="text-slate-800">{plan.tool_changes_count}</strong> 次。按刀具分组，悬停高亮 3D 部位；⚠ 点击查看提示。
           </p>
+          <p className="text-[10.5px] text-slate-500 mt-1">
+            顺序：「机床与毛坯」选机床/材料/毛坯 → 这里设 <b>A 全局</b> → 需要时 <b>B 微调</b> → 「仿真与体检」看仿真 → 「G代码导出」。
+          </p>
         </div>
+      </div>
+
+      {/* 当前配置一览：一眼看清现在配了什么，不用来回翻 Step2 */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-[#d5dce6] bg-[#f7f8fa] px-2.5 py-1.5 text-[10.5px] text-slate-600">
+        <span><b className="text-slate-800">机床</b> {plan.machine.short_name}</span>
+        <span className="text-slate-300">|</span>
+        <span><b className="text-slate-800">材料</b> {plan.material.name}</span>
+        <span className="text-slate-300">|</span>
+        <span><b className="text-slate-800">毛坯</b> {part.stock_x}×{part.stock_y}×{part.stock_z} mm</span>
+        <span className="text-slate-300">|</span>
+        <span><b className="text-slate-800">刀</b> {enabledToolCount} 把启用</span>
+        <span className="text-slate-300">|</span>
+        <span><b className="text-slate-800">全局参数</b> {globalCutCount > 0 ? `已改 ${globalCutCount} 项` : '默认'}</span>
       </div>
 
       {skippedOps.length > 0 && (
@@ -133,6 +151,12 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
           </div>
         </div>
       )}
+
+      {/* 分区一：全局设置（整件统一） */}
+      <div className="flex items-center gap-1.5 pt-1">
+        <span className="text-[11px] font-bold text-slate-800">A · 全局设置</span>
+        <span className="text-[10.5px] text-slate-500">整件统一：吃刀风格 · 进给转速 · 切深步距（改一次全生效）</span>
+      </div>
 
       {/* Z轴吃刀保守度档位 + AI 按当前机床/材料深度分析并一键配参 */}
       <div className="rounded-md border border-[#d5dce6] bg-white p-2.5 space-y-2">
@@ -274,6 +298,12 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
         hasOverrides={overrides.length > 0}
         onClearOverrides={onResetOverrides}
       />
+
+      {/* 分区二：每道工序微调（可选） */}
+      <div className="flex items-center gap-1.5 pt-1">
+        <span className="text-[11px] font-bold text-slate-800">B · 每道工序微调（可选）</span>
+        <span className="text-[10.5px] text-slate-500">默认已按全局值算好；点开某道工序可单独覆盖（优先于全局）</span>
+      </div>
 
       <div className="space-y-2.5">
         {toolGroups.map((g) => (
