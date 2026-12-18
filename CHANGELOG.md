@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.48 — 2026-12-18
+
+### 修 bug：「🔄 重新算刀路」点了没反应
+- `generatePlan` 前端有响应缓存 `planResponseCache`（按 payload JSON 当 key）
+- 点重新算刀路 → planReloadNonce++ → effect 重跑 → `generatePlan(payload)` 直接命中旧缓存 → 不发请求，还是旧 plan
+- 修：plan effect 调 generatePlan 时传 `{ bypassCache: planReloadNonce > 0 }` → 强制重新请求 /api/plan 并刷新缓存
+- 新增 client.test.ts 验证 bypassCache；前端 59 测试
+
 ## v0.9.47 — 2026-12-18
 
 ### 修 bug：重算刀路后仿真还是旧结果（旧 checkpoint 没清）

@@ -465,7 +465,7 @@ export default function App() {
           overrides,
           global_cut: globalCut,
           custom_gcode: customGcode,
-        }, { signal: planController.signal });
+        }, { signal: planController.signal, bypassCache: planReloadNonce > 0 });
         if (!cancelled) {
           setPlan(res);
           setPlanError(null);
