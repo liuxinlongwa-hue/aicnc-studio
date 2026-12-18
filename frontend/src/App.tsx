@@ -56,6 +56,7 @@ import { startOnboardingTour } from './components/OnboardingTour';
 import { syncSketchesWithFeatures } from './utils/sketchGeometry';
 import { assessPatchRisk } from './utils/aiGuard';
 import { applyPatchesToPart, formatPatchCompact } from './utils/applyPatches';
+import { buildArrayCopies, buildMirrorCopies, buildDuplicateCopies, type ArrayCopyOptions } from './utils/featureArray';
 import { getSimProgress, setSimProgress } from './utils/simClock';
 
 const DEFAULT_AI_CONFIG: AIProviderConfig = {
@@ -568,6 +569,52 @@ export default function App() {
       return prev.length === 1 && exists ? [] : [ref];
     });
   }, []);
+
+  const applyCopyResult = useCallback(
+    (res: { ok: boolean; copies: FeatureItem[]; error?: string }, label: string) => {
+      if (!res.ok) {
+        showGlobalToast(res.error || '操作失败');
+        return;
+      }
+      updatePartWithHistory(
+        (prev) => ({ ...prev, has_body: true, features: [...prev.features, ...res.copies] }),
+        label,
+      );
+      setAiReviewResult(null);
+      setAiReviewApplied(false);
+      setSelectedGeomRefs([]);
+      setSelectedFeatureIds(res.copies.map((c) => c.id));
+      showGlobalToast(`已生成 ${res.copies.length} 个副本`);
+    },
+    [updatePartWithHistory, showGlobalToast],
+  );
+
+  const handleArraySelected = useCallback(
+    (opts: ArrayCopyOptions) => {
+      const cur = partRef.current;
+      if (!cur) return;
+      const src = cur.features.filter((f) => selectedFeatureIds.includes(f.id));
+      applyCopyResult(buildArrayCopies(src, cur, opts), `线性阵列：${opts.count} 个 · 间距 ${opts.spacing}mm`);
+    },
+    [selectedFeatureIds, applyCopyResult],
+  );
+
+  const handleMirrorSelected = useCallback(
+    (axis: 'x' | 'y') => {
+      const cur = partRef.current;
+      if (!cur) return;
+      const src = cur.features.filter((f) => selectedFeatureIds.includes(f.id));
+      applyCopyResult(buildMirrorCopies(src, cur, axis), axis === 'x' ? '左右镜像' : '上下镜像');
+    },
+    [selectedFeatureIds, applyCopyResult],
+  );
+
+  const handleDuplicateSelected = useCallback(() => {
+    const cur = partRef.current;
+    if (!cur) return;
+    const src = cur.features.filter((f) => selectedFeatureIds.includes(f.id));
+    applyCopyResult(buildDuplicateCopies(src, cur), '复制一份');
+  }, [selectedFeatureIds, applyCopyResult]);
 
   const handleOpenSketchOnPlane = useCallback((plane: SketchPlaneContext | null) => {
     setActiveSketchPlane(plane);
@@ -1997,6 +2044,9 @@ export default function App() {
                 setAiReviewApplied(false);
               }}
               onOpenSketchOnFace={handleOpenSketchOnFaceRef}
+              onArrayFeatures={handleArraySelected}
+              onMirrorFeatures={handleMirrorSelected}
+              onDuplicateFeatures={handleDuplicateSelected}
               onReviewOrModify={handleReviewOrModify}
               reviewResult={aiReviewResult}
               applied={aiReviewApplied}

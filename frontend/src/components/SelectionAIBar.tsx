@@ -25,6 +25,9 @@ interface SelectionAIBarProps {
   selectedGeomRefs?: SelectedGeomRef[];
   onClearSelection: () => void;
   onOpenSketchOnFace?: (faceRef: SelectedGeomRef) => void;
+  onArrayFeatures?: (opts: { axis: 'x' | 'y'; count: number; spacing: number }) => void;
+  onMirrorFeatures?: (axis: 'x' | 'y') => void;
+  onDuplicateFeatures?: () => void;
   onReviewOrModify: (prompt: string, mode: 'review' | 'modify') => Promise<void>;
   reviewResult: FeatureReviewResponse | null;
   applied?: boolean;
@@ -75,6 +78,9 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
   selectedGeomRefs = [],
   onClearSelection,
   onOpenSketchOnFace,
+  onArrayFeatures,
+  onMirrorFeatures,
+  onDuplicateFeatures,
   onReviewOrModify,
   reviewResult,
   applied = false,
@@ -87,6 +93,10 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
 }) => {
   const [prompt, setPrompt] = useState('');
   const [showDetail, setShowDetail] = useState(false);
+  const [arrayOpen, setArrayOpen] = useState(false);
+  const [arrayAxis, setArrayAxis] = useState<'x' | 'y'>('x');
+  const [arrayCount, setArrayCount] = useState(3);
+  const [arraySpacing, setArraySpacing] = useState(20);
 
   useEffect(() => {
     setShowDetail(false);
@@ -291,6 +301,112 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
             </button>
           ))}
         </div>
+
+        {(onArrayFeatures || onMirrorFeatures || onDuplicateFeatures) &&
+          selectedFeatures.some((f) => f.type !== 'top_face') && (
+            <div className="rounded-md border border-slate-200 bg-slate-50/70 px-2 py-1.5 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="text-[10.5px] text-slate-500 font-medium">批量改特征：</span>
+                {onArrayFeatures && (
+                  <button
+                    type="button"
+                    onClick={() => setArrayOpen((v) => !v)}
+                    className={`px-2 py-0.5 rounded border text-[10.5px] font-medium transition-colors ${
+                      arrayOpen
+                        ? 'bg-[#181b20] border-[#181b20] text-white'
+                        : 'bg-white border-slate-200 text-slate-700 hover:border-blue-300 hover:text-blue-800'
+                    }`}
+                    title="把选中的特征沿 X 或 Y 等距复制 N 个"
+                  >
+                    阵列…
+                  </button>
+                )}
+                {onMirrorFeatures && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onMirrorFeatures('x')}
+                      className="px-2 py-0.5 rounded border border-slate-200 bg-white text-slate-700 text-[10.5px] font-medium hover:border-blue-300 hover:text-blue-800"
+                      title="关于零件竖直中线左右镜像一份"
+                    >
+                      左右镜像
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onMirrorFeatures('y')}
+                      className="px-2 py-0.5 rounded border border-slate-200 bg-white text-slate-700 text-[10.5px] font-medium hover:border-blue-300 hover:text-blue-800"
+                      title="关于零件水平中线上下镜像一份"
+                    >
+                      上下镜像
+                    </button>
+                  </>
+                )}
+                {onDuplicateFeatures && (
+                  <button
+                    type="button"
+                    onClick={onDuplicateFeatures}
+                    className="px-2 py-0.5 rounded border border-slate-200 bg-white text-slate-700 text-[10.5px] font-medium hover:border-blue-300 hover:text-blue-800"
+                    title="向右偏移 12mm 复制一份（也可用 Ctrl+D）"
+                  >
+                    复制一份
+                  </button>
+                )}
+              </div>
+              {arrayOpen && onArrayFeatures && (
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+                  <span>方向</span>
+                  {(['x', 'y'] as const).map((ax) => (
+                    <button
+                      key={ax}
+                      type="button"
+                      onClick={() => setArrayAxis(ax)}
+                      className={`px-1.5 py-0.5 rounded border text-[10.5px] ${
+                        arrayAxis === ax
+                          ? 'bg-blue-600 border-blue-600 text-white'
+                          : 'bg-white border-slate-200 text-slate-700'
+                      }`}
+                    >
+                      {ax === 'x' ? '左右 X' : '上下 Y'}
+                    </button>
+                  ))}
+                  <label className="flex items-center gap-1">
+                    数量
+                    <input
+                      type="number"
+                      min={2}
+                      max={20}
+                      value={arrayCount}
+                      onChange={(e) => setArrayCount(Number(e.target.value) || 2)}
+                      className="w-14 h-6 px-1 rounded border border-slate-300 bg-white num-mono text-[11px]"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1">
+                    间距
+                    <input
+                      type="number"
+                      min={0.5}
+                      step={0.5}
+                      value={arraySpacing}
+                      onChange={(e) => setArraySpacing(Number(e.target.value) || 1)}
+                      className="w-16 h-6 px-1 rounded border border-slate-300 bg-white num-mono text-[11px]"
+                    />
+                    mm
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onArrayFeatures({ axis: arrayAxis, count: arrayCount, spacing: arraySpacing });
+                      setArrayOpen(false);
+                    }}
+                    className="px-2 py-0.5 rounded bg-blue-700 hover:bg-blue-800 text-white text-[10.5px] font-medium"
+                  >
+                    生成阵列
+                  </button>
+                  <span className="text-[10px] text-slate-400">（数量含原特征）</span>
+                </div>
+              )}
+            </div>
+          )}
 
         <form onSubmit={handleSubmit} className="flex items-center gap-2">
           <input
