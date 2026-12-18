@@ -18,6 +18,41 @@ _WORD_RE = re.compile(r"([A-Z])([-+]?\d*\.?\d+)")
 _COORD_MISSING_DOT_RE = re.compile(r"\b([XYZIJQR])([-+]?\d+)(?![.\d])")
 
 
+def through_depth_violations(
+    part: PartModel,
+    operations: list[OperationPlan],
+    segments: list[ToolpathSegment] | None,
+) -> list[str]:
+    """通孔/通槽「切到底」自检：through 特征的切削刀路必须真的到 z_bottom。
+
+    防止再出现「层数算少（例如 ceil(depth / max(ap, 0.4))）→ 只切到半截」的回归。
+    返回违规描述列表（空 = 通过）。
+    """
+    if not segments:
+        return []
+    op_feat = {op.id: (op.feature_id or "") for op in operations}
+    min_z: dict[str, float] = {}
+    for s in segments:
+        if s.kind == "rapid":
+            continue
+        fid = op_feat.get(s.op_id, "")
+        z = min(s.z1, s.z2)
+        if z < min_z.get(fid, 1e9):
+            min_z[fid] = z
+    bad: list[str] = []
+    for f in part.features:
+        if not f.enabled or not f.through:
+            continue
+        if f.type not in ("hole", "slot", "pocket"):
+            continue
+        need = -(max(f.depth or 0.0, part.thickness_z) + 1.0)
+        got = min_z.get(f.id)
+        if got is None or got > need:
+            g = "无刀路" if got is None else f"{got:.2f}"
+            bad.append(f"{f.name}：刀路最深 z={g}，应 ≤ {need:.1f}（板厚 {part.thickness_z:g} 没切穿）")
+    return bad
+
+
 def lint_gcode_and_plan(
     part: PartModel,
     machine: MachineProfile,
@@ -80,6 +115,19 @@ def lint_gcode_and_plan(
                     status="warn",
                     detail="；".join(_bits) + "。空刀路不会产生任何切削，也不应被当作已加工。",
                     suggestion="请检查 3D 曲面网格/雕刻笔画是否为空、特征是否在毛坯内，或重新生成刀路后再导出。",
+                )
+            )
+    # 1.2 通孔/通槽「切到底」自检 —— through 特征刀路必须真的到 z_bottom（防层数算少的回归）
+    if segments is not None:
+        _tdv = through_depth_violations(part, operations, segments)
+        if _tdv:
+            checks.append(
+                SafetyCheckItem(
+                    id="chk_through_depth",
+                    title="通孔/通槽深度自检未通过：刀路没切到板底",
+                    status="warn",
+                    detail="；".join(_tdv[:3]),
+                    suggestion="刀路分层/步距可能算少了，不要直接上机：请重新生成刀路，仍不行就反馈。",
                 )
             )
     if err_ops:

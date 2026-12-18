@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.9.55 — 2026-12-18
+
+### 防再犯：统一 Z 分层 helper + 通孔「切到底」自检
+- 新增 `cam_engine._depth_layer_zs(z_bottom, ap, z_top=0)`：全 cam_engine 统一分层入口，最后一层精确 = z_bottom
+  - 大孔 helical_bore 分支、带岛 pocket_adaptive 分支改用该 helper（删掉各自 ceil 公式）
+  - 杜绝「ceil(depth/max(ap,0.4)) 分母被钳 → 层数变少 → 没切到底」这一类 bug
+- `gcode_linter.through_depth_violations`：每个 through 的 hole/slot/pocket 检查刀路最深 z ≤ -(max(depth,thickness)+1.0)
+  - 没到 → safety_checks 新增 chk_through_depth warn「通孔/通槽深度自检未通过：刀路没切到板底」
+- 新增 test_through_depth_selfcheck.py（3 条）；后端 140 测试
+
 ## v0.9.54 — 2026-12-18
 
 ### 根因找到：大孔 helical_bore 在 step_down<0.4 时层数算少了 → 只切到 −3.2，没打穿

@@ -1117,6 +1117,20 @@ def _marching_squares_contours(xs, ys, h, z):
     return polylines
 
 
+def _depth_layer_zs(z_bottom: float, ap: float, z_top: float = 0.0) -> list[float]:
+    """统一的 Z 分层（cam_engine 全部分支共用）。
+
+    从 z_top 往下按 ap 切分，**最后一层精确落到 z_bottom**。
+    禁止再写 ceil(depth / max(ap, 0.4)) 这类「分母被钳过 → 层数变少 → 没切到底」的公式
+    （v0.9.54 的 FluidNC step_down=0.17 大孔只切到 -3.2 就是它造成的）。
+    """
+    total = max(0.0, z_top - z_bottom)
+    if total <= 1e-9:
+        return [round(z_bottom, 3)]
+    n = max(1, int(math.ceil(total / max(ap, 1e-6))))
+    return [round(z_top - total * i / n, 3) for i in range(1, n + 1)]
+
+
 def _build_operation_toolpath(
     op: OperationPlan,
     feature: FeatureItem,
@@ -1578,9 +1592,8 @@ def _build_operation_toolpath(
         # 大孔防中心残料孤岛：当孔径 > 1.85 × 刀具直径（例如 Ø30 大孔配 Ø10 立铣刀）时，
         # 自动采用【分层中心螺旋下刀 + 同心圆由内向外逐圈扩铣】，彻底清空孔心圆柱残料！
         if hole_d > d * 1.85:
-            # 层数必须按实际 ap 算：原 max(ap,0.4) 在 ap<0.4（如 fluidnc 机床 step_down 0.2）时只算 16 层
-            # → 最深只到 -3.2（孔深 6.2 没打穿！）。层数按 ap 算完，再把最后一层强制落到底兜底。
-            layers = max(1, int(math.ceil(total_depth / max(ap, 0.01))))
+            _zs = _depth_layer_zs(z_bottom, ap)   # 统一 Z 分层：最后一层一定 = z_bottom
+            layers = len(_zs)
             inner_r = min(max_r, max(0.4, d * 0.38))
             radial_step = max(0.5, min(ae, d * 0.55))
             radii: list[float] = []
@@ -1591,8 +1604,8 @@ def _build_operation_toolpath(
             radii.append(max_r)
 
             for li in range(1, layers + 1):
-                z_prev = ramp_start_z if li == 1 else max(z_bottom, -(li - 1) * ap)
-                z_layer = z_bottom if li == layers else max(z_bottom, -li * ap)
+                z_prev = ramp_start_z if li == 1 else _zs[li - 2]
+                z_layer = _zs[li - 1]
                 # 1. 中心螺旋斜坡下刀至本层深度（自动降速至斜坡进给 feed_ramp 防轴向冲击）
                 add_seg("plunge", (fx, fy, z_prev), (fx + inner_r, fy, z_prev))
                 if use_arcs:
@@ -1791,13 +1804,14 @@ def _build_operation_toolpath(
                         if _rings:
                             _p0 = _allowed.representative_point()
                             _p0x, _p0y = float(_p0.x), float(_p0.y)
-                            layers = max(1, math.ceil(abs(z_bottom) / max(ap, 0.01)))
+                            _zs2 = _depth_layer_zs(z_bottom, ap)
+                            layers = len(_zs2)
                             add_seg("rapid", (start_xy[0], start_xy[1], safe_z), (_p0x, _p0y, safe_z))
                             add_seg("rapid", (_p0x, _p0y, safe_z), (_p0x, _p0y, 2.0))
                             _cur_xy2 = (_p0x, _p0y)
                             for li in range(1, layers + 1):
-                                z = z_bottom if li == layers else max(z_bottom, -li * ap)
-                                z_prev = 2.0 if li == 1 else max(z_bottom, -(li - 1) * ap)
+                                z = _zs2[li - 1]
+                                z_prev = 2.0 if li == 1 else _zs2[li - 2]
                                 if li > 1:
                                     add_seg("rapid", (_cur_xy2[0], _cur_xy2[1], safe_z), (_p0x, _p0y, safe_z))
                                     add_seg("rapid", (_p0x, _p0y, safe_z), (_p0x, _p0y, z_prev + 0.6))
