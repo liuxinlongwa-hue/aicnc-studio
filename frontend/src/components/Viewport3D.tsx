@@ -3624,10 +3624,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           rotY: number;
           normal: [number, number, number];
         }> = [
-          { key: 'front', label: '前内壁', w: Math.max(2, feat.length - 0.6), pos: [px, -dep / 2, pz + hh - 0.08], rotY: Math.PI, normal: [0, 1, 0] },
-          { key: 'back', label: '后内壁', w: Math.max(2, feat.length - 0.6), pos: [px, -dep / 2, pz - hh + 0.08], rotY: 0, normal: [0, -1, 0] },
-          { key: 'left', label: '左内壁', w: Math.max(2, feat.width - 0.6), pos: [px - hw + 0.08, -dep / 2, pz], rotY: Math.PI / 2, normal: [1, 0, 0] },
-          { key: 'right', label: '右内壁', w: Math.max(2, feat.width - 0.6), pos: [px + hw - 0.08, -dep / 2, pz], rotY: -Math.PI / 2, normal: [-1, 0, 0] },
+          { key: 'front', label: '前内壁', w: Math.round(Math.max(2, feat.length - 0.6) * 100) / 100, pos: [px, -dep / 2, pz + hh - 0.08], rotY: Math.PI, normal: [0, 1, 0] },
+          { key: 'back', label: '后内壁', w: Math.round(Math.max(2, feat.length - 0.6) * 100) / 100, pos: [px, -dep / 2, pz - hh + 0.08], rotY: 0, normal: [0, -1, 0] },
+          { key: 'left', label: '左内壁', w: Math.round(Math.max(2, feat.width - 0.6) * 100) / 100, pos: [px - hw + 0.08, -dep / 2, pz], rotY: Math.PI / 2, normal: [1, 0, 0] },
+          { key: 'right', label: '右内壁', w: Math.round(Math.max(2, feat.width - 0.6) * 100) / 100, pos: [px + hw - 0.08, -dep / 2, pz], rotY: -Math.PI / 2, normal: [-1, 0, 0] },
         ];
         for (const iw of innerWalls) {
           const wRefId = `face_pocket_wall_${feat.id}_${iw.key}`;
@@ -4069,6 +4069,54 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             eVis.position.copy(mid);
             eVis.quaternion.copy(quat);
             group.add(eVis);
+          }
+        }
+
+        // 长圆槽两端的圆角弧边：slot 的圆角端没有直线「顶口边」，之前点它只能点到内壁 → 补 4 段弧顶边拾取
+        if (feat.type === 'slot') {
+          const rc = Math.min(feat.corner_radius ?? 0, hh * 0.99, hw * 0.99);
+          if (rc > 0.15) {
+            const arcDefs = [
+              { key: 'fr', label: '前右圆边', cx: feat.x + hw - rc, cy: feat.y - hh + rc, a0: -Math.PI / 2 },
+              { key: 'fl', label: '前左圆边', cx: feat.x - hw + rc, cy: feat.y - hh + rc, a0: -Math.PI },
+              { key: 'bl', label: '后左圆边', cx: feat.x - hw + rc, cy: feat.y + hh - rc, a0: Math.PI / 2 },
+              { key: 'br', label: '后右圆边', cx: feat.x + hw - rc, cy: feat.y + hh - rc, a0: 0 },
+            ];
+            for (const ad of arcDefs) {
+              const aRefId = `edge_slot_arc_${feat.id}_${ad.key}`;
+              const aSel = selectedGeomIds.has(aRefId);
+              const pts: THREE.Vector3[] = [];
+              for (let i = 0; i <= 14; i++) {
+                const a = ad.a0 + (Math.PI / 2) * (i / 14);
+                const [txa, , tza] = toThree(ad.cx + rc * Math.cos(a), ad.cy + rc * Math.sin(a), 0);
+                pts.push(new THREE.Vector3(txa, 0.22, tza));
+              }
+              const arcCurve = new THREE.CatmullRomCurve3(pts);
+              const arcMesh = new THREE.Mesh(
+                new THREE.TubeGeometry(arcCurve, 28, 0.35, 6, false),
+                new THREE.MeshBasicMaterial({
+                  color: aSel ? '#2563eb' : '#f59e0b',
+                  transparent: true,
+                  opacity: aSel ? 0.95 : pickFilter === 'edge' ? 0.68 : 0.002,
+                }),
+              );
+              arcMesh.userData = {
+                geomRef: {
+                  id: aRefId,
+                  kind: 'edge',
+                  label: `${feat.name} ${ad.label}`,
+                  position: [ad.cx, ad.cy, 0],
+                  size_hint: `圆角弧边 R${rc} · 当前倒角 C${feat.chamfer ?? 0}`,
+                  current_chamfer: feat.chamfer ?? 0,
+                  linked_feature_id: feat.id,
+                } as SelectedGeomRef,
+                pickPriority: 11,
+                hoverTitle: `型腔顶边：${feat.name} ${ad.label}`,
+                hoverSubtitle: `圆角 R${rc} · 单击/多选可让 AI 倒斜角或修改`,
+              };
+              pickablesOverlayRef.current.push(arcMesh);
+              group.add(arcMesh);
+            }
           }
         }
       } else if (feat.type === 'boss' && feat.depth > 0.1) {
