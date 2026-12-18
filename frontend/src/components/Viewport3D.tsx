@@ -3536,7 +3536,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       const isSel = selectedGeomIds.has(fd.ref.id);
       const fGeo =
         fd.ref.id === 'face_top' ? makeFacePlateGeo(fd.w, fd.h)
-        : fd.ref.id === 'face_bottom' ? makeFacePlateGeo(fd.w, fd.h, true)
+        : fd.ref.id === 'face_bottom' ? (() => { const gb = makeFacePlateGeo(fd.w, fd.h, true); gb.scale(1, -1, 1); return gb; })()  // 底面 rotX(+90°) 会镜像 localY → 镜像回来（洞的位置才对）
         : new THREE.PlaneGeometry(fd.w, fd.h);
       const fMat = new THREE.MeshBasicMaterial({
         color: isSel ? '#2563eb' : '#06b6d4',

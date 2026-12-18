@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.9.102 — 2026-12-19
+
+### 底面选中后高亮镜像（洞的位置反了）
+- face_bottom 的 rot 是 rotX(+90°)，会把 ShapeGeometry 的 localY 映射到 +Z（顶面 rotX(-90°) 是 -Z）→ 挖洞的底面拾取板是镜像的
+- 修：face_bottom 的 fGeo 做 scale(1,-1,1) 镜像回来 → 洞位置正确
+
 ## v0.9.101 — 2026-12-19
 
 ### polygon 侧壁部分不蓝（凹多边形缩放内缩失效）→ 原轮廓 + polygonOffset
