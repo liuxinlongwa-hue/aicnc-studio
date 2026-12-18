@@ -31,6 +31,7 @@ import type {
   DatumPlane,
 } from '../types/cnc';
 import { clampDatumOffset, datumOffsetExists, datumPlaneName } from '../utils/datumPlane';
+import { appendStreamPreview } from '../utils/streamPreview';
 import {
   analyzeDrawingImage,
   buildPartFromPrompt,
@@ -417,7 +418,8 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
           mentions: mentionItems,
           tools,
         },
-        (d) => setStreamPreview((prev) => (prev + d).slice(-500)),
+        // 原始 delta 是模型 JSON（含 titles/datum_planes/features 等），过滤后才允许进入状态预览
+        (d) => setStreamPreview((prev) => appendStreamPreview(prev, d)),
       );
 
       if (res.needs_clarification && res.clarification && res.clarification.options.length > 0) {
@@ -475,6 +477,8 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
     } finally {
       inFlightPromptRef.current = false;
       setBusy(null);
+      // 状态行收起后不保留流式预览，下一轮重新开始
+      setStreamPreview('');
     }
   };
 
@@ -999,12 +1003,16 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                 );
               })}
               {busy === 'prompt' && (
-                <div className="flex items-center gap-2 px-2.5 py-1.5 text-xs text-[#2563eb] font-medium">
+                <div
+                  className="flex items-center gap-2 px-2.5 py-1.5 text-xs text-[#2563eb] font-medium"
+                  role="status"
+                  aria-live="polite"
+                >
                   <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                   <span>AI 正在理解并直接更新 3D 模型...</span>
                   {streamPreview && (
-                    <span className="text-[10px] text-slate-400 font-mono truncate max-w-[380px]" title={streamPreview}>
-                      {streamPreview.slice(-90)}
+                    <span className="text-[10px] text-slate-500 truncate max-w-[380px]" title={streamPreview}>
+                      {streamPreview}
                     </span>
                   )}
                 </div>

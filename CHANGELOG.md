@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.112 — 2026-12-20
+
+### AI 流式建模状态行泄露原始 JSON → 只显示中文人话
+- v0.9.69 流式 delta 是 json_object 原始 JSON token，被 Step1Import 直接拼进 streamPreview → 界面出现 titles":[],"datum_planes":...
+- 新增 streamPreview.ts：过滤 JSON 符号/纯 ASCII token，只放行中文片段；限 90 字；完成后清空
+- 新增 5 条回归；前端 85 条测试通过
+
 ## v0.9.111 — 2026-12-20
 
 ### 仿真槽圆角顶口仍有阶梯锯齿：slot_trochoidal 漏出 cavLiner 切深白名单 + liner 未贴真实顶面
