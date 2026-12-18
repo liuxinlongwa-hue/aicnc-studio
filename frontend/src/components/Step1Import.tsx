@@ -28,7 +28,9 @@ import type {
   PartShape,
   SolidMeshResponse,
   ToolItem,
+  DatumPlane,
 } from '../types/cnc';
+import { clampDatumOffset, datumOffsetExists, datumPlaneName } from '../utils/datumPlane';
 import {
   analyzeDrawingImage,
   buildPartFromPrompt,
@@ -59,6 +61,7 @@ interface Step1ImportProps {
   solidKernel?: SolidMeshResponse | null;
   solidKernelBusy?: boolean;
   onRunSolidKernel?: () => void;
+  onOpenDatumPlaneSketch?: (dp: DatumPlane) => void;
 }
 
 type Step1Tab = 'prompt' | 'engrave' | 'import';
@@ -128,6 +131,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
   solidKernel = null,
   solidKernelBusy = false,
   onRunSolidKernel,
+  onOpenDatumPlaneSketch,
 }) => {
   const imgInputRef = useRef<HTMLInputElement | null>(null);
   const cadInputRef = useRef<HTMLInputElement | null>(null);
@@ -136,6 +140,8 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
   const promptTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [activeTab, setActiveTab] = useState<Step1Tab>('prompt');
+  const [datumZ, setDatumZ] = useState<string>('-5');
+  const [datumMsg, setDatumMsg] = useState<string>('');
   const [busy, setBusy] = useState<'prompt' | 'image' | 'cad' | 'step' | 'engrave_img' | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [cadScriptNotes, setCadScriptNotes] = useState<string[]>([]);
@@ -1494,6 +1500,85 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
         </div>
       )}
 
+      {/* 基准面：平行顶面任意 Z 高度 → 在该高度新建 2D 草图 */}
+      {onOpenDatumPlaneSketch && (
+        <details className="mt-2 rounded-md border border-amber-200 bg-amber-50/60 px-2.5 py-1.5">
+          <summary className="cursor-pointer text-[11px] font-semibold text-amber-900">
+            基准面 · 任意 Z 高度草图
+            <span className="ml-1 font-normal text-amber-700">（{(part.datum_planes ?? []).length} 个）</span>
+          </summary>
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="text-amber-900">Z =</span>
+            <input
+              type="number"
+              step={0.5}
+              value={datumZ}
+              onChange={(e) => setDatumZ(e.target.value)}
+              className="w-20 h-6 px-1.5 rounded border border-amber-300 bg-white num-mono text-[11px]"
+              title="0 = 顶面，往下为负（范围：-(厚度-0.2) ~ -0.2）"
+            />
+            <span className="text-[10px] text-amber-700">0=顶面，往下为负</span>
+            <button
+              type="button"
+              onClick={() => {
+                const raw = Number(datumZ);
+                if (!Number.isFinite(raw)) {
+                  setDatumMsg('请输入有效的 Z 高度');
+                  return;
+                }
+                const off = clampDatumOffset(part, raw);
+                if (datumOffsetExists(part, off)) {
+                  setDatumMsg(`Z=${off} 已有基准面`);
+                  return;
+                }
+                const dp: DatumPlane = { id: `dp_${Date.now().toString().slice(-6)}`, name: `Z=${off}`, offset: off };
+                onChangePart({ ...part, datum_planes: [...(part.datum_planes ?? []), dp] }, `新建基准面 Z=${off}`);
+                setDatumMsg('');
+              }}
+              className="h-6 px-2 rounded bg-amber-600 hover:bg-amber-700 text-white text-[10.5px] font-medium"
+            >
+              新建基准面
+            </button>
+            {datumMsg && <span className="text-[10px] text-red-600">{datumMsg}</span>}
+          </div>
+          {(part.datum_planes ?? []).length > 0 && (
+            <ul className="mt-1.5 space-y-1">
+              {(part.datum_planes ?? []).map((dp) => (
+                <li
+                  key={dp.id}
+                  className="flex items-center justify-between gap-2 rounded border border-amber-200 bg-white px-2 py-1 text-[10.5px]"
+                >
+                  <span className="num-mono text-amber-900">{datumPlaneName(dp)}</span>
+                  <span className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => onOpenDatumPlaneSketch(dp)}
+                      className="h-5 px-1.5 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-[10px] font-medium"
+                    >
+                      在此面画草图
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChangePart(
+                          { ...part, datum_planes: (part.datum_planes ?? []).filter((x) => x.id !== dp.id) },
+                          `删除基准面 ${datumPlaneName(dp)}`,
+                        )
+                      }
+                      className="h-5 px-1.5 rounded border border-red-200 bg-white hover:bg-red-50 text-red-600 text-[10px]"
+                    >
+                      删除
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="mt-1 text-[10px] text-amber-700/90">
+            基准面是平行顶面的水平面：在任意高度画草图 → 拉伸切除/凸台，深度自动按该高度衔接。
+          </p>
+        </details>
+      )}
       {/* ==================== OpenCASCADE 实体内核体检（统一 B-Rep：体积/面积/面数/有效性） ==================== */}
       {onRunSolidKernel && (
         <div className="mt-2 rounded-md border border-sky-200 bg-sky-50/60 px-2.5 py-2">

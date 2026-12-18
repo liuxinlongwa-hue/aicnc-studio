@@ -18,6 +18,7 @@ import type {
   AIOptimizeParamsResponse,
   AIProviderConfig,
   CutAggressiveness,
+  DatumPlane,
   FeatureItem,
   FeaturePatch,
   FeatureReviewResponse,
@@ -41,6 +42,7 @@ import type {
   ToolpathSegment,
 } from './types/cnc';
 import { migrateClippedSketchOutlines } from './utils/migrateClippedSketch';
+import { datumPlaneSketchContext } from './utils/datumPlane';
 import { STEPS, TopStepperBar } from './components/TopStepperBar';
 import { BrowserTree } from './components/BrowserTree';
 import { Viewport3D, type ViewportMode } from './components/Viewport3D';
@@ -714,6 +716,34 @@ export default function App() {
     setSketchAnim('enter');
     window.setTimeout(() => setSketchAnim(null), 640);
   }, []);
+
+  // 基准面（平行顶面，任意 Z 高度）→ 用该高度打开 2D 草图
+  // 特征树布尔顺序：↑↓ 交换 features 数组顺序（实体构建也是按这个顺序做并/差）
+  const handleMoveFeatureOrder = useCallback(
+    (fid: string, dir: -1 | 1) => {
+      const cur = partRef.current;
+      if (!cur) return;
+      const i = cur.features.findIndex((f) => f.id === fid);
+      if (i < 0) return;
+      const j = i + dir;
+      if (j < 0 || j >= cur.features.length) return;
+      const feats = [...cur.features];
+      const [t] = feats.splice(i, 1);
+      feats.splice(j, 0, t);
+      updatePartWithHistory({ ...cur, features: feats }, `调整特征顺序：${t.name} ${dir < 0 ? '上移' : '下移'}`);
+      showGlobalToast(`特征顺序已调整：${t.name} ${dir < 0 ? '上移' : '下移'}`);
+    },
+    [updatePartWithHistory, showGlobalToast],
+  );
+
+  const handleOpenDatumPlaneSketch = useCallback(
+    (dp: DatumPlane) => {
+      const cur = partRef.current;
+      if (!cur) return;
+      handleOpenSketchOnPlane(datumPlaneSketchContext(cur, dp));
+    },
+    [handleOpenSketchOnPlane],
+  );
 
   const handleOpenSketchOnFaceRef = useCallback(
     (faceRef: SelectedGeomRef) => {
@@ -2393,6 +2423,7 @@ export default function App() {
                 solidKernel={solidKernel}
                 solidKernelBusy={solidKernelBusy}
                 onRunSolidKernel={runSolidKernelCheck}
+                onOpenDatumPlaneSketch={handleOpenDatumPlaneSketch}
               />
             )}
             {currentStep === 2 && (

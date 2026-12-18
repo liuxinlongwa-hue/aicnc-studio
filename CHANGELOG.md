@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.9.35 — 2026-12-18
+
+### 第 2 步：基准面（任意 Z 高度）草图 + 特征树布尔顺序
+- 新增 PartModel.datum_planes（DatumPlane {id, name, offset}）
+- Step1「基准面 · 任意 Z 高度草图」面板：填 Z（0=顶面，往下为负）→ 新建基准面 →「在此面画草图」
+- 3D 视口橙色线框显示基准面；草图 zOffset = 基准面高度，拉伸深度自动衔接（planeDrop + extrudeDepth）
+- BrowserTree：特征行加 ∪ / − 布尔标记，悬停出现 ↑↓ 调整特征树顺序（实体按顺序做并/差）
+- 端到端实测：Z=-5 基准面画 20×20 矩形 → 拉伸切除 →「草图型腔 20×20 深13」，sketch_plane_id=datum:xxx
+- 前端 42 测试通过
+
 ## v0.9.34 — 2026-12-18
 
 ### 统一内核补丁：圆角型腔 / 腰形槽按 corner_radius 造实体

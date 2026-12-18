@@ -151,6 +151,8 @@ export interface PartModel {
   sketch_entities?: SketchEntity[];
   // 草图上的可编辑尺寸标注（持久化；编辑数值可驱动草图/3D/刀路）
   sketch_dimensions?: SketchDimensionItem[];
+  // 基准面（平行顶面、任意 Z 高度）
+  datum_planes?: DatumPlane[];
   fixtures?: FixtureZone[];
   custom_mesh_positions?: number[] | null;
   features: FeatureItem[];
@@ -682,4 +684,10 @@ export interface SolidMeshResponse {
   stats?: SolidKernelStats;
   mesh?: SolidKernelMesh;
   reason?: string;
+}
+
+export interface DatumPlane {
+  id: string;
+  name?: string;
+  offset: number;
 }

@@ -37,6 +37,7 @@ interface BrowserTreeProps {
   onOpenSketch: () => void;
   onStartBlankSketch: () => void;
   onJumpToStep: (step: number) => void;
+  onMoveFeatureOrder?: (id: string, dir: -1 | 1) => void;
 }
 
 /**
@@ -57,6 +58,7 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
   onOpenSketch,
   onStartBlankSketch,
   onJumpToStep,
+  onMoveFeatureOrder,
 }) => {
   // 默认收缩在最左侧：鼠标移入自动滑出，移走自动收起（点图钉可临时固定）
   const [pinned, setPinned] = useState(false);
@@ -204,6 +206,14 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
         <div className="flex items-center gap-1.5 min-w-0">
           {featureIcon(f)}
           <span className="truncate">{f.name}</span>
+          {(f.type === 'boss' || f.type === 'hole' || f.type === 'pocket' || f.type === 'slot') && (
+            <span
+              className="text-[9px] rounded px-1 bg-slate-200/70 text-slate-500 shrink-0"
+              title={f.type === 'boss' ? '布尔：并集（+ 材料）' : '布尔：差集（− 材料）'}
+            >
+              {f.type === 'boss' ? '∪' : '−'}
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-0.5 shrink-0">
           <span className="font-mono text-[10px] text-slate-400 group-hover:hidden">{meta}</span>
@@ -218,6 +228,32 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
           >
             {f.enabled ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
           </button>
+          {onMoveFeatureOrder && (
+            <>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onMoveFeatureOrder(f.id, -1);
+                }}
+                title="布尔顺序上移（特征树顺序）"
+                className="hidden group-hover:inline-flex p-0.5 rounded hover:bg-slate-300/70 text-slate-500 text-[10px] leading-none"
+              >
+                ↑
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onMoveFeatureOrder(f.id, 1);
+                }}
+                title="布尔顺序下移（特征树顺序）"
+                className="hidden group-hover:inline-flex p-0.5 rounded hover:bg-slate-300/70 text-slate-500 text-[10px] leading-none"
+              >
+                ↓
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={(e) => {

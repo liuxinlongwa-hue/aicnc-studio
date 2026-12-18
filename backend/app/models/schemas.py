@@ -154,6 +154,14 @@ class FixtureZone(BaseModel):
     z_max: float
 
 
+class DatumPlane(BaseModel):
+    """基准面：平行顶面的水平面，任意 Z 高度（0 = 顶面，负值往下，mm）。"""
+
+    id: str
+    name: str = ""
+    offset: float = 0.0
+
+
 class PartModel(BaseModel):
     id: str = "part_a3_flange"
     name: str = "A3钢法兰定位板"
@@ -192,6 +200,8 @@ class PartModel(BaseModel):
     top_edge_fillets: dict[str, float] = Field(default_factory=dict)
     # 2D 参数化草图图元（中心线 / 矩形 / 圆 / 槽 / 多边形）
     sketch_entities: list[SketchEntity] = Field(default_factory=list)
+    # 基准面（平行顶面、任意 Z 高度的水平面）→ 在该高度画草图
+    datum_planes: list[DatumPlane] = Field(default_factory=list)
     fixtures: list[FixtureZone] = Field(default_factory=list)
     # 若上传了真实 STEP/STL 复杂实体，由 OpenCASCADE 输出轻量化三角网格 [x1,y1,z1, ...] 供 Three.js 原样渲染
     custom_mesh_positions: Optional[list[float]] = None

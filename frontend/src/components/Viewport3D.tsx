@@ -2842,6 +2842,31 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       );
       group.add(sedge);
     }
+    // ===== 基准面（平行顶面，任意 Z 高度）：橙色线框，定位草图高度 ===== 
+    for (const dp of part.datum_planes ?? []) {
+      try {
+        const dz = dp.offset;
+        const dpts = [
+          new THREE.Vector3(-ox, dz, oy),
+          new THREE.Vector3(lx - ox, dz, oy),
+          new THREE.Vector3(lx - ox, dz, -(ly - oy)),
+          new THREE.Vector3(-ox, dz, -(ly - oy)),
+        ];
+        const dgeo = new THREE.BufferGeometry().setFromPoints(dpts);
+        group.add(new THREE.LineLoop(dgeo, new THREE.LineBasicMaterial({ color: '#f59e0b', transparent: true, opacity: 0.85 })));
+        const dface = new THREE.PlaneGeometry(lx, ly);
+        dface.rotateX(-Math.PI / 2);
+        const dm = new THREE.Mesh(
+          dface,
+          new THREE.MeshBasicMaterial({ color: '#f59e0b', transparent: true, opacity: 0.05, side: THREE.DoubleSide, depthWrite: false }),
+        );
+        dm.position.set(lx / 2 - ox, dz, oy - ly / 2);
+        dm.renderOrder = 1;
+        group.add(dm);
+      } catch {
+        /* 忽略单个基准面显示失败 */
+      }
+    }
     // ===== 统一建模内核（OpenCASCADE B-Rep 三角化）叠加图层 =====
     if (showKernelMesh && kernelMesh?.positions && kernelMesh?.indices && !useDexelStock) {
       try {
