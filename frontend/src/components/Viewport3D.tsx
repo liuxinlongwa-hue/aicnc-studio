@@ -4030,6 +4030,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         ];
         // 型腔 4 个内竖直圆角（在「角」模式高亮绿柱，选中亮蓝）
         const rIn = Math.min(feat.corner_radius ?? 0, hw * 0.45, hh * 0.45);
+        // slot 的圆角弧用真实 corner_radius → 直线顶口边也要按同样半径截断，否则直线会伸进圆弧里出现方角缺口
+        const edgeTrim = feat.type === 'slot' ? Math.min(feat.corner_radius ?? 0, hw * 0.99, hh * 0.99) : rIn;
         // 长圆槽（slot）两端是半圆弧，没有「4 个内角」：别建内角拾取体，否则点槽口边会误选成内角
         for (const pc of (feat.type === 'slot' ? [] : pkCorners)) {
           const cRefId = `corner_pocket_${feat.id}_${pc.key}`;
@@ -4071,10 +4073,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
         // 型腔顶口 4 条边（支持选边加去毛刺倒斜角 C）
         const pkEdges: Array<{ key: string; label: string; a: [number, number]; b: [number, number] }> = [
-          { key: 'front', label: '顶口前边', a: [feat.x - hw + rIn, feat.y - hh], b: [feat.x + hw - rIn, feat.y - hh] },
-          { key: 'back', label: '顶口后边', a: [feat.x - hw + rIn, feat.y + hh], b: [feat.x + hw - rIn, feat.y + hh] },
-          { key: 'left', label: '顶口左边', a: [feat.x - hw, feat.y - hh + rIn], b: [feat.x - hw, feat.y + hh - rIn] },
-          { key: 'right', label: '顶口右边', a: [feat.x + hw, feat.y - hh + rIn], b: [feat.x + hw, feat.y + hh - rIn] },
+          { key: 'front', label: '顶口前边', a: [feat.x - hw + edgeTrim, feat.y - hh], b: [feat.x + hw - edgeTrim, feat.y - hh] },
+          { key: 'back', label: '顶口后边', a: [feat.x - hw + edgeTrim, feat.y + hh], b: [feat.x + hw - edgeTrim, feat.y + hh] },
+          { key: 'left', label: '顶口左边', a: [feat.x - hw, feat.y - hh + edgeTrim], b: [feat.x - hw, feat.y + hh - edgeTrim] },
+          { key: 'right', label: '顶口右边', a: [feat.x + hw, feat.y - hh + edgeTrim], b: [feat.x + hw, feat.y + hh - edgeTrim] },
         ];
         for (const pe of pkEdges) {
           const eRefId = `edge_pocket_rim_${feat.id}`;  // 顶口整圈边：4 直边 + 4 圆角弧边共用一个 geomRef
