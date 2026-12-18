@@ -797,7 +797,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                 )}
                 {currentMaterial.vc_range_text && (
                   <div className="text-[10px] text-slate-500">
-                    公开切削数据参考：线速 {currentMaterial.vc_range_text}；每齿进给 {currentMaterial.fz_range_text}
+                    公开切削数据参考：{currentMaterial.vc_range_text}；每齿进给 {currentMaterial.fz_range_text}
                   </div>
                 )}
               </div>
