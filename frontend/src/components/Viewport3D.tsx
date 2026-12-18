@@ -3678,7 +3678,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           { key: 'left', label: '左内壁', w: Math.round(Math.max(2, feat.width - 0.6) * 100) / 100, pos: [px - hw + 0.08, -dep / 2, pz], rotY: Math.PI / 2, normal: [1, 0, 0] },
           { key: 'right', label: '右内壁', w: Math.round(Math.max(2, feat.width - 0.6) * 100) / 100, pos: [px + hw - 0.08, -dep / 2, pz], rotY: -Math.PI / 2, normal: [-1, 0, 0] },
         ];
-        for (const iw of innerWalls) {
+        for (const iw of (feat.type === 'slot' ? [] : innerWalls)) {
           const wRefId = `face_pocket_wall_${feat.id}`;  // 整圈侧壁：4 面共用同一个 geomRef（点击任意一面 = 选中整圈侧壁）
           const wSel = selectedGeomIds.has(wRefId);
           const wGeo = new THREE.PlaneGeometry(iw.w, Math.max(1, dep - 0.2));
@@ -4170,38 +4170,58 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             group.add(loopMesh);
           }
 
-          // 槽两端半圆内壁：也归入同一个「型腔整圈侧壁」geomRef → 整圈侧壁连成一体、点击任何一处=选中整圈
+          // slot 整圈内壁：沿圆角矩形轮廓向下挤出的 ribbon，一整张面（无拼接缝）
           if (rc > 0.15) {
-            const wArcRef = `face_pocket_wall_${feat.id}`;
-            const wArcSel = selectedGeomIds.has(wArcRef);
-            for (const ea of [0, Math.PI]) {
-              const [eax, , eaz] = toThree(feat.x + (ea === 0 ? hw - rc : -(hw - rc)), feat.y, 0);
-              const arcWallGeo = new THREE.CylinderGeometry(rc - 0.06, rc - 0.06, Math.max(1, dep - 0.2), 20, 1, true, ea, Math.PI);
-              const arcWallMesh = new THREE.Mesh(arcWallGeo, new THREE.MeshBasicMaterial({
-                color: wArcSel ? '#2563eb' : '#06b6d4',
-                transparent: true,
-                opacity: wArcSel ? 0.42 : pickFilter === 'face' ? 0.08 : 0.002,
-                side: THREE.DoubleSide,
-                depthWrite: false,
-              }));
-              arcWallMesh.position.set(eax, -dep / 2, eaz);
-              arcWallMesh.userData = {
-                geomRef: {
-                  id: wArcRef,
-                  kind: 'face',
-                  label: `${feat.name} 型腔整圈侧壁`,
-                  position: [feat.x, feat.y, -dep / 2],
-                  normal: [0, 0, 1],
-                  size_hint: `弧壁 R${rc} × 深 ${dep}mm`,
-                  linked_feature_id: feat.id,
-                } as SelectedGeomRef,
-                pickPriority: 16,
-                hoverTitle: `型腔侧壁（整圈）：${feat.name} 圆弧端壁`,
-                hoverSubtitle: `弧壁 R${rc} × 深 ${dep}mm · 单击选中整圈侧壁`,
-              };
-              pickablesOverlayRef.current.push(arcWallMesh);
-              group.add(arcWallMesh);
+            const wLoop: Array<[number, number]> = [];
+            const addW = (px: number, py: number) => { wLoop.push([px, py]); };
+            const xl2 = feat.x - hw, xr2 = feat.x + hw, yf2 = feat.y - hh, yb2 = feat.y + hh;
+            addW(xl2 + rc, yf2); addW(xr2 - rc, yf2);
+            for (let i = 1; i <= 12; i++) { const a = -Math.PI / 2 + (Math.PI / 2) * (i / 12); addW(xr2 - rc + rc * Math.cos(a), yf2 + rc + rc * Math.sin(a)); }
+            addW(xr2, yb2 - rc);
+            for (let i = 1; i <= 12; i++) { const a = (Math.PI / 2) * (i / 12); addW(xr2 - rc + rc * Math.cos(a), yb2 - rc + rc * Math.sin(a)); }
+            addW(xl2 + rc, yb2);
+            for (let i = 1; i <= 12; i++) { const a = Math.PI / 2 + (Math.PI / 2) * (i / 12); addW(xl2 + rc + rc * Math.cos(a), yb2 - rc + rc * Math.sin(a)); }
+            addW(xl2, yf2 + rc);
+            for (let i = 1; i <= 11; i++) { const a = Math.PI + (Math.PI / 2) * (i / 12); addW(xl2 + rc + rc * Math.cos(a), yf2 + rc + rc * Math.sin(a)); }
+            const wN = wLoop.length;
+            const wPos: number[] = [];
+            const wIdx: number[] = [];
+            for (const [wx, wy] of wLoop) {
+              const [txw, , tzw] = toThree(wx, wy, 0);
+              wPos.push(txw, 0, tzw, txw, -dep, tzw);
             }
+            for (let i = 0; i < wN; i++) {
+              const a = i * 2, b = ((i + 1) % wN) * 2;
+              wIdx.push(a, b, b + 1, a, b + 1, a + 1);
+            }
+            const wRibGeo = new THREE.BufferGeometry();
+            wRibGeo.setAttribute('position', new THREE.Float32BufferAttribute(wPos, 3));
+            wRibGeo.setIndex(wIdx);
+            wRibGeo.computeVertexNormals();
+            const wRibSel = selectedGeomIds.has(`face_pocket_wall_${feat.id}`);
+            const wRibMesh = new THREE.Mesh(wRibGeo, new THREE.MeshBasicMaterial({
+              color: wRibSel ? '#2563eb' : '#06b6d4',
+              transparent: true,
+              opacity: wRibSel ? 0.42 : pickFilter === 'face' ? 0.08 : 0.002,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+            }));
+            wRibMesh.userData = {
+              geomRef: {
+                id: `face_pocket_wall_${feat.id}`,
+                kind: 'face',
+                label: `${feat.name} 型腔整圈侧壁`,
+                position: [feat.x, feat.y, -dep / 2],
+                normal: [0, 0, 1],
+                size_hint: `整圈内壁 R${rc} × 深 ${dep}mm`,
+                linked_feature_id: feat.id,
+              } as SelectedGeomRef,
+              pickPriority: 16,
+              hoverTitle: `型腔侧壁（整圈）：${feat.name}`,
+              hoverSubtitle: `整圈连续内壁 R${rc} × 深 ${dep}mm · 单击选中整圈侧壁`,
+            };
+            pickablesOverlayRef.current.push(wRibMesh);
+            group.add(wRibMesh);
           }
         }
       } else if (feat.type === 'boss' && feat.depth > 0.1) {
