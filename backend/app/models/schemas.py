@@ -373,6 +373,8 @@ class GlobalCutParams(BaseModel):
     ramp_angle_deg: Optional[float] = None
     step_down: Optional[float] = None
     step_over: Optional[float] = None
+    # 通孔/通槽穿通余量：板底以下再多切多少 mm（None → 0 = 板厚多少切多少；建议 0.2~0.5 保证破边）
+    through_allowance: Optional[float] = None
     corner_decel_pct: Optional[int] = None
     coolant: Optional[bool] = None
 

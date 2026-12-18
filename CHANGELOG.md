@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.9.57 — 2026-12-18
+
+### 穿通余量改成用户可设参数（默认 0 = 板厚多少切多少）
+- 前几版的 `_through_breakthrough(part)` 是写死在代码里的（1.2 → 0.2~0.5 自适应）——删掉
+- 新 `GlobalCutParams.through_allowance`：全局工艺参数 · 高级 → 「通孔穿通余量」(mm)
+  - 默认 null / 0 → z_bottom = −板厚（5mm 板 → −5.0）
+  - 填 0.2~0.5 → 板底以下再切 0.2~0.5，保证破边
+- cam_engine `_build_operation_toolpath(through_allowance=...)` 与 peck_drill drill_depth 都走这个值
+- 通孔深度自检阈值 = 板底本身（−thickness），allowance=0 也合法不误报
+- 实测：用户件 + FluidNC 750W，默认 → 2426 段 · minz −5.0；allow 0.2 → 2533 段 · minz −5.2
+
 ## v0.9.56 — 2026-12-18
 
 ### 穿通余量 1.2mm → 自适应 0.2~0.5mm（打通后不再大段空切）

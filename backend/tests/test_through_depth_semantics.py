@@ -26,7 +26,7 @@ class TestThroughDepthSemantics(unittest.TestCase):
         op = next(o for o in res['operations'] if o['feature_id'] == 'hc')
         segs = [s for s in res['toolpath_segments'] if s['op_id'] == op['id']]
         deepest = min(min(s['z1'], s['z2']) for s in segs)
-        self.assertLessEqual(deepest, -5.1, f'depth=2 + through=true 应该切穿板底(-5)，实际 {deepest}')
+        self.assertAlmostEqual(deepest, -5.0, places=2)  # 默认穿通余量=0：板厚 5 → 切到 -5.0
 
 
 if __name__ == '__main__':

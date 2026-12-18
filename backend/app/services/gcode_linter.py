@@ -45,7 +45,7 @@ def through_depth_violations(
             continue
         if f.type not in ("hole", "slot", "pocket"):
             continue
-        need = -(max(f.depth or 0.0, part.thickness_z) + 0.1)
+        need = -max(f.depth or 0.0, part.thickness_z)
         got = min_z.get(f.id)
         if got is None or got > need:
             g = "无刀路" if got is None else f"{got:.2f}"

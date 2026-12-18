@@ -1131,15 +1131,6 @@ def _depth_layer_zs(z_bottom: float, ap: float, z_top: float = 0.0) -> list[floa
     return [round(z_top - total * i / n, 3) for i in range(1, n + 1)]
 
 
-def _through_breakthrough(part: PartModel) -> float:
-    """穿通余量（超过板底多少 mm）：够「破边」就行，不做多余空切。
-
-    旧版固定 1.2mm：在 FluidNC step_down=0.2 时，板底以下要空切 6 整层（实测 544 段 / 2.9m 空行程）。
-    现在按板厚 5% 取，0.2~0.5mm。
-    """
-    return round(min(0.5, max(0.2, (part.thickness_z or 0.0) * 0.05)), 2)
-
-
 def _build_operation_toolpath(
     op: OperationPlan,
     feature: FeatureItem,
@@ -1148,6 +1139,7 @@ def _build_operation_toolpath(
     oy: float,
     use_arcs: bool = True,
     start_xy: tuple[float, float] = (0.0, 0.0),
+    through_allowance: float = 0.0,
 ) -> list[ToolpathSegment]:
     """生成含毛坯外空气进刀、U形圆弧转行飞面、原生 G02/G03 I J (Z) 圆弧插补、圆角清腔、G41/G42 刀补、摆线铣槽与降接刀纹精修的真实三维刀路。"""
     segs: list[ToolpathSegment] = []
@@ -1157,7 +1149,7 @@ def _build_operation_toolpath(
         z_bottom = 0.0
     elif feature.through:
         # through 归一：既然标了「通」，深度就按板厚算（改过板厚/直径后 depth 还是旧值也不会切一半）
-        z_bottom = -(max(feature.depth or 0.0, part.thickness_z) + _through_breakthrough(part))
+        z_bottom = -(max(feature.depth or 0.0, part.thickness_z) + through_allowance)
     else:
         z_bottom = -(feature.depth or 0.0)
     d = max(op.tool_diameter, 1.0)
@@ -3675,9 +3667,14 @@ def generate_operations_and_toolpaths(
             if global_cut.corner_decel_pct is not None:
                 corner_decel_pct = max(45, min(100, int(global_cut.corner_decel_pct)))
 
+        # 通孔/通槽穿通余量：用户可在「全局工艺参数」里设（through_allowance）；不设 = 0（板厚多少切多少）
+        _through_allow = 0.0
+        if global_cut is not None and getattr(global_cut, "through_allowance", None) is not None:
+            _through_allow = max(0.0, min(5.0, float(global_cut.through_allowance)))
+
         drill_mode, peck_q = "", 0.0
         if is_drill:
-            drill_depth = (max(feat.depth or 0.0, part.thickness_z) if feat.through else (feat.depth or 0.0)) + (_through_breakthrough(part) if feat.through else 0.0)
+            drill_depth = (max(feat.depth or 0.0, part.thickness_z) if feat.through else (feat.depth or 0.0)) + (_through_allow if feat.through else 0.0)
             drill_mode, peck_q = _drill_cycle(tool.diameter, drill_depth, material.id)
         if cool_notes:
             msgs = list(msgs) + cool_notes
@@ -3854,7 +3851,7 @@ def generate_operations_and_toolpaths(
             operations.append(op)
             continue
 
-        segs = _build_operation_toolpath(op, feat, part, ox, oy, use_arcs=use_arcs, start_xy=cur_tool_xy)
+        segs = _build_operation_toolpath(op, feat, part, ox, oy, use_arcs=use_arcs, start_xy=cur_tool_xy, through_allowance=_through_allow)
         if not part.fixtures and effective_safe_z > clear_plane_z + 0.5:
             _lower_intra_op_retracts(segs, effective_safe_z, clear_plane_z)
         if segs:

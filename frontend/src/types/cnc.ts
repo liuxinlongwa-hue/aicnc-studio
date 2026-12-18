@@ -313,6 +313,7 @@ export interface GlobalCutParams {
   ramp_angle_deg?: number | null;
   step_down?: number | null;
   step_over?: number | null;
+  through_allowance?: number | null;
   corner_decel_pct?: number | null;
   coolant?: boolean | null;
 }

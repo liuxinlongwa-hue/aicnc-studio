@@ -24,12 +24,13 @@ class TestHelicalBoreSmallStepDown(unittest.TestCase):
         res = client.post('/api/plan', json={
             'part': part, 'machine_id': 'fluidnc_servo_750w', 'tools': tools,
             'overrides': [{'feature_id': 'f_c', 'step_down': 0.2}],
+            'global_cut': {'through_allowance': 0.2},
         }).json()
         op = next(o for o in res['operations'] if o['feature_id'] == 'f_c')
         self.assertEqual(op['op_type'], 'helical_bore')
         segs = [s for s in res['toolpath_segments'] if s['op_id'] == op['id'] and s['kind'] != 'rapid']
         deepest = min(min(s['z1'], s['z2']) for s in segs)
-        self.assertLessEqual(deepest, -5.1, f'ap=0.2 时 helical_bore 刀路应切穿板底(-5)，实际最深 {deepest}')
+        self.assertLessEqual(deepest, -5.2, f'ap=0.2 + through_allowance=0.2 应到 -5.2，实际 {deepest}')
 
 
 if __name__ == '__main__':

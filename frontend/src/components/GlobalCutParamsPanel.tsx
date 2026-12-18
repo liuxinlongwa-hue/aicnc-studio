@@ -3,7 +3,7 @@ import { RotateCcw, SlidersHorizontal } from 'lucide-react';
 import type { GlobalCutParams } from '../types/cnc';
 
 type ScaleKey = 'rpm_scale' | 'feed_xy_scale' | 'feed_z_scale' | 'feed_finish_scale' | 'step_down_scale' | 'step_over_scale';
-type AbsKey = 'rpm' | 'feed_xy' | 'feed_z' | 'feed_finish' | 'feed_ramp' | 'max_feed_xy' | 'step_down' | 'step_over' | 'ramp_angle_deg' | 'corner_decel_pct';
+type AbsKey = 'rpm' | 'feed_xy' | 'feed_z' | 'feed_finish' | 'feed_ramp' | 'max_feed_xy' | 'step_down' | 'step_over' | 'through_allowance' | 'ramp_angle_deg' | 'corner_decel_pct';
 
 const SCALE_FIELDS: Array<{ key: ScaleKey; label: string; tip: string }> = [
   { key: 'rpm_scale', label: '转速 S', tip: '主轴转速整体倍率' },
@@ -23,6 +23,7 @@ const ABS_NUM_FIELDS: Array<{ key: AbsKey; label: string; unit: string; min: num
   { key: 'max_feed_xy', label: '最大进给上限 Fmax', unit: 'mm/min', min: 30, step: 10 },
   { key: 'step_down', label: '每层切深 ap', unit: 'mm', min: 0.05, step: 0.05 },
   { key: 'step_over', label: '横向步距 ae', unit: 'mm', min: 0.05, step: 0.05 },
+  { key: 'through_allowance', label: '通孔穿通余量', unit: 'mm', min: 0, step: 0.05 },
   { key: 'ramp_angle_deg', label: '斜插角度', unit: '°', min: 0.5, step: 0.5 },
   { key: 'corner_decel_pct', label: '拐角减速', unit: '%', min: 45, step: 5 },
 ];
