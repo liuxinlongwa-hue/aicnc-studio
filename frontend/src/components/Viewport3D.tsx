@@ -2,6 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
+
+// 刀路粗线材质登记表：窗口 resize 时要更新它们的 resolution（否则线宽会错）
+const TP_FAT_LINE_MATS = new Set<LineMaterial>();
 import { clipPolygonToRect } from '../utils/clipPolygon';
 import { Brush, Evaluator, SUBTRACTION, ADDITION } from 'three-bvh-csg';
 import {
@@ -1779,6 +1785,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      TP_FAT_LINE_MATS.forEach((m) => m.resolution.set(w, h));
       needsRenderRef.current = true;
     });
     ro.observe(container);
@@ -4418,9 +4425,12 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
     const clearGroup = (grp: THREE.Group) => {
       while (grp.children.length > 0) {
-        const ch = grp.children[0] as THREE.LineSegments;
+        const ch = grp.children[0] as any;
         if (ch.geometry) ch.geometry.dispose();
-        if (ch.material && !Array.isArray(ch.material)) ch.material.dispose();
+        if (ch.material && !Array.isArray(ch.material)) {
+          TP_FAT_LINE_MATS.delete(ch.material);
+          ch.material.dispose();
+        }
         grp.remove(ch);
       }
     };
@@ -4467,7 +4477,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         } else {
           if (sweep >= -0.0001) sweep -= Math.PI * 2;
         }
-        const steps = Math.max(4, Math.min(64, Math.ceil(Math.abs(sweep * (f1 - f0)) * 18)));
+        // 弦差自适应细分：按「弦高 ≤ 1.5µm」算步数（旧版固定 18/rad 上限 64 → 大圆弧看起来折线）
+        const _chordTol = 0.0015;
+        const _stepAngle = 2 * Math.acos(Math.max(0.5, 1 - _chordTol / Math.max(rad, 0.05)));
+        const steps = Math.max(4, Math.min(256, Math.ceil(Math.abs(sweep * (f1 - f0)) / Math.max(_stepAngle, 1e-3))));
         const isHelix = Math.abs(s.z2 - s.z1) > 0.01;
         const target = isDone
           ? isHelix
@@ -4514,14 +4527,20 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     const emitBuckets = (grp: THREE.Group, buckets: Record<string, number[]>) => {
       for (const [kind, coords] of Object.entries(buckets)) {
         if (coords.length === 0) continue;
-        const geo = new THREE.BufferGeometry();
-        geo.setAttribute('position', new THREE.Float32BufferAttribute(coords, 3));
-        const mat = new THREE.LineBasicMaterial({
-          color: styles[kind].color,
+        // 粗线（LineSegments2）：WebGL 的 LINE 线宽永远 1px（Retina 上又细又断）→ 实例化粗线 + 抗锯齿
+        const geo = new LineSegmentsGeometry();
+        geo.setPositions(coords);
+        const mat = new LineMaterial({
+          color: new THREE.Color(styles[kind].color),
           transparent: true,
           opacity: styles[kind].opacity,
+          linewidth: kind.includes('rapid') ? 1.4 : 2.0, // 屏幕像素宽
+          worldUnits: false,
+          depthWrite: false,
         });
-        grp.add(new THREE.LineSegments(geo, mat));
+        mat.resolution.set(mountRef.current?.clientWidth || 1200, Math.max(1, mountRef.current?.clientHeight || 800));
+        TP_FAT_LINE_MATS.add(mat);
+        grp.add(new LineSegments2(geo, mat));
       }
     };
 
@@ -5100,13 +5119,27 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         </div>
         {showToolpaths && (
           <div className="bg-white/95 backdrop-blur border border-slate-300/80 rounded px-2 py-0.5 shadow-sm flex items-center gap-2 text-[10.5px] text-slate-600 whitespace-nowrap pointer-events-none">
-            <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-emerald-500 inline-block" />已切</span>
-            <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-slate-400 inline-block" />未切</span>
-            <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-cyan-500 inline-block" />螺旋</span>
-            {hasEngravePaths && (
-              <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-violet-600 inline-block" />雕刻</span>
+            {isSimMode ? (
+              <>
+                <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-emerald-500 inline-block" />已切</span>
+                <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-slate-400 inline-block" />未切</span>
+                <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-cyan-500 inline-block" />螺旋</span>
+                {hasEngravePaths && (
+                  <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-violet-600 inline-block" />雕刻</span>
+                )}
+                <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-red-500 inline-block" />快移</span>
+              </>
+            ) : (
+              <>
+                <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-[#2563eb] inline-block" />切削</span>
+                <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-cyan-500 inline-block" />螺旋</span>
+                <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-[#f59e0b] inline-block" />下刀</span>
+                {hasEngravePaths && (
+                  <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-violet-600 inline-block" />雕刻</span>
+                )}
+                <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-red-500 inline-block" />快移</span>
+              </>
             )}
-            <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-red-500 inline-block" />快移</span>
             {!!(plan?.warning_paths && plan.warning_paths.length > 0) && (
               <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-red-600 inline-block" />已跳过(红)</span>
             )}
