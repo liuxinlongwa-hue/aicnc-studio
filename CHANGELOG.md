@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.106 — 2026-12-20
+
+### sketch_clipped 型腔内尖角残料：Shapely 边界开口许可区
+- 裁剪后的半圆缺口，圆弧与工件边界相交形成内尖角，刀心到该处距离不足刀半径 → 留残料
+- 修：对贴边的 sketch_clipped polygon 型腔，许可区并上「工件矩形 − (工件矩形 − 型腔).buffer(刀半径, round)」→ 刀心可走到边界为止（不越界），逐环清除覆盖内尖角
+- 新增回归测试 test_sketch_clipped_pocket_corner.py：残料 4.30 → 0.125 mm²；160 条测试通过
+
 ## v0.9.105 — 2026-12-19
 
 ### 统一几何内核第一步：_clip_poly_rect 改用 Shapely

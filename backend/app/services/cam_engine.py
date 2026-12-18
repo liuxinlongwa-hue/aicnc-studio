@@ -2092,6 +2092,21 @@ def _build_operation_toolpath(
                     _pp = _pp.buffer(0)
                 _pp = shapely_orient(_pp, sign=1.0 if ccw_inner else -1.0)
                 _cr = _pp.buffer(-tool_r, join_style="round", quad_segs=16)
+                if getattr(feature, "sketch_clipped", False):
+                    # sketch_clipped 裁出的工件边界是「开口」不是刀壁：若把裁剪直边也当墙
+                    # 做 buffer(-刀半径)，圆弧与边界相交处的内尖角刀半径进不去 → 留残料。
+                    # 仅当裁剪后轮廓确实贴到工件边界时，启用边界开口许可区：
+                    # 工件矩形内「到保留材料 (矩形 − 型腔) 的距离 ≥ 刀半径」的点；
+                    # 刀心可到边界为止，但不越过边界，也不啃伤型腔外的材料。
+                    from shapely.geometry import box as _sbox
+
+                    _rect_local = _sbox(-ox, -oy, part.length_x - ox, part.width_y - oy)
+                    if _pp.distance(_rect_local.boundary) <= 1e-6:
+                        _keep_mat = _rect_local.difference(_pp)
+                        _edge_open = _rect_local.difference(
+                            _keep_mat.buffer(tool_r, join_style="round", quad_segs=16)
+                        )
+                        _cr = _cr.union(_edge_open)
                 if _cr.geom_type == "MultiPolygon":
                     _cr = max(_cr.geoms, key=lambda g: g.area)
                 if not _cr.is_empty:
