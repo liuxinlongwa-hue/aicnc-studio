@@ -14,7 +14,8 @@ export type FeatureType =
   | 'surface_finish'
   | 'surface_waterline'
   | 'surface_rough'
-  | 'shell';
+  | 'shell'
+  | 'revolve';
 export type SketchEntityKind = 'centerline' | 'line' | 'arc' | 'rect' | 'circle' | 'slot' | 'polygon';
 export type HoleStrategy = 'auto' | 'peck_drill' | 'helical_bore';
 export type CutDirection = 'auto' | 'climb' | 'conventional';
@@ -66,6 +67,10 @@ export interface FeatureItem {
   cut_direction?: CutDirection;
   slot_strategy?: SlotStrategy;
   pocket_strategy?: "ring" | "adaptive" | null;
+  revolve_op?: 'add' | 'cut' | null;
+  revolve_axis?: 'x' | 'y' | null;
+  revolve_axis_pos?: number | null;
+  revolve_angle?: number | null;
   anti_witness_mark?: boolean;
   spring_pass?: boolean;
   use_cutter_comp?: boolean;

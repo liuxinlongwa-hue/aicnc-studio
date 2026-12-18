@@ -241,6 +241,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
 
   // 拉伸参数
   const [extrudeDepth, setExtrudeDepth] = useState<number>(8);
+  const [revolveAxisX, setRevolveAxisX] = useState<number>(() => Math.round(part.length_x / 2));
   const [extrudeThrough, setExtrudeThrough] = useState<boolean>(false);
   const [extrudeBossHeight, setExtrudeBossHeight] = useState<number>(5);
   const [extrudeBodyThickness, setExtrudeBodyThickness] = useState<number>(() => part.thickness_z || 20);
@@ -1172,6 +1173,65 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
     if (autoExitOnExtrude) onExitSketch();
   };
 
+
+  // 旋转 360°：选中的闭合轮廓绕竖直轴（X = revolveAxisX）转一圈 → revolve 特征（建模用）
+  const handleRevolveSelected = (ent: SketchEntity, mode: 'add' | 'cut') => {
+    const pts: number[][] | null = (() => {
+      if (ent.kind === 'polygon' && ent.points && ent.points.length >= 3) return ent.points.map((q) => [q[0], q[1]]);
+      if (ent.kind === 'rect' && ent.cx != null && ent.cy != null && ent.width && ent.height)
+        return rectToPolygonPoints(ent.cx, ent.cy, ent.width, ent.height);
+      if (ent.kind === 'circle' && ent.cx != null && ent.cy != null && ent.diameter) {
+        const rr = ent.diameter / 2;
+        return Array.from({ length: 48 }, (_, i) => {
+          const a = (2 * Math.PI * i) / 48;
+          return [ent.cx! + rr * Math.cos(a), ent.cy! + rr * Math.sin(a)];
+        });
+      }
+      if ((ent.kind === 'line' || ent.kind === 'arc') && selectedClosedLoop)
+        return selectedClosedLoop.points.map((q) => [q[0], q[1]]);
+      return null;
+    })();
+    if (!pts || pts.length < 3) {
+      showToast('请选中一个闭合草图轮廓（多边形/矩形/圆/线弧闭环）再旋转');
+      return;
+    }
+    const axis = Math.max(1, Math.min(part.length_x - 1, revolveAxisX));
+    const sides = pts.map((q) => q[0] - axis);
+    if (sides.some((v) => v > 1e-6) && sides.some((v) => v < -1e-6)) {
+      showToast('轮廓跨过旋转轴：请把轴 X 调到轮廓外侧');
+      return;
+    }
+    if (sides.every((v) => Math.abs(v) < 1e-6)) {
+      showToast('轮廓全在旋转轴上，旋转不出东西');
+      return;
+    }
+    const xs = pts.map((q) => q[0]);
+    const ys = pts.map((q) => q[1]);
+    const feat: FeatureItem = {
+      id: `f_rev_${Date.now().toString().slice(-5)}`,
+      name: `旋转${mode === 'add' ? '凸台' : '切除'}（绕轴 X=${axis}）`,
+      type: 'revolve',
+      x: round2((Math.min(...xs) + Math.max(...xs)) / 2),
+      y: round2((Math.min(...ys) + Math.max(...ys)) / 2),
+      depth: 0,
+      through: false,
+      corner_radius: 0,
+      hole_strategy: 'auto',
+      wall_finish_allowance: 0,
+      floor_finish_allowance: 0,
+      chamfer: 0,
+      enabled: true,
+      polygon_points: pts.map((q) => [round2(q[0]), round2(q[1])]),
+      revolve_op: mode,
+      revolve_axis: 'y',
+      revolve_axis_pos: axis,
+      revolve_angle: 360,
+      notes: '2D 剖面绕竖直轴旋转 360°（建模特征，3 轴刀路不生成）',
+    };
+    onChangePart({ ...part, has_body: true, features: [...part.features, feat] });
+    showToast(`已生成旋转${mode === 'add' ? '凸台' : '切除'}（轴 X=${axis}）`);
+    if (autoExitOnExtrude) onExitSketch();
+  };
   // 将闭合草图（矩形 / 圆 / 槽 / 多边形 / 圆弧或线弧闭环）直接「拉伸为零件 3D 实体 + CNC 毛坯」
   const handleExtrudeBaseBody = (entityOverride?: SketchEntity) => {
     const target = entityOverride ?? selectedEntity;
@@ -4238,6 +4298,38 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                     侧面草图只支持向内「拉伸切除」（凹）；侧面凸台已停用。
                   </div>
                 )}
+                <div className="pt-1.5 border-t border-slate-200 space-y-1">
+                  <div className="flex items-center gap-1 text-[10.5px] text-slate-600">
+                    <span>旋转 360° · 竖直轴 X =</span>
+                    <input
+                      type="number"
+                      step={1}
+                      value={revolveAxisX}
+                      onChange={(e) => setRevolveAxisX(Number(e.target.value) || 0)}
+                      className="w-16 h-6 px-1.5 rounded border border-slate-300 num-mono text-[11px]"
+                    />
+                    <span>mm</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleRevolveSelected(selectedEntity, 'cut')}
+                      className="h-7 rounded bg-[#0f766e] hover:bg-[#115e59] text-white text-[11px] font-medium"
+                    >
+                      旋转切除
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRevolveSelected(selectedEntity, 'add')}
+                      className="h-7 rounded bg-[#b45309] hover:bg-[#92400e] text-white text-[11px] font-medium"
+                    >
+                      旋转凸台
+                    </button>
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    闭合轮廓绕竖直轴转一圈 → 环状 3D 体（建模特征，3 轴刀路不生成）
+                  </div>
+                </div>
                 {!hasExistingBody && (selectedEntity.kind === 'rect' ||
                   selectedEntity.kind === 'circle' ||
                   selectedEntity.kind === 'polygon' ||

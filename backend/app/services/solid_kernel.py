@@ -159,6 +159,40 @@ def build_solid(part: PartModel):
                 ax = gp_Ax2(gp_Pnt(f.x, f.y, -dep), gp_Dir(0.0, 0.0, 1.0))
                 cyl = BRepPrimAPI_MakeCylinder(ax, f.diameter / 2.0, dep + 1.0).Shape()
                 solid = BRepAlgoAPI_Cut(solid, cyl).Shape()
+            elif f.type == "revolve" and f.polygon_points and len(f.polygon_points) >= 3:
+                # 旋转特征：2D 剖面 polygon_points（XY 平面）绕一条在 XY 平面里的轴旋转 360°
+                try:
+                    from OCP.BRepPrimAPI import BRepPrimAPI_MakeRevol
+                    from OCP.gp import gp_Ax1
+
+                    _rdir = "x" if f.revolve_axis == "x" else "y"
+                    _rpos = float(f.revolve_axis_pos) if f.revolve_axis_pos is not None else None
+                    if _rpos is not None:
+                        _rp = [(float(q[0]), float(q[1])) for q in f.polygon_points]
+                        _sides = []
+                        for _qx, _qy in _rp:
+                            _sides.append((_qx - _rpos) if _rdir == "y" else (_qy - _rpos))
+                        _pos = any(v > 1e-6 for v in _sides)
+                        _neg = any(v < -1e-6 for v in _sides)
+                        if _pos and _neg:
+                            raise ValueError("剖面跨过旋转轴")
+                        if not _pos and not _neg:
+                            raise ValueError("剖面全部在旋转轴上")
+                        _axo = gp_Pnt(_rpos, 0.0, 0.0) if _rdir == "y" else gp_Pnt(0.0, _rpos, 0.0)
+                        _axd = gp_Dir(0.0, 1.0, 0.0) if _rdir == "y" else gp_Dir(1.0, 0.0, 0.0)
+                        _poly = BRepBuilderAPI_MakePolygon()
+                        for _qx, _qy in _rp:
+                            _poly.Add(gp_Pnt(_qx, _qy, 0.0))
+                        _poly.Close()
+                        _face = BRepBuilderAPI_MakeFace(_poly.Wire()).Face()
+                        _ang = math.radians(float(f.revolve_angle or 360.0))
+                        _rev = BRepPrimAPI_MakeRevol(_face, gp_Ax1(_axo, _axd), _ang).Shape()
+                        if f.revolve_op == "cut":
+                            solid = BRepAlgoAPI_Cut(solid, _rev).Shape()
+                        else:
+                            solid = BRepAlgoAPI_Fuse(solid, _rev).Shape()
+                except Exception:
+                    pass
             elif f.type == "shell" and f.depth > 0.2:
                 # 顶面开口等壁厚抽壳（OpenCASCADE MakeThickSolid）
                 try:

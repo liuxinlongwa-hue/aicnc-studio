@@ -19,6 +19,7 @@ FeatureType = Literal[
     "surface_waterline",
     "surface_rough",
     "shell",
+    "revolve",
 ]
 SketchEntityKind = Literal["centerline", "line", "arc", "rect", "circle", "slot", "polygon"]
 HoleStrategy = Literal["auto", "peck_drill", "helical_bore"]
@@ -83,6 +84,11 @@ class FeatureItem(BaseModel):
     slot_strategy: SlotStrategy = "auto"
     # 型腔开粗策略：ring（常规轮廓环切）/ adaptive（自适应摆线清腔：小切宽、恒定负荷）
     pocket_strategy: Literal["ring", "adaptive"] = "ring"
+    # 旋转特征（revolve）：polygon_points 剖面绕竖直轴（x = revolve_axis_pos）旋转 360°
+    revolve_op: Optional[Literal["add", "cut"]] = None
+    revolve_axis: Optional[Literal["x", "y"]] = None
+    revolve_axis_pos: Optional[float] = None
+    revolve_angle: Optional[float] = None
     # 降低接刀纹工艺开关：全刃侧铣精修 + 圆弧切入切出 + 弹簧光刀
     anti_witness_mark: bool = True
     spring_pass: bool = False

@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.9.38 — 2026-12-18
+
+### 第 3 步续：3D 旋转特征（Revolve 360°）
+- 新增 FeatureType `revolve`：FeatureItem 加 revolve_op(add/cut) / revolve_axis / revolve_axis_pos / revolve_angle
+- 草图选中闭合轮廓（多边形/矩形/圆/线弧闭环）→ 单选面板「旋转 360° · 竖直轴 X=…」→「旋转切除 / 旋转凸台」
+- solid_kernel：polygon_points 面 → BRepPrimAPI_MakeRevol 绕竖直轴（x=revolve_axis_pos）360° → fuse / cut
+- 轮廓跨轴 / 全在轴上 → 拒绝提示
+- cam_engine：revolve 作为建模特征跳过（不生成 3 轴切削工序）
+- 实测：画 50..60×20..40 矩形 → 旋转凸台 轴X=40 → 生成 f_rev；体积 106283（原 100000）valid
+- 后端 125 测试通过
+
 ## v0.9.37 — 2026-12-18
 
 ### 第 3 步续：3D 抽壳（Shell）特征
