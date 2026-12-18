@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.9.73 — 2026-12-18
+
+### 修：AI 参数优化 500 NameError（v0.9.66 引入）
+- `optimize_cutting_params_with_ai` 的上下文里引用了不存在的 `tools`（该函数没有此参数）→ NameError → 端点 500
+- 修：tools 改用 valid_ops 派生（tool_number/tool_name/tool_diameter/flute_length/stickout/shank_diameter）
+- 新增 test_ai_optimize_endpoint.py：mock LLM 调 /api/ai/optimize-params 必须 200
+- Playwright 实测：点「AI 一键推荐合理进给」→ 200 → 「已直接应用 1 道保守参数」，console errors 空
+- 扫描 onClick/onChange 直传的带参 handler：0 处；symtable undefined-name 检查：0 个
+
 ## v0.9.72 — 2026-12-18
 
 ### 修：AI「一键推荐合理进给」报 Converting circular structure to JSON

@@ -3009,11 +3009,10 @@ async def optimize_cutting_params_with_ai(
                 for o in valid_ops
             ],
             "tools": [
-                {"t": t.t_number, "name": t.name, "type": t.type, "diameter": t.diameter,
-                 "flutes": t.flutes, "flute_length": t.flute_length, "stickout": t.stickout,
-                 "shank_diameter": t.shank_diameter, "corner_radius": t.corner_radius,
-                 "coating": t.coating, "material": t.material}
-                for t in tools if t.enabled
+                {"t": o.tool_number, "name": o.tool_name, "diameter": o.tool_diameter,
+                 "flute_length": o.flute_length, "stickout": o.stickout,
+                 "shank_diameter": o.shank_diameter}
+                for o in {o.tool_number: o for o in valid_ops}.values()
             ],
             "total_estimated_seconds": round(sum(o.estimated_seconds for o in valid_ops), 1),
         }
