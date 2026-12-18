@@ -236,6 +236,8 @@ interface Viewport3DProps {
   onJumpToStock?: () => void;
   // 统一建模内核（OpenCASCADE B-Rep 三角化）—— 叠加显示用于核对
   kernelMesh?: SolidKernelMesh | null;
+  // AI 操作特效：token 变化 → 「盖房子」生长动画 + AI 光标浮层
+  aiFx?: { token: number; kind: 'build' | 'op' | 'clear' } | null;
 }
 
 type ViewDirection = 'iso' | 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right';
@@ -494,6 +496,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   onRestoreStock,
   onJumpToStock,
   kernelMesh = null,
+  aiFx = null,
 }) => {
   // 仿真进度走外部 store：只有本组件/Step4 订阅，播放时不再让整个 App 每帧重渲染
   const simProgress = useSimProgress();
@@ -571,6 +574,9 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const [simAuditMode, setSimAuditMode] = useState(false);
   const [simAuditResult, setSimAuditResult] = useState<DeviationAuditResult | null>(null);
   const [showKernelMesh, setShowKernelMesh] = useState(false);
+  const [aiFxLabel, setAiFxLabel] = useState<string | null>(null);
+  const aiFxTimerRef = useRef<number | null>(null);
+  const buildAnimRef = useRef<{ t: number; kind: string } | null>(null);
   const [simToolCollision, setSimToolCollision] = useState<string | null>(null);
   const simToolCollisionRef = useRef<string | null>(null);
   const [multiSelectMode, setMultiSelectMode] = useState(false);
@@ -1791,6 +1797,25 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         dirty = true;
       }
 
+      if (buildAnimRef.current) {
+        const ba = buildAnimRef.current;
+        ba.t = Math.min(1, ba.t + 0.045);
+        const be = 1 - Math.pow(1 - ba.t, 3);
+        const pg = partGroupRef.current;
+        if (pg) {
+          pg.scale.y = Math.max(0.01, be);
+          pg.position.y = -stateRef.current.part.thickness_z * (1 - be);
+        }
+        if (ba.t >= 1) {
+          if (pg) {
+            pg.scale.y = 1;
+            pg.position.y = 0;
+          }
+          buildAnimRef.current = null;
+        }
+        dirty = true;
+      }
+
       controls.update();
 
       if (
@@ -1908,6 +1933,19 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   useEffect(() => {
     if (!kernelMesh) setShowKernelMesh(false);
   }, [kernelMesh]);
+
+
+  // AI 操作特效：收到新的 aiFx token → 启动「盖房子」生长动画（partGroup 自下而上长出来）
+  useEffect(() => {
+    if (!aiFx?.token) return;
+    buildAnimRef.current = { t: 0, kind: aiFx.kind };
+    needsRenderRef.current = true;
+    setAiFxLabel(
+      aiFx.kind === 'build' ? '✨ AI 正在搭建模型…' : aiFx.kind === 'clear' ? '🧹 已清空实体与毛坯' : '⚡ AI 正在修改模型…',
+    );
+    if (aiFxTimerRef.current) window.clearTimeout(aiFxTimerRef.current);
+    aiFxTimerRef.current = window.setTimeout(() => setAiFxLabel(null), 2200);
+  }, [aiFx?.token]);
 
   // 重建 3D 金属零件与可拾取特征（含雕刻预览）
   useEffect(() => {
@@ -4715,6 +4753,15 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   return (
     <div id="tour-viewport" className="relative flex-1 h-full overflow-hidden cad-viewport-bg">
       <div ref={mountRef} className="w-full h-full" />
+
+      {/* AI 操作特效浮层：光标 + 正在搭建提示 */}
+      {aiFxLabel && (
+        <div className="ai-fx-toast pointer-events-none absolute top-16 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-sky-300 bg-white/95 px-3 py-1.5 text-[11px] font-semibold text-sky-800 shadow-lg">
+          <span className="ai-fx-cursor text-sm leading-none">👆</span>
+          <Sparkles className="w-3.5 h-3.5 text-sky-500" />
+          {aiFxLabel}
+        </div>
+      )}
 
       {/* 左上角：Fusion 360 风格单行紧凑视口工具栏 */}
       <div className="absolute top-2.5 left-2.5 right-28 flex flex-wrap items-center gap-1 z-10 pointer-events-none">

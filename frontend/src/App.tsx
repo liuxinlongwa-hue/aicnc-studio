@@ -287,6 +287,8 @@ export default function App() {
   const [customGcode, setCustomGcode] = useState<CustomGCode>(() => initialSaved?.customGcode ?? {});
   const [solidKernel, setSolidKernel] = useState<SolidMeshResponse | null>(null);
   const [solidKernelBusy, setSolidKernelBusy] = useState(false);
+  // AI 操作特效：token 变化触发 3D 「盖房子」生长动画 + AI 光标浮层
+  const [aiFx, setAiFx] = useState<{ token: number; kind: 'build' | 'op' | 'clear' } | null>(null);
 
   const [plan, setPlan] = useState<PlanResponse | null>(null);
   const [planLoading, setPlanLoading] = useState(false);
@@ -942,6 +944,35 @@ export default function App() {
     }), '切换精料无毛坯');
   }, [updatePartWithHistory]);
 
+  // 「整体清空成全空文档」：删除实体、毛坯、草图、基准面、夹具等，保留当前尺寸设置
+  const handleClearAll = useCallback(() => {
+    updatePartWithHistory((prev) => ({
+      ...prev,
+      has_body: false,
+      has_stock: false,
+      custom_mesh_positions: null,
+      features: [],
+      sketch_entities: [],
+      datum_planes: [],
+      fixtures: [],
+      edge_fillet: 0,
+      edge_chamfer: 0,
+      top_fillet: 0,
+      corner_fillets: {},
+      edge_chamfers: {},
+      top_edge_fillets: {},
+      sketch_dimensions: [],
+    }), '清空全部实体与毛坯（空白建模环境）');
+    setSelectedFeatureIds([]);
+    setSelectedGeomRefs([]);
+    setOverrides([]);
+    setAiReviewResult(null);
+    setAiReviewApplied(false);
+    setAiParamResult(null);
+    setAiFx({ token: Date.now(), kind: 'clear' });
+    showGlobalToast('已清空全部实体与毛坯 — 现在是空白建模环境');
+  }, [updatePartWithHistory, showGlobalToast]);
+
   const handleDeleteBody = useCallback(() => {
     updatePartWithHistory(
       (prev) => ({
@@ -1439,6 +1470,7 @@ export default function App() {
       );
     }
     setAiReviewApplied(true);
+    setAiFx({ token: Date.now(), kind: 'op' });
     showGlobalToast(`已生效：${compact}`);
   };
 
@@ -2115,6 +2147,7 @@ export default function App() {
             onRestoreStock={handleRestoreStock}
             onJumpToStock={() => handleSelectTab(2)}
             kernelMesh={solidKernel?.mesh ?? null}
+            aiFx={aiFx}
           />
 
           {/* Fusion 360 风格 2D 参数化草图画板覆盖层（仅在建模阶段点击「2D 草图绘制」或选中某面「在此面新建 2D 草图」开启） */}
@@ -2431,6 +2464,7 @@ export default function App() {
                 onChangePart={(next, label) => {
                   updatePartWithHistory(next, label || '更新零件模型');
                   setOverrides([]);
+                  if ((label || '').startsWith('AI')) setAiFx({ token: Date.now(), kind: 'build' });
                 }}
                 onSelectFeature={(fid) => handleToggleFeature(fid, false)}
                 onOpenSketch={handleRequestSketchEntry}
@@ -2439,6 +2473,8 @@ export default function App() {
                 solidKernelBusy={solidKernelBusy}
                 onRunSolidKernel={runSolidKernelCheck}
                 onOpenDatumPlaneSketch={handleOpenDatumPlaneSketch}
+                onClearAll={handleClearAll}
+                onDeleteStock={handleDeleteStock}
               />
             )}
             {currentStep === 2 && (

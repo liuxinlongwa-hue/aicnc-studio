@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.9.41 — 2026-12-18
+
+### 修 bug：AI 说「已清空」但工件还在
+- 根因：AI 建模路径把 has_body 硬编码 True，且 features 为空时会自动补 top_face → 清空后的 part 又被当成有实体
+- 前端 Step1 AI 加确定性意图快车道：「整体清空 / 清空全部 / 全空文档…」→ 直接 handleClearAll（has_body=false、has_stock=false、features/sketch/datum/fixtures 全清、保留尺寸；可撤销）
+- 后端 build_part_from_prompt 同样加确定性清空分支（直接返回 has_body=false 的空白 part）
+- 后端尊重 raw_p 的 has_body：has_body=false 时不再自动补 top_face
+- 「只删毛坯 / 不要毛坯」→ 直接走 handleDeleteStock
+
+### AI 能力（不靠 LLM 也能操作）
+- 高频工艺快车道：型腔自适应开粗 / 改回环切 / M3~M12 螺纹 / 抽壳 Nmm
+- AI system prompt 补上 pocket_strategy(adaptive)、shell/revolve/sweep/loft 建模特征字段、清空语义
+
+### AI 操作特效（魔法感）
+- 3D 视口：AI 建模完成后 partGroup 自下而上生长（z 从 -thickness 到 0，ease）
+- 顶部浮层：👆 ✨ AI 正在搭建模型…（2.2s 淡出）
+- AI 审查改补丁 → ⚡ AI 正在修改模型…；清空 → 🧹 已清空实体与毛坯
+- 新增 CSS keyframes ai-fx-pop / ai-fx-cursor
+
+- 后端 129 测试 / 前端 48 测试通过
+
 ## v0.9.40 — 2026-12-18
 
 ### 第 3 步收尾：3D 放样特征（Loft）

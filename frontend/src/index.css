@@ -172,3 +172,19 @@ dialog::backdrop {
   transform-origin: 50% 38%;
   background: #f2f5fa;
 }
+
+/* AI 操作特效：浮层弹出 + 光标跳动 */
+@keyframes ai-fx-pop {
+  0% { opacity: 0; transform: translate(-50%, 10px) scale(0.92); }
+  12% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  78% { opacity: 1; }
+  100% { opacity: 0; transform: translate(-50%, -8px) scale(0.98); }
+}
+@keyframes ai-fx-cursor {
+  0% { transform: translate(-14px, 14px) rotate(-18deg); opacity: 0; }
+  20% { transform: translate(0, 0) rotate(0deg); opacity: 1; }
+  60% { transform: translate(0, 0) scale(1.15); }
+  100% { transform: translate(0, 0) scale(1); opacity: 1; }
+}
+.ai-fx-toast { animation: ai-fx-pop 2.2s ease-out forwards; }
+.ai-fx-cursor { display: inline-block; animation: ai-fx-cursor 0.6s ease-out both; }

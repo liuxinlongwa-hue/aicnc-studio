@@ -1798,6 +1798,34 @@ async def build_part_from_prompt(
     核心功能：用大白话直接 AI 精确建模（支持从零形容毛坯/飞面/钻孔/R角/螺旋镗孔/外轮廓/刻字，也支持多轮记忆、相对修改、歧义主动询问选项与撤销/重做）。
     优先调用 DeepSeek deepseek-flash（官方 json_object 模式），不可用时自动走离线中文自然语言几何解析兜底。
     """
+    # 0. 「整体清空 / 空白文档」确定性处理：LLM 曾出现说已清空但 part.has_body 仍是 True 的情况
+    _clear_words = ("整体清空", "全部清空", "清空全部", "清空一切", "清空所有", "全空", "清空文档", "清空整个", "全部删除", "删除全部", "删光", "全删", "删空")
+    if any(k in (prompt or "") for k in _clear_words):
+        _base = (current_part if current_part is not None else DEFAULT_BLANK_PART).model_copy(deep=True)
+        _cleared = _base.model_copy(
+            update={
+                "has_body": False,
+                "has_stock": False,
+                "custom_mesh_positions": None,
+                "features": [],
+                "sketch_entities": [],
+                "datum_planes": [],
+                "fixtures": [],
+                "edge_fillet": 0.0,
+                "edge_chamfer": 0.0,
+                "top_fillet": 0.0,
+                "corner_fillets": {},
+                "edge_chamfers": {},
+                "top_edge_fillets": {},
+            }
+        )
+        return TextToCADResponse(
+            used_live_ai=False,
+            provider_label="确定性清空",
+            part=_cleared,
+            summary="已清空零件实体与毛坯，恢复空白建模环境",
+            parsed_steps=["已删除全部特征 / 草图 / 基准面", "毛坯与实体均已清空"],
+        )
     # 0. 先做工程歧义快检：遇到典型歧义（如多孔“边缘距离”基准不清）直接给出可点击选项，绝不盲目瞎改模型
     quick_clarify = _detect_prompt_ambiguity(prompt, current_part)
     if quick_clarify is not None:
@@ -1845,6 +1873,10 @@ async def build_part_from_prompt(
             "     • `set_part_dimensions`: `{\"op\":\"set_part_dimensions\",\"length_x\":120,\"width_y\":80,\"thickness_z\":20,\"material_id\":\"al_6061\"}`\n"
             "     • `duplicate_feature` / `array_feature` / `mirror_feature`: 复制、线性阵列、镜像已有特征；例：{\"op\":\"array_feature\",\"feature_id\":\"...\",\"count\":3,\"spacing\":20,\"angle_deg\":0}。\n"
             "   - 若为全新建件（无 current_part 或用户明确重做整块毛坯），除常规 `part.features` 外，也可在 `part.parametric_specs` 放入上述 `spec` 数组，系统内核会自动编译为精确几何。\n"
+            "【扩展能力（可直接使用）】：\n"
+            "   • 型腔开粗：在 pocket feature 上加 \"pocket_strategy\": \"adaptive\"（自适应摆线小切宽）或 \"ring\"（默认常规环切）。\n"
+            "   • 3D 建模特征（只改实体，3 轴不生成刀路）：shell 抽壳（depth=壁厚）、revolve 旋转（polygon_points 剖面 + revolve_op add|cut + revolve_axis \"y\" + revolve_axis_pos 轴X + revolve_angle 360）、sweep 扫掠圆管（sweep_path + sweep_diameter + sweep_op add|cut）、loft 放样（loft_sections + loft_height + loft_op add|cut）。\n"
+            "   • 清空：用户说「清空全部 / 空白文档」时，返回的 part 必须 has_body=false、has_stock=false、features=[]、sketch_entities=[]、datum_planes=[]，绝不能还留 top_face 或旧实体。\n"
             "支持的 part_shape: rectangular | circular | l_shaped | clamp_profile | freeform（若为 freeform 必须给闭合 outline_points [[x,y],...]）。\n"
             "支持的 material_id: a3_steel(A3/Q235碳钢) | steel_45(45号钢) | ss_304(304不锈钢) | cast_iron(HT250灰铸铁) | al_6061(6061铝) | al_7075(7075航空铝) | brass_h59(H59黄铜) | pom(POM赛钢) | acrylic(亚克力/PMMA) | wood_hard(硬木/实木) | wood_mdf(MDF密度板/胶合板)。\n"
             "支持的 stock_shape: rectangular | cylindrical | l_shaped | irregular_cast。\n"
@@ -2091,7 +2123,8 @@ async def build_part_from_prompt(
                         )
                     )
 
-                if not feats:
+                has_body_val = bool(raw_p.get("has_body", True))
+                if not feats and has_body_val:
                     feats.append(FeatureItem(id="f_top", name="顶面飞面", type="top_face", x=lx / 2.0, y=ly / 2.0, length=lx, width=ly, depth=max(0.5, top_al)))
 
                 has_stock_val = (
@@ -2103,7 +2136,7 @@ async def build_part_from_prompt(
                     id=current_part.id if current_part is not None else f"ai_cad_{abs(hash(prompt + str(time.time()))) % 100000}",
                     name=str(raw_p.get("name") or (current_part.name if current_part is not None else "AI 大白话建模零件")),
                     source=current_part.source if current_part is not None else "preset",
-                    has_body=True,
+                    has_body=has_body_val,
                     has_stock=has_stock_val,
                     part_shape=p_shape,  # type: ignore[arg-type]
                     outline_points=outline,

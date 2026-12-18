@@ -62,6 +62,8 @@ interface Step1ImportProps {
   solidKernelBusy?: boolean;
   onRunSolidKernel?: () => void;
   onOpenDatumPlaneSketch?: (dp: DatumPlane) => void;
+  onClearAll?: () => void;
+  onDeleteStock?: () => void;
 }
 
 type Step1Tab = 'prompt' | 'engrave' | 'import';
@@ -132,6 +134,8 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
   solidKernelBusy = false,
   onRunSolidKernel,
   onOpenDatumPlaneSketch,
+  onClearAll,
+  onDeleteStock,
 }) => {
   const imgInputRef = useRef<HTMLInputElement | null>(null);
   const cadInputRef = useRef<HTMLInputElement | null>(null);
@@ -256,9 +260,96 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
       }
     }
 
+    // 1.6 高频工艺指令（本地快车道，不依赖 LLM 是否认识这些新能力）
+    {
+      const finishFast = (nextPart: PartModel, label: string, reply: string) => {
+        onAppendAIMessage?.({ role: 'user', text: displayUserText || text, channel: 'model' });
+        onChangePart(nextPart, label);
+        onAppendAIMessage?.({ role: 'assistant', text: reply, channel: 'model' });
+        setPromptText('');
+        inFlightPromptRef.current = false;
+      };
+      const std = part.features.filter((f) => f.type === 'pocket');
+      if (/自适应/.test(text) && /(开粗|型腔|摆线|清腔|粗加工)/.test(text) && std.length > 0) {
+        finishFast(
+          { ...part, features: part.features.map((f) => (f.type === 'pocket' ? { ...f, pocket_strategy: 'adaptive' } : f)) },
+          'AI：型腔改自适应摆线开粗',
+          `已把 ${std.length} 个型腔改为自适应摆线开粗（小切宽）`,
+        );
+        return;
+      }
+      if (/(常规环切|改回.*环切|取消自适应)/.test(text) && std.length > 0) {
+        finishFast(
+          { ...part, features: part.features.map((f) => (f.type === 'pocket' ? { ...f, pocket_strategy: 'ring' } : f)) },
+          'AI：型腔改回常规环切',
+          `已把 ${std.length} 个型腔改回常规环切`,
+        );
+        return;
+      }
+      const mThread = text.match(/M\s*(\d+(?:\.\d+)?)/i);
+      if (mThread && /(螺纹|攻丝|牙孔)/.test(text)) {
+        const spec = `M${mThread[1]}`;
+        const DRILL: Record<string, number> = { M3: 2.5, M4: 3.3, M5: 4.2, M6: 5.0, M8: 6.8, M10: 8.5, M12: 10.2 };
+        const drill = DRILL[spec];
+        const holes = part.features.filter((f) => f.type === 'hole');
+        if (drill && holes.length > 0) {
+          finishFast(
+            { ...part, features: part.features.map((f) => (f.type === 'hole' ? { ...f, thread_spec: spec, diameter: drill } : f)) },
+            `AI：孔加 ${spec} 螺纹（底孔 Ø${drill}）`,
+            `已给 ${holes.length} 个孔加 ${spec} 螺纹（底孔 Ø${drill}），自动生成攻丝/螺纹铣工序`,
+          );
+          return;
+        }
+      }
+      const mShell = text.match(/抽壳[^0-9]{0,4}(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:mm|毫米)?\s*抽壳/);
+      if (/抽壳/.test(text) && mShell) {
+        const hv = Number(mShell[1] ?? mShell[2]);
+        const maxShell = Math.max(0.5, Math.min(part.length_x, part.width_y) / 2 - 0.5);
+        const val = Math.max(0.5, Math.min(maxShell, hv));
+        const others = part.features.filter((f) => f.type !== 'shell');
+        const shellFeat: FeatureItem = {
+          id: 'f_shell',
+          name: `抽壳 壁厚${val}mm（顶面开口）`,
+          type: 'shell',
+          x: part.length_x / 2,
+          y: part.width_y / 2,
+          length: part.length_x,
+          width: part.width_y,
+          depth: val,
+          through: true,
+          corner_radius: 0,
+          hole_strategy: 'auto',
+          wall_finish_allowance: 0,
+          floor_finish_allowance: 0,
+          chamfer: 0,
+          enabled: true,
+          notes: '顶面开口等壁厚抽壳（AI 指令）',
+        };
+        finishFast({ ...part, has_body: true, features: [shellFeat, ...others] }, `AI：抽壳 壁厚 ${val}mm`, `已加抽壳 壁厚${val}mm（顶面开口）`);
+        return;
+      }
+    }
     inFlightPromptRef.current = true;
     if (clarifyMsgId) {
       setResolvedClarifyMap((prev) => ({ ...prev, [clarifyMsgId]: displayUserText || text }));
+    }
+
+    // 1.5 确定性「清空全部 / 只删毛坯」意图：不等 AI 复述（之前 LLM 说已清空但 part 仍 has_body=True）
+    if (onClearAll && /(整体清空|全部清空|清空全部|清空一切|清空所有|全空|清空文档|清空整个|全部删除|删除全部|删光|全删|删空|恢复空白|空白状态)/.test(text)) {
+      onAppendAIMessage?.({ role: 'user', text: displayUserText || text, channel: 'model' });
+      onClearAll();
+      onAppendAIMessage?.({ role: 'assistant', text: '已清空零件实体与毛坯，恢复空白建模环境', channel: 'model' });
+      setPromptText('');
+      inFlightPromptRef.current = false;
+      return;
+    }
+    if (onDeleteStock && /(只删毛坯|只删除毛坯|删除毛坯|去掉毛坯|不要毛坯|清空毛坯|仅删毛坯|删掉毛坯)/.test(text)) {
+      onAppendAIMessage?.({ role: 'user', text: displayUserText || text, channel: 'model' });
+      onDeleteStock();
+      onAppendAIMessage?.({ role: 'assistant', text: '已删除毛坯，保留成品尺寸（精料无毛坯）', channel: 'model' });
+      setPromptText('');
+      inFlightPromptRef.current = false;
+      return;
     }
     setBusy('prompt');
     if (!displayUserText) setPromptText('');
