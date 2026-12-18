@@ -1713,9 +1713,7 @@ export default function App() {
     setAiParamResult(null);
   };
 
-  const handleRequestAIOptimizeParams = async (partOverride?: PartModel) => {
-    const targetPart = partOverride ?? part;
-    if (!targetPart) return;
+  const runAIOptimizeParams = async (targetPart: PartModel) => {
     setAiParamLoading(true);
     try {
       const res = await optimizeParamsWithAI({
@@ -1737,6 +1735,13 @@ export default function App() {
     } finally {
       setAiParamLoading(false);
     }
+  };
+
+  // 注意：这个函数会被直接当作 onClick={...} 回调（React 会把 MouseEvent 传进来）
+  // → 不能带参数、不能把第一个参数当 part！（v0.9.69 曾经这么干 → JSON.stringify 循环引用报错）
+  const handleRequestAIOptimizeParams = async () => {
+    if (!part) return;
+    await runAIOptimizeParams(part);
   };
 
   const handleApplyAIOptimizeParams = (newOvs: OperationOverride[]) => {
@@ -2479,7 +2484,7 @@ export default function App() {
                 onDeleteStock={handleDeleteStock}
                 onAfterAiBuild={(nextPart) => {
                   if (aiConfig.api_key || aiConfig.provider === 'ollama') {
-                    void handleRequestAIOptimizeParams(nextPart);
+                    void runAIOptimizeParams(nextPart);
                   }
                 }}
               />

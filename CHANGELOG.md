@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.72 — 2026-12-18
+
+### 修：AI「一键推荐合理进给」报 Converting circular structure to JSON
+- 根因：v0.9.69 给 handleRequestAIOptimizeParams 加了可选 part 参数，但它被 onClick={...} 直接引用 → React 把 MouseEvent 传进来 → 被当成 part 塞进 JSON.stringify → 循环引用崩
+- 修：拆出 runAIOptimizeParams(targetPart: PartModel)；handleRequestAIOptimizeParams 改回无参 onClick 回调（内部用当前 part）
+- onAfterAiBuild 自动配参改调 runAIOptimizeParams(nextPart)
+- 扫描其余 onClick/onChange 直传的带参 handler：0 处同类隐患
+
 ## v0.9.71 — 2026-12-18
 
 ### 把建模三件套真正接进 AI（v0.9.70 只接了布尔）
