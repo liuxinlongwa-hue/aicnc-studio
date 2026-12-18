@@ -1960,6 +1960,31 @@ def _guard_rebuild_against_regression(old_part: PartModel, new_part: PartModel, 
     return new_part, notes
 
 
+# 不是「会生成 3D 实体」的特征：top_face 只是飞面工序，chamfer_edge / fillet_edge 只是边修饰；
+# 清空后残留的禁用占位特征（enabled=false）也不算本体。与前端 partBodyState.ts 的判定保持一致。
+_NON_BODY_FEATURE_TYPES = frozenset({"top_face", "chamfer_edge", "fillet_edge"})
+
+
+def _part_has_enabled_body_geometry(part: PartModel) -> bool:
+    """是否存在真正会生成 3D 实体的启用特征（清空后残留的禁用占位特征不算）。"""
+    return any(
+        f.enabled is not False and f.type not in _NON_BODY_FEATURE_TYPES
+        for f in part.features
+    )
+
+
+def _infer_has_body(part: PartModel) -> PartModel:
+    """清空（has_body=false）后 AI 建模/草图拉伸新增了启用几何特征 → 自动把本体标志补回 true。
+
+    根因：清空会把 has_body/has_stock 置 false；离线兜底增量分支直接 current_part.model_copy()，
+    新特征塞进 part.features 了但 has_body 还是 false；前端 Viewport3D 只在 has_body !== false 时
+    渲染实体 → 用户看到「空坐标系（待草图拉伸）」。这里做确定性兜底：只要有启用几何特征就必须有本体。
+    """
+    if part.has_body is False and _part_has_enabled_body_geometry(part):
+        part.has_body = True
+    return part
+
+
 def self_check_part_against_prompt(part: PartModel, prompt: str) -> list[str]:
     """AI 干完活自检：用户话里的数量 / 孔径 / 尺寸 / 方阵要求 vs 实际几何，返回不一致问题列表（空=通过）。"""
     issues: list[str] = []
@@ -2237,6 +2262,38 @@ async def build_part_from_prompt(
                 data = resp.json()
                 actual_model = data.get("model", model)
                 content_str = data["choices"][0]["message"].get("content") or ""
+                if not content_str.strip() and provider == "deepseek":
+                    # deepseek-flash 在 reasoning_effort=high 时可能把 max_tokens(4096) 全花在 reasoning_content 上
+                    # （finish_reason=length），content 为空 → _extract_json_block 抛异常 → 走离线兜底（用户看到「已按描述生成…」）。
+                    # 实测同一 prompt 降档 reasoning_effort=low 可正常返回 JSON → 自动降档重试 1 次，避免空 content 白跑离线。
+                    _low_payload = {
+                        **req_payload,
+                        "reasoning_effort": "low",
+                        # max_tokens 也放宽到 8192：low 仍可能返回 finish_reason=length 的截断 JSON
+                        "max_tokens": max(int(req_payload.get("max_tokens") or 0), 8192),
+                    }
+                    try:
+                        if on_delta is not None:
+                            _st2, _sc2, _meta2 = await _post_chat_completions_stream(
+                                base_url, api_key, _low_payload, on_delta
+                            )
+                            if _st2 == 200 and (_sc2 or "").strip():
+                                content_str = _sc2
+                                data = {"model": _meta2.get("model", model), "choices": [{"message": {"content": _sc2}}]}
+                                actual_model = data.get("model", model)
+                        else:
+                            _resp2 = await _post_chat_completions_with_retry(
+                                base_url, api_key, _low_payload, timeout_s=60.0, max_retries=2
+                            )
+                            if _resp2.status_code == 200:
+                                _data2 = _resp2.json()
+                                _content2 = _data2["choices"][0]["message"].get("content") or ""
+                                if _content2.strip():
+                                    content_str = _content2
+                                    data = _data2
+                                    actual_model = data.get("model", model)
+                    except Exception:
+                        pass
                 parsed = _extract_json_block(content_str)
                 _schema_probs = _ai_model_schema_problems(parsed)
                 if _schema_probs:
@@ -2428,6 +2485,8 @@ async def build_part_from_prompt(
                             parent_id=str(rf["parent_id"]).strip() if rf.get("parent_id") else None,
                             link_position=bool(rf.get("link_position", False)),
                             link_diameter=bool(rf.get("link_diameter", False)),
+                            # 尊重 AI 的启用/禁用意图（清空时 LLM 会保留 enabled=false 的禁用占位特征）
+                            enabled=bool(rf.get("enabled", True)),
                         )
                     )
 
@@ -2495,6 +2554,7 @@ async def build_part_from_prompt(
                 if current_part is not None:
                     part, guard_notes = _guard_rebuild_against_regression(current_part, part, prompt)
                     repair_notes = repair_notes + guard_notes
+                part = _infer_has_body(part)
                 parsed_steps = list(parsed.get("parsed_steps") or [f"共 {len(part.features)} 个特征"])[:3]
                 parsed_steps.extend([f"[校验] {n}" for n in (san_notes + repair_notes)])
                 return TextToCADResponse(
@@ -2566,6 +2626,7 @@ def _offline_text_to_cad(prompt: str, current_part: Optional[PartModel]) -> Text
                     tgt.diameter = round((tgt.diameter or 10.0) + float(delta_dia.group(1)), 2)
                 next_p, _ = _sanitize_ai_part(next_p)
                 next_p = _sync_sketches_with_features(next_p)
+                next_p = _infer_has_body(next_p)
                 return TextToCADResponse(
                     used_live_ai=False,
                     provider_label="离线自然语言解析引擎",
@@ -2773,6 +2834,7 @@ def _offline_text_to_cad(prompt: str, current_part: Optional[PartModel]) -> Text
         steps.extend(guard_notes)
     part, san_notes = _sanitize_ai_part(part)
     part = _sync_sketches_with_features(part)
+    part = _infer_has_body(part)
     steps.extend([f"[几何校验] {n}" for n in san_notes])
     return TextToCADResponse(
         used_live_ai=False,
@@ -3298,6 +3360,9 @@ def _execute_sketch_ops(
     edge_chamfer = part.edge_chamfer
     corner_fillets = dict(part.corner_fillets or {})
     edge_chamfers = dict(part.edge_chamfers or {})
+    part_shape = part.part_shape
+    outline_points = [list(pt) for pt in part.outline_points]
+    body_update: dict = {}
 
     actions: list[str] = []
     did_extrude = False
@@ -3710,9 +3775,38 @@ def _execute_sketch_ops(
             targets = resolve_source_entities(raw_op.get("source_ids"))
             if targets:
                 t0 = targets[0]
+                _body_done = False
                 if t0.kind in ("rect", "slot") and t0.width and t0.height:
                     lx, ly, lz = max(10.0, t0.width), max(10.0, t0.height), thick
                     edge_fillet = t0.corner_radius
+                    part_shape, outline_points = "rectangular", []
+                    body_update = {"part_shape": "rectangular", "outline_points": [], "stock_shape": "rectangular", "stock_diameter": None}
+                    _body_done = True
+                elif t0.kind == "circle" and t0.diameter:
+                    # 清空后空白草图：圆 → 圆形零件本体；之前只认 rect/slot，导致 has_body 仍是 false、3D 空坐标系
+                    d = max(10.0, float(t0.diameter))
+                    lx, ly, lz = d, d, thick
+                    edge_fillet = 0.0
+                    part_shape, outline_points = "circular", []
+                    body_update = {
+                        "part_shape": "circular", "outline_points": [], "stock_shape": "cylindrical",
+                        "stock_diameter": d, "stock_x": d, "stock_y": d, "stock_z": lz,
+                    }
+                    _body_done = True
+                elif t0.kind == "polygon" and t0.points and len(t0.points) >= 3:
+                    # 任意闭合多边形 → 自由异形本体（平移到左下角为 (0,0)，保持原轮廓）
+                    xs = [float(p[0]) for p in t0.points]
+                    ys = [float(p[1]) for p in t0.points]
+                    min_x, min_y = min(xs), min(ys)
+                    lx = max(5.0, round(max(xs) - min_x, 2))
+                    ly = max(5.0, round(max(ys) - min_y, 2))
+                    lz = thick
+                    edge_fillet = 0.0
+                    part_shape = "freeform"
+                    outline_points = [[round(float(p[0]) - min_x, 2), round(float(p[1]) - min_y, 2)] for p in t0.points]
+                    body_update = {"part_shape": "freeform", "outline_points": outline_points, "stock_shape": "rectangular", "stock_diameter": None}
+                    _body_done = True
+                if _body_done:
                     next_sk = [e for e in next_sk if e.id != t0.id]
                     has_body = True
                     has_stock = True
@@ -3797,6 +3891,8 @@ def _execute_sketch_ops(
             "features": next_ft,
         }
     )
+    if body_update:
+        updated = updated.model_copy(update=body_update)
     return updated, actions, did_extrude
 
 

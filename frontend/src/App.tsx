@@ -59,6 +59,7 @@ import { GlobalAIDialog } from './components/GlobalAIDialog';
 import { ToolLibraryDialog } from './components/ToolLibraryDialog';
 import { startOnboardingTour } from './components/OnboardingTour';
 import { syncSketchesWithFeatures } from './utils/sketchGeometry';
+import { inferHasBody } from './utils/partBodyState';
 import { assessPatchRisk } from './utils/aiGuard';
 import { applyPatchesToPart, formatPatchCompact } from './utils/applyPatches';
 import { buildArrayCopies, buildMirrorCopies, buildDuplicateCopies, buildCircularCopies, type ArrayCopyOptions } from './utils/featureArray';
@@ -148,6 +149,8 @@ function loadSavedWorkspace(): SavedWorkspace | null {
           sketch_entities: parsed.part.sketch_entities.filter((sk) => !sk.linked_feature_id || _fids.has(sk.linked_feature_id)),
         };
       }
+      // 旧存档自愈：清空后 AI 建模/草图拉伸漏置 has_body=true 的存档，重新载入时也自动补回
+      if (parsed.part) parsed.part = inferHasBody(parsed.part);
       return parsed;
     }
   } catch {
@@ -242,7 +245,8 @@ export default function App() {
       const cur = partRef.current;
       if (!cur) return;
       const rawNext = typeof updater === 'function' ? updater(cur) : updater;
-      const next = syncSketchesWithFeatures(rawNext);
+      // 清空后（has_body=false）的任何建模/草图拉伸结果：有启用实体特征就必须把 has_body 补回 true
+      const next = inferHasBody(syncSketchesWithFeatures(rawNext));
       if (next === cur) return;
       const snap: HistorySnapshot = { part: cur, label: actionLabel, timestamp: Date.now() };
       const nextHist = [...partHistoryRef.current.slice(-29), snap];
@@ -2003,7 +2007,7 @@ export default function App() {
         showGlobalToast('工程文件格式无效，未找到零件数据');
         return;
       }
-      setPart(data.part);
+      setPart(inferHasBody(data.part));
       setPartHistory([]);
       setPartRedoStack([]);
       if (Array.isArray(data.customMachines)) setCustomMachines(data.customMachines);

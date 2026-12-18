@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.114 — 2026-12-20
+
+### 清空后 AI 建模看不到 / 草图完成又没了 → has_body 没补回 true
+- 清空后 has_body=false；离线增量建模填了 features 但 has_body 仍 false → Viewport3D 不建实体；草图里看到轮廓是 sketch 参考线
+- 后端 _infer_has_body / 前端 inferHasBody：有启用实体特征 → has_body=true；接进增量/相对修改/live/updatePartWithHistory/存档自愈
+- 草图 AI extrude_body 支持 circle/polygon；deepseek reasoning 把 token 用完导致 content 空 → 降 reasoning_effort=low + max_tokens=8192 重试一次
+- 前端 107 tests，后端 185 OK
+
 ## v0.9.113 — 2026-12-20
 
 ### AI 聊天文字挤成一团 + 清空后网格不贴坐标系
