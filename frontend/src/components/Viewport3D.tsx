@@ -3056,7 +3056,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     const [bx, , bz] = toThree(lx / 2, ly / 2, 0);
 
     // 顶面拾取板：把孔/槽/型腔挖掉（ShapeGeometry holes），这样射线穿过孔口时不会误击顶面大板，而是真正命中孔壁
-    const makeFacePlateGeo = (sw: number, sh: number): THREE.BufferGeometry => {
+    const makeFacePlateGeo = (sw: number, sh: number, throughOnly = false): THREE.BufferGeometry => {
       const shape = new THREE.Shape();
       shape.moveTo(-sw / 2, -sh / 2);
       shape.lineTo(sw / 2, -sh / 2);
@@ -3065,6 +3065,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       shape.closePath();
       for (const f of part.features) {
         if (!f.enabled || f.sketch_plane_is_side) continue;
+        // 底面只挖通孔（盲孔底面应保持完整）
+        if (throughOnly && !(f.through || (f.depth ?? 0) >= lz - 0.2)) continue;
         const fx = f.x - lx / 2;
         const fy = f.y - ly / 2;
         if (f.type === 'hole' && f.diameter) {
@@ -3500,7 +3502,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
     for (const fd of faceDefs) {
       const isSel = selectedGeomIds.has(fd.ref.id);
-      const fGeo = fd.ref.id === 'face_top' ? makeFacePlateGeo(fd.w, fd.h) : new THREE.PlaneGeometry(fd.w, fd.h);
+      const fGeo =
+        fd.ref.id === 'face_top' ? makeFacePlateGeo(fd.w, fd.h)
+        : fd.ref.id === 'face_bottom' ? makeFacePlateGeo(fd.w, fd.h, true)
+        : new THREE.PlaneGeometry(fd.w, fd.h);
       const fMat = new THREE.MeshBasicMaterial({
         color: isSel ? '#2563eb' : '#06b6d4',
         transparent: true,
