@@ -168,3 +168,74 @@ export function buildCavityRimGeometry(
   if (indices.length === 0) return empty;
   return { positions, indices };
 }
+
+/**
+ * 会为「孔 / 型腔 / 槽」解析 liner 累加已切深度的工序类型。
+ * 漏掉一个（例如 slot_trochoidal）→ 该特征的 featCutDepth 恒为 0 →
+ * wall / rim / edgeRing 永远 visible=false → 顶口照旧露 dexel 阶梯锯齿。
+ */
+export const CAVITY_LINER_OP_TYPES: ReadonlySet<string> = new Set([
+  'helical_bore',
+  'peck_drill',
+  'pocket_adaptive',
+  'slot_mill',
+  'slot_trochoidal',
+]);
+
+/** computeLinerCutDepths 只需要刀路段 / 工序里的这几个字段（方便单测传轻量对象）。 */
+export interface LinerDepthSegment {
+  op_id: string;
+  kind: string;
+  z1: number;
+  z2: number;
+}
+export interface LinerDepthOp {
+  feature_id?: string | null;
+  op_type?: string | null;
+}
+
+/**
+ * 统计每个「有解析 liner 的特征」截至当前刀路段（segIdx, frac）的已切深度（mm）。
+ * Viewport3D 用 d > 0.25 决定 liner 是否显示/生长多深；这份深度只能来自真正切该特征的工序。
+ */
+export function computeLinerCutDepths(
+  segments: ReadonlyArray<LinerDepthSegment>,
+  opMap: { get(opId: string): LinerDepthOp | undefined },
+  segIdx: number,
+  frac: number,
+): Map<string, number> {
+  const featCutDepth = new Map<string, number>();
+  const end = Math.min(segIdx, segments.length - 1);
+  for (let i = 0; i <= end; i++) {
+    const s = segments[i];
+    if (s.kind === 'rapid') continue;
+    const sop = opMap.get(s.op_id);
+    if (!sop || !sop.feature_id || !sop.op_type) continue;
+    if (!CAVITY_LINER_OP_TYPES.has(sop.op_type)) continue;
+    const zEnd = i === segIdx ? s.z1 + (s.z2 - s.z1) * frac : s.z2;
+    const curMinZ = Math.min(s.z1, zEnd);
+    const dep = Math.max(0, -curMinZ);
+    if (dep > (featCutDepth.get(sop.feature_id) ?? 0)) {
+      featCutDepth.set(sop.feature_id, dep);
+    }
+  }
+  return featCutDepth;
+}
+
+/**
+ * 毛坯当前顶面高度（mm）。已做顶面飞面 → ≈0；只加槽/型腔、没做顶面飞面 →
+ * 顶面还停在 stock_top_allowance（默认 1mm）。解析 liner 的墙顶 / rim / edgeRing
+ * 必须贴住这个真实顶面：旧版固定 y=0 只对“已飞面”的件成立，没飞面时 rim 埋在
+ * 1mm 残料下面 → 顶口依然露 dexel 阶梯锯齿。
+ */
+export function currentTopSurfaceY(
+  zTop: ArrayLike<number>,
+  present: ArrayLike<number>,
+  eps = 0.01,
+): number {
+  let maxZ = 0;
+  for (let i = 0; i < zTop.length; i++) {
+    if (present[i] === 1 && zTop[i] > maxZ) maxZ = zTop[i];
+  }
+  return maxZ > eps ? maxZ : 0;
+}

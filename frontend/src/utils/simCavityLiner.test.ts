@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CAVITY_LINER_OP_TYPES,
   CAVITY_RIM_WIDTH,
   CAVITY_RIM_Y,
   buildCavityRimGeometry,
   cavityRimWorldBounds,
   clipCavityLinerContour,
+  computeLinerCutDepths,
+  currentTopSurfaceY,
   dedupeConsecutive,
   type XZPoint,
 } from './simCavityLiner';
@@ -185,5 +188,70 @@ describe('simCavityLiner：roundedRect 轮廓去重（槽端尖刺）', () => {
     expect(dedupeConsecutive([[0, 0], [1, 0], [1, 1], [0, 0]])).toEqual([[0, 0], [1, 0], [1, 1]]);
     // 正常轮廓原样返回
     expect(dedupeConsecutive([[0, 0], [2, 0], [2, 2], [0, 2]])).toHaveLength(4);
+  });
+});
+
+describe('simCavityLiner：槽 liner 可见性的切深统计（slot_trochoidal 白名单回归）', () => {
+  // 回归：v0.9.110 的 featCutDepth 白名单只有 helical_bore / peck_drill / pocket_adaptive / slot_mill，
+  // 漏了 slot_trochoidal → 槽的已切深度恒 0 → d>0.25 永不成立 → wall / rim / edgeRing 永远不显示，
+  // 顶口照旧露出 dexel aaRim 过渡带的阶梯锯齿。
+  it('slot_trochoidal 刀路必须计入该槽的已切深度（含摆线粗切与圆角精修）', () => {
+    expect(CAVITY_LINER_OP_TYPES.has('slot_trochoidal')).toBe(true);
+    const segs = [
+      { op_id: 'op_face', kind: 'cut', z1: 0, z2: 0 },
+      { op_id: 'op_slot', kind: 'plunge', z1: 2, z2: -1 },
+      { op_id: 'op_slot', kind: 'arc_ccw', z1: -1, z2: -1 },
+      { op_id: 'op_slot', kind: 'arc_ccw', z1: -4, z2: -4 },
+    ];
+    const opMap = new Map([
+      ['op_face', { feature_id: 'f_top', op_type: 'face_mill' }],
+      ['op_slot', { feature_id: 'f_slot', op_type: 'slot_trochoidal' }],
+    ]);
+    const d = computeLinerCutDepths(segs, opMap, segs.length - 1, 1);
+    expect(d.get('f_slot')).toBe(4);
+    expect(d.has('f_top')).toBe(false); // 飞面不参与槽 liner 的深度
+  });
+
+  it('只统计 liner 特征对应工序；rapid 跳过、未到段不统计、段内按 frac 插值', () => {
+    const segs = [
+      { op_id: 'op_mill', kind: 'cut', z1: 0, z2: -4 },
+      { op_id: 'op_mill', kind: 'rapid', z1: -4, z2: 2 },
+      { op_id: 'op_mill', kind: 'cut', z1: -4, z2: -4 },
+    ];
+    const opMap = new Map([['op_mill', { feature_id: 'f_slot', op_type: 'slot_mill' }]]);
+    expect(computeLinerCutDepths(segs, opMap, 0, 0.5).get('f_slot')).toBe(2);
+    expect(computeLinerCutDepths(segs, opMap, 0, 1).get('f_slot')).toBe(4);
+    // 跨过 op_mill 的 rapid 段不改变深度；没走到后续段时也只算到当前段
+    expect(computeLinerCutDepths(segs, opMap, 1, 1).get('f_slot')).toBe(4);
+    expect(computeLinerCutDepths(segs, opMap, 2, 1).get('f_slot')).toBe(4);
+  });
+
+  it('pocket_adaptive / slot_mill / 孔工序仍照旧计入（不能修一个漏三个）', () => {
+    for (const [opType, featureId] of [
+      ['pocket_adaptive', 'f_pocket'],
+      ['slot_mill', 'f_slot'],
+      ['helical_bore', 'f_hole'],
+      ['peck_drill', 'f_hole'],
+    ] as const) {
+      const d = computeLinerCutDepths(
+        [{ op_id: 'o', kind: 'cut', z1: -2, z2: -2 }],
+        new Map([['o', { feature_id: featureId, op_type: opType }]]),
+        0,
+        1,
+      );
+      expect(d.get(featureId)).toBe(2);
+    }
+  });
+});
+
+describe('simCavityLiner：liner 必须贴住「真实顶面」（没飞面时顶面 = stock_top_allowance）', () => {
+  it('currentTopSurfaceY：已飞面 → 0；没飞面 → 1（默认 stock_top_allowance）', () => {
+    // 飞面完：顶面顶点 ≈ 0（浮点残差 5.7e-5 要归零）
+    expect(currentTopSurfaceY([5.7e-5, -4, -20], [1, 1, 1])).toBe(0);
+    // 没飞面：顶面还停在 1mm 余量上（旧版 rim 固定 y=0.04 埋在这里 → 顶口仍锯齿）
+    expect(currentTopSurfaceY([1, -4, -20], [1, 1, 1])).toBe(1);
+    // 不存在顶点（present=0）不参与
+    expect(currentTopSurfaceY([1, 0, 0], [0, 1, 1])).toBe(0);
+    expect(currentTopSurfaceY([], [])).toBe(0);
   });
 });

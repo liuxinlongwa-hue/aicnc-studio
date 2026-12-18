@@ -12,7 +12,7 @@ const TP_FAT_LINE_MATS = new Set<LineMaterial>();
 const TOOLPATH_OP_PALETTE = ['#2563eb', '#0891b2', '#16a34a', '#d97706', '#9333ea', '#dc2626', '#0284c7', '#4d7c0f', '#c026d3', '#0f766e'];
 import { clipPolygonToRect } from '../utils/clipPolygon';
 import { circlePolygonPoints } from '../utils/arcSampling';
-import { buildCavityRimGeometry, cavityRimWorldBounds, clipCavityLinerContour, dedupeConsecutive } from '../utils/simCavityLiner';
+import { buildCavityRimGeometry, cavityRimWorldBounds, clipCavityLinerContour, computeLinerCutDepths, currentTopSurfaceY, dedupeConsecutive } from '../utils/simCavityLiner';
 import { Brush, Evaluator, SUBTRACTION, ADDITION } from 'three-bvh-csg';
 import {
   Box,
@@ -5044,36 +5044,28 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           c.rimMesh.visible = false;
         }
       } else {
-        // 统计每个孔/型腔/槽特征截至当前刀路段的最大切削深度
-        const featCutDepth = new Map<string, number>();
-        for (let i = 0; i <= segIdx; i++) {
-          const s = toolpathSegments[i];
-          if (s.kind === 'rapid') continue;
-          const sop = segTimeline.opMap.get(s.op_id);
-          if (!sop || !sop.feature_id) continue;
-          if (
-            sop.op_type !== 'helical_bore' &&
-            sop.op_type !== 'peck_drill' &&
-            sop.op_type !== 'pocket_adaptive' &&
-            sop.op_type !== 'slot_mill'
-          ) {
-            continue;
-          }
-          const zEnd = i === segIdx ? s.z1 + (s.z2 - s.z1) * simCursor.frac : s.z2;
-          const curMinZ = Math.min(s.z1, zEnd);
-          const dep = Math.max(0, -curMinZ);
-          if (dep > (featCutDepth.get(sop.feature_id) ?? 0)) {
-            featCutDepth.set(sop.feature_id, dep);
-          }
-        }
+        // 统计每个孔/型腔/槽特征截至当前刀路段的最大切削深度。
+        // 工序类型白名单放在 simCavityLiner（单元测试锁定）：v0.9.110 就因漏了 slot_trochoidal，
+        // 槽的 featCutDepth 恒为 0 → wall / rim / edgeRing 永远不显示 → 顶口仍露 dexel 阶梯锯齿。
+        const featCutDepth = computeLinerCutDepths(toolpathSegments, segTimeline.opMap, segIdx, simCursor.frac);
+        // 毛坯「当前真实顶面」高度：飞面完成 ≈0；若只加槽/型腔、没做顶面飞面，顶面还停在
+        // stock_top_allowance（默认 1mm）。liner 的墙顶 / rim / edgeRing 必须贴住这个真实顶面——
+        // 旧版固定 y=0 只对已飞面的件成立，没飞面时 rim 埋在 1mm 残料下面 → 顶口依然锯齿。
+        const simAny: any = stockSimRef.current;
+        const topY = simAny?.zTop && simAny?.present
+          ? currentTopSurfaceY(simAny.zTop as ArrayLike<number>, simAny.present as ArrayLike<number>)
+          : 0;
         for (const l of liners) {
           const d = Math.min(l.maxDepth, featCutDepth.get(l.featureId) ?? 0);
           if (d > 0.25) {
             l.wallMesh.visible = true;
-            l.wallMesh.scale.set(1, d, 1);
-            l.wallMesh.position.y = -d / 2;
+            // 孔壁衬套贴到真实顶面（顶 = topY，底 = -d）
+            l.wallMesh.scale.set(1, topY + d, 1);
+            l.wallMesh.position.y = (topY - d) / 2;
             l.rimMesh.visible = shadingMode !== 'xray';
+            l.rimMesh.position.y = 0.04 + topY;
             l.edgeRing.visible = true;
+            l.edgeRing.position.y = topY;
             const punchedThrough = l.through && d >= l.maxDepth - 0.25;
             l.floorMesh.visible = !punchedThrough && shadingMode !== 'xray';
             l.floorMesh.position.y = -d + 0.08;
@@ -5088,10 +5080,13 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           const d = Math.min(c.maxDepth, featCutDepth.get(c.featureId) ?? 0);
           if (d > 0.25) {
             c.wallMesh.visible = true;
-            c.wallMesh.scale.set(1, d, 1);
-            c.wallMesh.position.y = 0;
+            // 型腔/槽壁衬套贴到真实顶面（几何的 y 原点是设计顶面 0，底为 -1）
+            c.wallMesh.scale.set(1, topY + d, 1);
+            c.wallMesh.position.y = topY;
             c.edgeRing.visible = true;
+            c.edgeRing.position.y = topY;
             c.rimMesh.visible = shadingMode !== 'xray';
+            c.rimMesh.position.y = topY;
           } else {
             c.wallMesh.visible = false;
             c.edgeRing.visible = false;

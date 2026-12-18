@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.111 — 2026-12-20
+
+### 仿真槽圆角顶口仍有阶梯锯齿：slot_trochoidal 漏出 cavLiner 切深白名单 + liner 未贴真实顶面
+- 根因 1（主因）：Viewport3D 用 featCutDepth 决定 cavLiner 显隐（d>0.25），其工序白名单只有 helical_bore / peck_drill / pocket_adaptive / slot_mill，漏了 slot_trochoidal → 槽已切深度恒 0 → wall / rim / edgeRing 永远 visible=false。v0.9.109 的 rim 其实已按 corner_radius 3.5 生成（584 顶点 / 1752 索引，槽轮廓未被裁剪），只是没显示 → 顶口仍露 dexel aaRim 阶梯锯齿。修：白名单抽到 simCavityLiner.CAVITY_LINER_OP_TYPES + computeLinerCutDepths，补 slot_trochoidal（单测锁定）
+- 根因 2：cavLiner 的 rim y=0.04 / 墙顶 y=0 只对「已飞面、顶面=0」成立。没做顶面飞面时顶面还停在 stock_top_allowance（默认 1mm）→ rim 埋在 1mm 残料下面，顶口照旧锯齿。修：currentTopSurfaceY（当前 zTop 最大值，飞面后≈0 归零）→ 墙顶 / rim / edgeRing / 孔 liner 都贴到真实顶面
+- 几何核对：cavLiner 轮廓 = 设计 corner_radius 3.5（非腰形 6），实际切削过渡带（aaRim 0.2545，网格 0.221）最远到 r=3.87（+0.37）< rim 外沿 4.32（余量 0.45），0.82 宽度盖得住
+- 新增回归：simCavityLiner.test.ts +4（slot_trochoidal 计入切深 / 其他工序照旧 / frac 插值 / topY）；前端 80、后端 174 全过
+
 ## v0.9.110 — 2026-12-20
 
 ### 仿真长槽槽底「锯齿状绿色斑块」：state 着色刷新 + slot_trochoidal 圆角
