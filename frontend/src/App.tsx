@@ -123,6 +123,17 @@ function loadSavedWorkspace(): SavedWorkspace | null {
         localStorage.setItem(gateKey, '1');
       }
       if (parsed.part) parsed.part = migrateClippedSketchOutlines(parsed.part, parsed.tools ?? []);
+      // 迁移：旧版「本机试切手感总倍率」(machineOverride.feed_scale) 已合并进全局工艺参数面板
+      if (parsed.machineOverride?.feed_scale != null && parsed.machineOverride.feed_scale !== 1.0) {
+        const fs = parsed.machineOverride.feed_scale;
+        parsed.globalCut = {
+          ...(parsed.globalCut ?? {}),
+          feed_xy_scale: fs,
+          feed_z_scale: fs,
+          feed_finish_scale: fs,
+        };
+        delete parsed.machineOverride.feed_scale;
+      }
       if (parsed.part?.sketch_entities?.length) {
         const _fids = new Set(parsed.part.features.map((f) => f.id));
         parsed.part = {

@@ -90,7 +90,6 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
   const effTravelY = machineOverride.travel_y ?? currentMachine?.travel_y ?? 300;
   const effTravelZ = machineOverride.travel_z ?? currentMachine?.travel_z ?? 150;
   const effMaxRapid = machineOverride.max_rapid_mm_min ?? currentMachine?.max_rapid_mm_min ?? 6000;
-  const effFeedScale = machineOverride.feed_scale ?? 1.0;
   const effCoolantMode: CoolantMode =
     machineOverride.coolant_mode ??
     currentMachine?.coolant_mode ??
@@ -659,54 +658,12 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
           </div>
         </div>
 
-        {/* 本机试切手感总倍率（按实际试切经验整体微调进给与切深） */}
-        <div className="pt-1.5 border-t border-slate-100 space-y-1.5">
-          <div className="flex items-center justify-between">
-            <span
-              className="text-[10.5px] font-semibold text-slate-700"
-              title="首件上机觉得整体偏快或偏慢，调一次这个手感倍率，后续所有材料和刀具都会按您的机床手感自动缩放"
-            >
-              本机试切手感总倍率
-            </span>
-            <span className="num-mono text-[11px] font-semibold text-blue-700">
-              {Math.round(effFeedScale * 100)}%
-            </span>
-          </div>
-          <div className="grid grid-cols-4 gap-1">
-            {[
-              { v: 0.75, label: '75% 偏稳' },
-              { v: 0.9, label: '90% 柔和' },
-              { v: 1.0, label: '100% 推荐' },
-              { v: 1.15, label: '115% 偏快' },
-            ].map((sc) => (
-              <button
-                key={sc.v}
-                type="button"
-                onClick={() => onChangeMachineOverride({ ...machineOverride, feed_scale: sc.v })}
-                className={`py-1 rounded border text-[10px] font-medium transition-colors ${
-                  Math.abs(effFeedScale - sc.v) < 0.03
-                    ? 'bg-[#181b20] border-[#181b20] text-white'
-                    : 'bg-[#f7f8fa] border-[#d5dce6] text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                {sc.label}
-              </button>
-            ))}
-          </div>
-          <input
-            type="range"
-            min={50}
-            max={130}
-            step={5}
-            value={Math.round(effFeedScale * 100)}
-            onChange={(e) =>
-              onChangeMachineOverride({
-                ...machineOverride,
-                feed_scale: Number((Number(e.target.value) / 100).toFixed(2)),
-              })
-            }
-            className="w-full h-1.5 accent-blue-600 cursor-pointer"
-          />
+        {/* 进给手感倍率已合并到 Step3「全局工艺参数」面板 */}
+        <div className="pt-1.5 border-t border-slate-100">
+          <p className="text-[10.5px] text-slate-500 leading-relaxed">
+            进给 / 转速 / 切深 / 步距的整体倍率，已统一放到「③ 工艺与刀路」顶部的
+            <span className="font-medium text-slate-700">全局工艺参数</span> 面板里设置（50%~200%）。
+          </p>
         </div>
       </div>
 
