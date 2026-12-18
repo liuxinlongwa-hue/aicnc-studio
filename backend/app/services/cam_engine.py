@@ -1878,6 +1878,131 @@ def _build_operation_toolpath(
             add_seg("rapid", (prev[0], prev[1], cur_z), (prev[0], prev[1], safe_z))
             return segs
 
+        # ===== 自适应开粗（摆线清腔）：小切宽 + 摆线环逐行进给，恒定负荷 ===== 
+        if (
+            op.op_type == "pocket_adaptive"
+            and getattr(feature, "pocket_strategy", "ring") == "adaptive"
+            and HAS_SHAPELY
+        ):
+            _ad_done = False
+            try:
+                from shapely.geometry import LineString as _AdLine
+
+                _ad_pts = [(float(p[0]) - ox, float(p[1]) - oy) for p in _skip_outline_points(feature)]
+                if len(_ad_pts) >= 3:
+                    _ad_poly = ShapelyPolygon(_ad_pts)
+                    if not _ad_poly.is_valid:
+                        _ad_poly = _ad_poly.buffer(0)
+                    _ad_tool_r = d / 2.0
+                    _ad_wall = feature.wall_finish_allowance if op.anti_witness_mark else 0.0
+                    _ad_rough = _ad_poly.buffer(-(_ad_tool_r + _ad_wall), join_style="round", quad_segs=16)
+                    _ad_fin_region = _ad_poly.buffer(-_ad_tool_r, join_style="round", quad_segs=16)
+                    _ad_loop_r = max(0.35, min(_ad_tool_r, 0.45 * d))
+                    _ad_core = _ad_rough.buffer(-_ad_loop_r, join_style="round", quad_segs=8)
+
+                    if (
+                        not _ad_rough.is_empty
+                        and _ad_rough.area > 0.05
+                        and not _ad_core.is_empty
+                        and _ad_core.area > 0.05
+                    ):
+                        _ad_minx, _ad_miny, _ad_maxx, _ad_maxy = _ad_core.bounds
+                        _ad_adv = max(0.35, min(float(ae), 0.55 * d, 1.5))
+                        _ad_row_step = max(0.5, min(1.6 * d, 1.5 * (_ad_loop_r + _ad_tool_r)))
+                        _ad_nrows = max(1, int(math.ceil((_ad_maxy - _ad_miny) / _ad_row_step)) + 1)
+
+                        _ad_rows: list[list[tuple[float, float]]] = []
+                        for _ri in range(_ad_nrows):
+                            _ry = (
+                                (_ad_miny + _ad_maxy) / 2.0
+                                if _ad_nrows == 1
+                                else _ad_miny + (_ad_maxy - _ad_miny) * _ri / (_ad_nrows - 1)
+                            )
+                            _hit = _ad_core.intersection(_AdLine([(_ad_minx - 1.0, _ry), (_ad_maxx + 1.0, _ry)]))
+                            if _hit.is_empty:
+                                continue
+                            _hits = list(_hit.geoms) if hasattr(_hit, "geoms") else [_hit]
+                            _ints: list[tuple[float, float]] = []
+                            for _hg in _hits:
+                                if _hg.geom_type != "LineString":
+                                    continue
+                                _hx = [q[0] for q in _hg.coords]
+                                if _hx and max(_hx) - min(_hx) >= 0.05:
+                                    _ints.append((min(_hx), max(_hx)))
+                            _ints.sort()
+                            _centers: list[tuple[float, float]] = []
+                            for _xa, _xb in _ints:
+                                _span = _xb - _xa
+                                if _span < 1e-3:
+                                    _centers.append(((_xa + _xb) / 2.0, _ry))
+                                else:
+                                    _nc = max(2, int(math.ceil(_span / _ad_adv)) + 1)
+                                    for _ci in range(_nc):
+                                        _centers.append((_xa + _span * _ci / (_nc - 1), _ry))
+                            if _centers:
+                                _ad_rows.append(_centers)
+
+                        if _ad_rows:
+                            _ad_layers = max(1, int(math.ceil(abs(z_bottom) / ap)))
+                            _ad_last: tuple[float, float, float] = (start_xy[0], start_xy[1], safe_z)
+                            for _li in range(1, _ad_layers + 1):
+                                _z = max(z_bottom, -_li * ap)
+                                _zp = 0.3 if _li == 1 else max(z_bottom, -(_li - 1) * ap)
+                                for _centers in _ad_rows:
+                                    _c0x, _c0y = _centers[0]
+                                    _sx0 = _c0x + _ad_loop_r
+                                    add_seg("rapid", _ad_last, (_sx0, _c0y, safe_z))
+                                    add_seg("rapid", (_sx0, _c0y, safe_z), (_sx0, _c0y, _zp))
+                                    emit_full_circle(_c0x, _c0y, _ad_loop_r, _zp, _z, ccw=ccw_inner, feed=feed_ramp, pass_role="ramp")
+                                    _pcx = _c0x
+                                    for _cx, _cy in _centers[1:]:
+                                        add_seg(
+                                            "cut",
+                                            (_pcx + _ad_loop_r, _c0y, _z),
+                                            (_cx + _ad_loop_r, _cy, _z),
+                                            feed=feed_rough,
+                                            pass_role="rough",
+                                        )
+                                        emit_full_circle(_cx, _cy, _ad_loop_r, _z, _z, ccw=ccw_inner, feed=feed_rough, pass_role="rough")
+                                        _pcx = _cx
+                                    _ad_last = (_pcx + _ad_loop_r, _c0y, _z)
+                                    add_seg("rapid", _ad_last, (_ad_last[0], _ad_last[1], safe_z))
+                                    _ad_last = (_ad_last[0], _ad_last[1], safe_z)
+
+                            # 最后一层沿允许边界绕一圈精修（去掉 wall_finish_allowance 余量）
+                            _ad_fin_polys = (
+                                list(_ad_fin_region.geoms)
+                                if hasattr(_ad_fin_region, "geoms")
+                                else [_ad_fin_region]
+                            )
+                            _ad_fin_polys = [g for g in _ad_fin_polys if g is not None and g.geom_type == "Polygon"]
+                            if _ad_fin_polys:
+                                _ad_fin_poly = max(_ad_fin_polys, key=lambda g: g.area)
+                                _ad_fc = [(float(q[0]), float(q[1])) for q in list(_ad_fin_poly.exterior.coords)[:-1]]
+                                if len(_ad_fc) >= 3:
+                                    add_seg("rapid", _ad_last, (_ad_fc[0][0], _ad_fc[0][1], safe_z))
+                                    add_seg("rapid", (_ad_fc[0][0], _ad_fc[0][1], safe_z), (_ad_fc[0][0], _ad_fc[0][1], z_bottom))
+                                    for _fi in range(len(_ad_fc)):
+                                        _fp1 = _ad_fc[_fi]
+                                        _fp2 = _ad_fc[(_fi + 1) % len(_ad_fc)]
+                                        add_seg(
+                                            "cut",
+                                            (_fp1[0], _fp1[1], z_bottom),
+                                            (_fp2[0], _fp2[1], z_bottom),
+                                            feed=feed_finish,
+                                            pass_role="finish",
+                                        )
+                                    _ad_last = (_ad_fc[0][0], _ad_fc[0][1], z_bottom)
+                            _ad_done = True
+            except Exception:
+                _ad_done = False
+
+            if _ad_done:
+                return segs
+            op.messages.append("自适应摆线开粗空间不足（刀具偏大 / 型腔偏窄）→ 已回退常规环切。")
+            if "自适应摆线开粗" in (op.strategy_desc or ""):
+                op.strategy_desc = op.strategy_desc.replace("【自适应摆线开粗】", "【常规环切·自适应空间不足已回退】")
+
         # 若为六边形 / 自由多边形草图切除型腔，按真实多边形轮廓向内偏置生成同心环切与精修刀路（绝不切成矩形！）
         if feature.polygon_points and len(feature.polygon_points) >= 3:
             poly_local = [(pt[0] - ox, pt[1] - oy) for pt in feature.polygon_points]
@@ -3559,7 +3684,11 @@ def generate_operations_and_toolpaths(
                 "chipbreak": f"中深孔 G73 高速啄钻：每啄 {peck_q:.1f}mm 小退刀断屑{sp_txt}",
             }.get(drill_mode, f"深孔 G83 啄钻：每啄 {peck_q:.1f}mm 全退刀到孔口排屑，防缠屑断钻{sp_txt}"),
             "helical_bore": f"原生 G03/G02 螺旋进刀（每圈 {min(step_down, 1.2):.2f}mm）+ 孔底整圆精修{sp_txt}",
-            "pocket_adaptive": f"{dir_cn}螺旋斜坡进刀 + 圆角平滑清腔 + 留余量 {feat.wall_finish_allowance}mm{wm_txt}{corner_txt}{comp_txt}{sp_txt}",
+            "pocket_adaptive": (
+                f"{dir_cn}【自适应摆线开粗】小切宽摆线环 + 螺旋下刀 + 留余量 {feat.wall_finish_allowance}mm{wm_txt}{corner_txt}{comp_txt}{sp_txt}"
+                if getattr(feat, "pocket_strategy", "ring") == "adaptive"
+                else f"{dir_cn}螺旋斜坡进刀 + 圆角平滑清腔 + 留余量 {feat.wall_finish_allowance}mm{wm_txt}{corner_txt}{comp_txt}{sp_txt}"
+            ),
             "slot_mill": f"{dir_cn}螺旋斜坡分层铣槽，切深 {step_down}mm{sp_txt}",
             "slot_trochoidal": f"{dir_cn}原生 G03/G02 摆线步距 {step_over}mm / 深切 {step_down}mm{wm_txt}{comp_txt}{sp_txt}",
             "contour_finish": f"{dir_cn}毛坯外空气进刀分层开粗{wm_txt}{comp_txt}{sp_txt}",

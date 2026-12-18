@@ -64,6 +64,7 @@ export interface FeatureItem {
   thread_spec?: string | null;
   cut_direction?: CutDirection;
   slot_strategy?: SlotStrategy;
+  pocket_strategy?: "ring" | "adaptive" | null;
   anti_witness_mark?: boolean;
   spring_pass?: boolean;
   use_cutter_comp?: boolean;

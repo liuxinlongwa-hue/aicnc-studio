@@ -646,6 +646,27 @@ export default function App() {
     [selectedFeatureIds, updatePartWithHistory, showGlobalToast],
   );
 
+  const handleSetPocketStrategy = useCallback(
+    (strategy: 'ring' | 'adaptive') => {
+      const cur = partRef.current;
+      if (!cur) return;
+      const pocketIds = new Set(
+        cur.features.filter((f) => f.type === 'pocket' && selectedFeatureIds.includes(f.id)).map((f) => f.id),
+      );
+      if (pocketIds.size === 0) {
+        showGlobalToast('请先选中要设置开粗策略的型腔特征');
+        return;
+      }
+      const next = {
+        ...cur,
+        features: cur.features.map((f) => (pocketIds.has(f.id) ? { ...f, pocket_strategy: strategy } : f)),
+      };
+      updatePartWithHistory(next, strategy === 'adaptive' ? '型腔改自适应摆线开粗' : '型腔改常规环切');
+      showGlobalToast(strategy === 'adaptive' ? '已启用型腔自适应摆线开粗：小切宽恒定负荷' : '已恢复型腔常规环切');
+    },
+    [selectedFeatureIds, updatePartWithHistory, showGlobalToast],
+  );
+
   const handleOpenSketchOnPlane = useCallback((plane: SketchPlaneContext | null) => {
     setActiveSketchPlane(plane);
     setSelectedFeatureIds([]);
@@ -2078,6 +2099,7 @@ export default function App() {
               onMirrorFeatures={handleMirrorSelected}
               onDuplicateFeatures={handleDuplicateSelected}
               onSetThreadSpec={handleSetThreadSpec}
+              onSetPocketStrategy={handleSetPocketStrategy}
               onReviewOrModify={handleReviewOrModify}
               reviewResult={aiReviewResult}
               applied={aiReviewApplied}

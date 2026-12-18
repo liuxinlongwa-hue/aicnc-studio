@@ -80,6 +80,8 @@ class FeatureItem(BaseModel):
     cut_direction: CutDirection = "auto"
     # 铣槽策略：auto / trochoidal(摆线铣槽) / linear_ramp(斜坡直槽)
     slot_strategy: SlotStrategy = "auto"
+    # 型腔开粗策略：ring（常规轮廓环切）/ adaptive（自适应摆线清腔：小切宽、恒定负荷）
+    pocket_strategy: Literal["ring", "adaptive"] = "ring"
     # 降低接刀纹工艺开关：全刃侧铣精修 + 圆弧切入切出 + 弹簧光刀
     anti_witness_mark: bool = True
     spring_pass: bool = False

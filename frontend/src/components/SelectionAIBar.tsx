@@ -29,6 +29,7 @@ interface SelectionAIBarProps {
   onMirrorFeatures?: (axis: 'x' | 'y') => void;
   onDuplicateFeatures?: () => void;
   onSetThreadSpec?: (spec: string | null) => void;
+  onSetPocketStrategy?: (strategy: 'ring' | 'adaptive') => void;
   onReviewOrModify: (prompt: string, mode: 'review' | 'modify') => Promise<void>;
   reviewResult: FeatureReviewResponse | null;
   applied?: boolean;
@@ -83,6 +84,7 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
   onMirrorFeatures,
   onDuplicateFeatures,
   onSetThreadSpec,
+  onSetPocketStrategy,
   onReviewOrModify,
   reviewResult,
   applied = false,
@@ -304,7 +306,7 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
           ))}
         </div>
 
-        {(onArrayFeatures || onMirrorFeatures || onDuplicateFeatures || onSetThreadSpec) &&
+        {(onArrayFeatures || onMirrorFeatures || onDuplicateFeatures || onSetThreadSpec || onSetPocketStrategy) &&
           selectedFeatures.some((f) => f.type !== 'top_face') && (
             <div className="rounded-md border border-slate-200 bg-slate-50/70 px-2 py-1.5 space-y-1.5">
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -426,6 +428,21 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
                     <option value="M12">M12（底孔 Ø10.2）</option>
                   </select>
                   <span className="text-[10px] text-slate-400">设完 Step3 自动生成攻丝/螺纹铣工序（会同步改底孔直径）</span>
+                </div>
+              )}
+              {selectedFeatures.some((f) => f.type === 'pocket') && onSetPocketStrategy && (
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+                  <span className="text-[10.5px] text-slate-500 font-medium">型腔开粗：</span>
+                  <select
+                    aria-label="型腔开粗策略"
+                    value={selectedFeatures.find((f) => f.type === 'pocket' && f.pocket_strategy === 'adaptive') ? 'adaptive' : 'ring'}
+                    onChange={(e) => onSetPocketStrategy(e.target.value === 'adaptive' ? 'adaptive' : 'ring')}
+                    className="h-6 rounded border border-slate-300 bg-white text-[10.5px] px-1 text-slate-700"
+                  >
+                    <option value="ring">常规环切</option>
+                    <option value="adaptive">自适应摆线（小切宽）</option>
+                  </select>
+                  <span className="text-[10px] text-slate-400">自适应 = 摆线清腔，小切宽恒定负荷，深腔/钢件更稳</span>
                 </div>
               )}
             </div>
