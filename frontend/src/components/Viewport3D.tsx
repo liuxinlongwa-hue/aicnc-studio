@@ -8,6 +8,8 @@ import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 
 // 刀路粗线材质登记表：窗口 resize 时要更新它们的 resolution（否则线宽会错）
 const TP_FAT_LINE_MATS = new Set<LineMaterial>();
+// 按工序分色的调色板
+const TOOLPATH_OP_PALETTE = ['#2563eb', '#0891b2', '#16a34a', '#d97706', '#9333ea', '#dc2626', '#0284c7', '#4d7c0f', '#c026d3', '#0f766e'];
 import { clipPolygonToRect } from '../utils/clipPolygon';
 import { Brush, Evaluator, SUBTRACTION, ADDITION } from 'three-bvh-csg';
 import {
@@ -544,6 +546,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const warningGroupRef = useRef<THREE.Group | null>(null);
   const dragGuidesGroupRef = useRef<THREE.Group | null>(null);
   const toolMeshRef = useRef<THREE.Group | null>(null);
+  // 仿真视图中是否存在有效 simCursor（看门狗用：只要 sim 在跑，tool 必须可见）
+  const simCursorAliveRef = useRef(false);
   const toolSpinRef = useRef<THREE.Group | null>(null);
   const toolSpinDirRef = useRef<number>(-1); // -1 = M03 正转(俯视顺时针), +1 = M04 反转(俯视逆时针)
   const lastToolKeyRef = useRef<string>('');
@@ -580,6 +584,9 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const [showConsumedSketches, setShowConsumedSketches] = useState(false);
   const [shadingMode, setShadingMode] = useState<ShadingMode>('solid');
   const [simPathMode, setSimPathMode] = useState<'tail' | 'remaining' | 'all' | 'hidden'>('tail');
+  const [showRapidPaths, setShowRapidPaths] = useState(true);
+  const [colorByOp, setColorByOp] = useState(false);
+  const [hoverOpId, setHoverOpId] = useState<string | null>(null);
   const [simAuditMode, setSimAuditMode] = useState(false);
   const [simAuditResult, setSimAuditResult] = useState<DeviationAuditResult | null>(null);
   const [simReconcile, setSimReconcile] = useState<SimReconcileResult | null>(null);
@@ -1841,6 +1848,11 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       }
 
       // 从毛坯底部往上看时隐藏地面网格：否则网格线会挡在底面与相机之间，看起来像“没有底”
+      // 看门狗：仿真在跑（有 simCursor）时刀具必须可见 — 防止任何异常/重建把 toolMesh.visible 留在 false
+      if (stateRef.current.viewMode === 'simulate' && simCursorAliveRef.current && toolMeshRef.current && !toolMeshRef.current.visible) {
+        toolMeshRef.current.visible = true;
+        dirty = true;
+      }
       if (gridRef.current) {
         const gp = stateRef.current.part;
         const zBottomWorld = Math.min(-gp.thickness_z, gp.stock_top_allowance - gp.stock_z);
@@ -4436,6 +4448,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     };
 
     if (!showToolpaths || toolpathSegments.length === 0) {
+      simCursorAliveRef.current = false;
       clearGroup(tpGroup);
       clearGroup(activeGroup);
       lastTpLimitRef.current = -1;
@@ -4447,15 +4460,18 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     const total = toolpathSegments.length;
 
     const styles: Record<string, { color: string; opacity: number }> = {
-      done_cut: { color: isSimMode ? '#10b981' : '#2563eb', opacity: 0.94 },
-      done_helix: { color: '#06b6d4', opacity: 0.96 },
-      done_plunge: { color: '#f59e0b', opacity: 0.92 },
-      done_engrave: { color: '#7c3aed', opacity: 0.98 },
-      done_rapid: { color: '#ef4444', opacity: 0.28 },
-      rem_cut: { color: '#475569', opacity: 0.36 },
-      rem_engrave: { color: '#a78bfa', opacity: 0.44 },
-      rem_rapid: { color: '#f87171', opacity: 0.14 },
+      done_cut: { color: isSimMode ? '#10b981' : '#2563eb', opacity: 1.0 },
+      done_helix: { color: '#06b6d4', opacity: 1.0 },
+      done_plunge: { color: '#f59e0b', opacity: 1.0 },
+      done_engrave: { color: '#7c3aed', opacity: 1.0 },
+      done_rapid: { color: '#ef4444', opacity: 0.22 },
+      rem_cut: { color: '#94a3b8', opacity: 0.20 },
+      rem_engrave: { color: '#c4b5fd', opacity: 0.22 },
+      rem_rapid: { color: '#fca5a5', opacity: 0.10 },
     };
+    const opColorById = new Map<string, string>();
+    (plan?.operations ?? []).forEach((o, i) => opColorById.set(o.id, TOOLPATH_OP_PALETTE[i % TOOLPATH_OP_PALETTE.length]));
+    const _tpFlagKey = `${simPathMode}|${showRapidPaths ? 1 : 0}|${colorByOp ? 1 : 0}|${hoverOpId || ''}`;
 
     const pushSegSlice = (
       s: ToolpathSegment,
@@ -4465,6 +4481,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       buckets: Record<string, number[]>,
     ) => {
       if (f1 <= f0 + 1e-5) return;
+      if (!showRapidPaths && s.kind === 'rapid') return;      // 快移线开关
+      if (hoverOpId && s.op_id !== hoverOpId) return;        // 悬停某道工序 → 只亮它的刀路
       if ((s.kind === 'arc_cw' || s.kind === 'arc_ccw') && s.i != null && s.j != null) {
         const cx = s.x1 + s.i;
         const cy = s.y1 + s.j;
@@ -4482,11 +4500,20 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         const _stepAngle = 2 * Math.acos(Math.max(0.5, 1 - _chordTol / Math.max(rad, 0.05)));
         const steps = Math.max(4, Math.min(256, Math.ceil(Math.abs(sweep * (f1 - f0)) / Math.max(_stepAngle, 1e-3))));
         const isHelix = Math.abs(s.z2 - s.z1) > 0.01;
-        const target = isDone
+        let target = isDone
           ? isHelix
             ? buckets.done_helix
             : buckets.done_cut
           : buckets.rem_cut;
+        if (colorByOp) {
+          const oc = opColorById.get(s.op_id || '');
+          if (oc) {
+            const key = `op__${s.op_id}__${isDone ? 'd' : 'r'}`;
+            if (!buckets[key]) buckets[key] = [];
+            styles[key] = { color: oc, opacity: isDone ? 1.0 : 0.32 };
+            target = buckets[key];
+          }
+        }
         let px = cx + rad * Math.cos(startA + sweep * f0);
         let py = cy + rad * Math.sin(startA + sweep * f0);
         let pz = s.z1 + (s.z2 - s.z1) * f0;
@@ -4511,6 +4538,16 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       const y2 = s.y1 + (s.y2 - s.y1) * f1;
       const z2 = s.z1 + (s.z2 - s.z1) * f1;
 
+      if (colorByOp) {
+        const oc = opColorById.get(s.op_id || '');
+        if (oc) {
+          const key = `op__${s.op_id}__${isDone ? 'd' : 'r'}`;
+          if (!buckets[key]) buckets[key] = [];
+          styles[key] = { color: oc, opacity: isDone ? 1.0 : 0.32 };
+          buckets[key].push(x1, z1, -y1, x2, z2, -y2);
+          return;
+        }
+      }
       if (isDone) {
         if (s.kind === 'helix') buckets.done_helix.push(x1, z1, -y1, x2, z2, -y2);
         else if (s.kind === 'plunge') buckets.done_plunge.push(x1, z1, -y1, x2, z2, -y2);
@@ -4546,10 +4583,12 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
     // 模式 A：工艺与刀路 / G代码导出 -> 仅绘制完整静态刀路总览，隐藏动态旋转刀具
     if (!isSimMode) {
+      simCursorAliveRef.current = false;
       clearGroup(activeGroup);
       toolMesh.visible = false;
-      if (lastTpLimitRef.current !== -999) {
+      if (lastTpLimitRef.current !== -999 || lastSimPathModeRef.current !== _tpFlagKey) {
         lastTpLimitRef.current = -999;
+        lastSimPathModeRef.current = _tpFlagKey;
         clearGroup(tpGroup);
         const overviewBuckets: Record<string, number[]> = {
           done_cut: [],
@@ -4568,12 +4607,13 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     }
 
     // 模式 B：仿真与体检 (simulate) -> 可切换「近期尾迹 / 未切预览 / 全部刀路 / 无刀路」，默认只留近期尾迹避免满屏乱线遮挡切削面
-    if (!simCursor) return;
+    if (!simCursor) { simCursorAliveRef.current = false; return; }
+    simCursorAliveRef.current = true;
     const segIdx = simCursor.segIdx;
 
-    if (lastTpLimitRef.current !== segIdx || lastSimPathModeRef.current !== simPathMode) {
+    if (lastTpLimitRef.current !== segIdx || lastSimPathModeRef.current !== _tpFlagKey) {
       lastTpLimitRef.current = segIdx;
-      lastSimPathModeRef.current = simPathMode;
+      lastSimPathModeRef.current = _tpFlagKey;
       clearGroup(tpGroup);
       if (simPathMode !== 'hidden') {
         const staticBuckets: Record<string, number[]> = {
@@ -4761,11 +4801,25 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         disposeObject3D(old);
         toolMesh.remove(old);
       }
-      const built = buildRealisticToolAssembly(activeTool, machineCat);
-      toolMesh.add(built.root);
-      toolSpinRef.current = built.spinGroup;
+      try {
+        const built = buildRealisticToolAssembly(activeTool, machineCat);
+        toolMesh.add(built.root);
+        toolSpinRef.current = built.spinGroup;
+      } catch (e) {
+        console.error('刀具构建失败，退回默认刀:', e);
+        const fallback = buildRealisticToolAssembly(null, machineCat);
+        toolMesh.add(fallback.root);
+        toolSpinRef.current = fallback.spinGroup;
+      }
     }
 
+    if (toolMesh.children.length === 0) {
+      try {
+        const fb = buildRealisticToolAssembly(activeTool, machineCat);
+        toolMesh.add(fb.root);
+        toolSpinRef.current = fb.spinGroup;
+      } catch { /* ignore */ }
+    }
     toolSpinDirRef.current = op?.spindle_direction === 'M04' ? 1 : -1;
     toolMesh.visible = true;
     toolMesh.position.set(simCursor.x, simCursor.z, -simCursor.y);
@@ -4798,6 +4852,9 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     showToolpaths,
     isSimMode,
     simPathMode,
+    showRapidPaths,
+    colorByOp,
+    hoverOpId,
     simAuditMode,
     simCursor,
     useDexelStock,
@@ -4920,6 +4977,39 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
               </div>
               <button
                 type="button"
+                onClick={() => setShowRapidPaths((v) => !v)}
+                className={`h-7 px-2 rounded-md border text-[11px] font-medium shadow-sm whitespace-nowrap transition-colors ${showRapidPaths ? 'bg-white/95 border-slate-300/90 text-slate-800' : 'bg-white/70 border-slate-200 text-slate-400'}`}
+                title="显示 / 隐藏 G00 快移红线"
+              >
+                快移线 {showRapidPaths ? '开' : '关'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setColorByOp((v) => !v)}
+                className={`h-7 px-2 rounded-md border text-[11px] font-medium shadow-sm whitespace-nowrap transition-colors ${colorByOp ? 'bg-[#2563eb] border-[#2563eb] text-white' : 'bg-white/95 border-slate-300/90 text-slate-800'}`}
+                title="按工序分色 → 鼠标悬停编号只看那道工序的刀路"
+              >
+                按工序分色
+              </button>
+              {colorByOp && (
+                <div className="flex flex-wrap items-center gap-1 max-w-[560px]">
+                  {(plan?.operations ?? []).map((o, i) => (
+                    <button
+                      key={o.id}
+                      type="button"
+                      onMouseEnter={() => setHoverOpId(o.id)}
+                      onMouseLeave={() => setHoverOpId((cur) => (cur === o.id ? null : cur))}
+                      className="h-6 min-w-6 px-1 rounded border-2 bg-white text-[10.5px] font-semibold"
+                      style={{ borderColor: TOOLPATH_OP_PALETTE[i % TOOLPATH_OP_PALETTE.length], color: TOOLPATH_OP_PALETTE[i % TOOLPATH_OP_PALETTE.length] }}
+                      title={`${i + 1}. ${o.feature_name} · ${o.op_label}`}
+                    >
+                      {i + 1}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <button
+                type="button"
                 onClick={() => {
                   const next = !simAuditMode;
                   setSimAuditMode(next);
@@ -4941,6 +5031,39 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             </>
           ) : (
             <>
+              <button
+                type="button"
+                onClick={() => setShowRapidPaths((v) => !v)}
+                className={`h-7 px-2 rounded-md border text-[11px] font-medium shadow-sm whitespace-nowrap transition-colors ${showRapidPaths ? 'bg-white/95 border-slate-300/90 text-slate-800' : 'bg-white/70 border-slate-200 text-slate-400'}`}
+                title="显示 / 隐藏 G00 快移红线"
+              >
+                快移线 {showRapidPaths ? '开' : '关'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setColorByOp((v) => !v)}
+                className={`h-7 px-2 rounded-md border text-[11px] font-medium shadow-sm whitespace-nowrap transition-colors ${colorByOp ? 'bg-[#2563eb] border-[#2563eb] text-white' : 'bg-white/95 border-slate-300/90 text-slate-800'}`}
+                title="按工序分色 → 鼠标悬停编号只看那道工序的刀路"
+              >
+                按工序分色
+              </button>
+              {colorByOp && (
+                <div className="flex flex-wrap items-center gap-1 max-w-[560px]">
+                  {(plan?.operations ?? []).map((o, i) => (
+                    <button
+                      key={o.id}
+                      type="button"
+                      onMouseEnter={() => setHoverOpId(o.id)}
+                      onMouseLeave={() => setHoverOpId((cur) => (cur === o.id ? null : cur))}
+                      className="h-6 min-w-6 px-1 rounded border-2 bg-white text-[10.5px] font-semibold"
+                      style={{ borderColor: TOOLPATH_OP_PALETTE[i % TOOLPATH_OP_PALETTE.length], color: TOOLPATH_OP_PALETTE[i % TOOLPATH_OP_PALETTE.length] }}
+                      title={`${i + 1}. ${o.feature_name} · ${o.op_label}`}
+                    >
+                      {i + 1}
+                    </button>
+                  ))}
+                </div>
+              )}
               {viewMode === 'model' && onOpenSketch && (
                 <button
                   type="button"

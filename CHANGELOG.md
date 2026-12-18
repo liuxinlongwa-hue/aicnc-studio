@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.9.77 — 2026-12-18
+
+### 刀路显示三项 + 仿真刀具消失防护
+- 【快移线 开/关】按钮：隐藏/显示 G00 快移红线（仿真与工艺刀路视图都有）
+- 【按工序分色】：每道工序一个颜色 + 工序编号 chips；鼠标悬停某编号只看该道工序的刀路
+- 仿真亮度：已切 opacity 1.0；未切改浅灰 0.20（原来 0.36 太抢眼）
+- 刀具消失（有时吃刀但刀具/主轴不见）防护：
+  - 看门狗：viewMode=simulate 且 simCursor 有效时 toolMesh.visible 必须 true（每次动画帧检查）
+  - rebuild 加 try/catch：buildRealisticToolAssembly 失败退回默认刀，不再留下空 toolGroup
+  - children 为空时兜底重建
+
 ## v0.9.76 — 2026-12-18
 
 ### 刀路线显示升级 + 图例修正
