@@ -1,7 +1,7 @@
 {
   "name": "aicnc-studio-frontend",
   "private": true,
-  "version": "0.9.80",
+  "version": "0.9.81",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173",

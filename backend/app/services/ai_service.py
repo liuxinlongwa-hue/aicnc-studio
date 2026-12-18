@@ -2963,6 +2963,22 @@ async def optimize_cutting_params_with_ai(
                 )
             )
 
+        # 确定性补刀建议：若工序有「近满刀切槽」警告且 AI 没给 suggested_tools → 自动算出合适的细一点立铣刀
+        if not _st_sug:
+            for _o in valid_ops:
+                if any("近满刀" in _m for _m in _o.messages):
+                    _feat = next((f for f in part.features if f.id == _o.feature_id), None)
+                    if _feat is not None and getattr(_feat, "type", "") == "slot" and _feat.width:
+                        _w = float(_feat.width)
+                        _d = round(_w * 0.72, 1)
+                        if _d >= 0.5:
+                            _st_sug.append(AISuggestedTool(
+                                name=f"Ø{_d:g} 4刃钢用立铣刀", type="end_mill", diameter=_d, flutes=4,
+                                flute_length=round(max(6.0, _d * 4), 1), stickout=24.0,
+                                material="硬质合金", coating="AlTiN", suitable_for_steel=True,
+                                reason=f"槽宽 {_w:g}mm → Ø{_d:g} 只占 {_d / _w * 100:.0f}%，换它就能走摆线铣槽",
+                            ))
+                        break
         return AIOptimizeParamsResponse(
             used_live_ai=live,
             provider_label=prov_label,

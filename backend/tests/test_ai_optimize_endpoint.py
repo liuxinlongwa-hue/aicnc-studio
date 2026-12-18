@@ -47,5 +47,25 @@ class TestAiOptimizeEndpoint(unittest.TestCase):
         self.assertAlmostEqual(st[0]['diameter'], 3.0)
 
 
+
+    def test_suggests_smaller_end_mill_for_narrow_slot(self) -> None:
+        from app.models.schemas import FeatureItem, PartModel
+        part = PartModel(id='p', name='p', length_x=45, width_y=58, thickness_z=5, has_stock=False,
+                         features=[FeatureItem(id='sl', name='槽', type='slot', x=22.5, y=20,
+                                               length=24.2, width=4.2, depth=5, through=True, corner_radius=2.02)])
+        payload = {'part': part.model_dump(), 'machine_id': 'fluidnc_servo_750w',
+                   'tools': [t.model_dump() for t in DEFAULT_TOOLS],
+                   'ai_config': {'provider': 'deepseek', 'base_url': 'https://api.deepseek.com',
+                                 'api_key': 'k', 'model': 'deepseek-flash'}}
+        # Mock LLM 返回空 items 且**不给** suggested_tools → 后端应确定性补一条补刀建议
+        with patch('app.services.ai_service._post_chat_completions_with_retry', AsyncMock(return_value=_Resp())):
+            r = TestClient(app).post('/api/ai/optimize-params', json=payload)
+        self.assertEqual(r.status_code, 200, r.text[:200])
+        st = r.json().get('suggested_tools') or []
+        self.assertEqual(len(st), 1, st)
+        self.assertLessEqual(st[0]['diameter'], 4.2 * 0.78)
+        self.assertIn('摆线', st[0].get('reason', ''))
+
+
 if __name__ == '__main__':
     unittest.main()
