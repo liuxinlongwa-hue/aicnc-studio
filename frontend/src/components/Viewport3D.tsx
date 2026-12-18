@@ -1515,7 +1515,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       // 仿真视图专注看切削，严禁误点弹出模型编辑面板
       if (stateRef.current.viewMode === 'simulate') return;
       const moved = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
-      if (moved > 5) return;
+      if (moved > 8) return;  // 5px 太严：触控板轻微抖动就被判「拖动」→ 点了没反应
 
       // 双击面 → 进入该面的 2D 草图（自己记时判定，避免第一次点击后选中状态/tooltip 干扰原生 dblclick）
       if (downBtn === 0 && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -3075,7 +3075,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         group.add(cyl);
 
         // 孔口细轮廓环（选中高亮，常态极低对比度不干扰视觉）
-        const ringGeo = new THREE.RingGeometry(Math.max(0.4, r - 0.35), r + 0.75, 36);
+        const ringGeo = new THREE.RingGeometry(Math.max(0.4, r - 0.35), r + 0.30, 36);  // 以前外径 +0.75 太宽 → 点面时容易误选孔
         ringGeo.rotateX(-Math.PI / 2);
         const ringMat = new THREE.MeshBasicMaterial({
           color: accent || '#64748b',
@@ -5180,8 +5180,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       </div>
 
       {/* 右上角：Fusion 360 风格 3D ViewCube + 实时联动 XYZ 三轴 */}
-      <div className="absolute top-2.5 right-2.5 z-10 flex flex-col items-end gap-1.5 select-none">
-        <div className="relative w-[102px] h-[102px] flex items-center justify-center">
+      <div className="absolute top-2.5 right-2.5 z-10 flex flex-col items-end gap-1.5 select-none pointer-events-none">
+        <div className="relative w-[102px] h-[102px] flex items-center justify-center pointer-events-auto">
           <button
             type="button"
             onClick={() => animateToView('iso')}

@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.9.83 — 2026-12-19
+
+### 修：右半边按钮点不动（被右上 ViewCube 容器透明层盖住）
+- 右上角 viewcube 容器（absolute right-2.5 z-10）没有 pointer-events-none → 宽屏/Retina（CSS 宽 ~1280）时它盖住「按工序分色」「过切/残留热力体检」按钮右半边
+- 修：容器 pointer-events-none，仅 ViewCube 本体 pointer-events-auto（复测 1280 宽：按钮右半边可点、ViewCube 仍可点）
+
+### 3D 点选容错
+- 点击判定阈值 5px → 8px（触控板轻微的 5px 抖动会被判「拖动」→ 点了没反应）
+- 孔口高亮环外径 r+0.75 → r+0.30（环太宽 → 点旁边的面时容易误选到孔）
+
 ## v0.9.82 — 2026-12-19
 
 ### 两条常驻提醒不再报黄 + 多层 dexel 倒扣体检自动运行
