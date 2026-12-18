@@ -3253,7 +3253,11 @@ def generate_operations_and_toolpaths(
     }
 
     # 侧面凸台已停用：侧面只支持向内切除（凹）；旧数据里的侧面 boss 直接忽略，不生成工序/不占轮廓
-    raw_active = [f for f in part.features if f.enabled and not (f.sketch_plane_is_side and f.type == "boss")]
+    raw_active = [
+        f
+        for f in part.features
+        if f.enabled and not (f.sketch_plane_is_side and f.type == "boss") and f.type != "shell"
+    ]  # shell 是建模特征（不产生 3 轴切削工序）
     # 只要“毛坯外形”比“成品外形”多出材料，就必须自动补一道外轮廓铣削工序：
     # - 圆形/ L 型 / 抱箍 / 自由异形：矩形毛坯的边角一定是余料，要铣掉；
     # - 矩形件但四周留了侧边余量：也要按成品尺寸把外圈切出来，不能只飞面/钻孔；

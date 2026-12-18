@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.9.37 — 2026-12-18
+
+### 第 3 步续：3D 抽壳（Shell）特征
+- 新增 FeatureType `shell`（FeatureItem.depth = 壁厚，顶面开口）
+- solid_kernel：用 OpenCASCADE `BRepOffsetAPI_MakeThickSolid` 做等壁厚抽壳
+- Step1 手动微调区加「抽壳壁厚 (mm) · 顶面开口」输入；shell 特征默认插在特征树最前（先抽壳再挖孔/型腔）
+- 抽壳失败（几何太复杂）→ stats.notes 提示「用 ↑↓ 把抽壳特征移到特征树最前」
+- cam_engine：raw_active 过滤 shell（建模特征，不产生 3 轴切削工序）
+- 实测：80×60×20 带型腔 + 孔的件，先抽壳 2mm → 体积 19.28 cm³（原 89.0），valid
+- 后端 124 测试通过（新增 shell 体积测试）
+
 ## v0.9.36 — 2026-12-18
 
 ### 特征「圆形（极坐标）阵列」

@@ -1616,6 +1616,9 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
               </span>
             </div>
           )}
+          {solidKernel?.stats?.notes && solidKernel.stats.notes.length > 0 && (
+            <div className="mt-1 text-[10px] text-sky-800">{solidKernel.stats.notes.join(' · ')}</div>
+          )}
         </div>
       )}
       {/* ==================== 可折叠精简底栏：手动微调外形与尺寸（默认收起，不占 AI 建模空间） ==================== */}
@@ -1807,6 +1810,55 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
             </label>
           ))}
         </div>
+
+        {/* 抽壳：顶面开口等壁厚抽壳（shell feature，solid_kernel B-Rep） */}
+        {(() => {
+          const shellFeat = part.features.find((f) => f.type === 'shell');
+          const shellVal = shellFeat ? Number(shellFeat.depth) || 0 : 0;
+          const maxShell = Math.max(0.5, Math.min(part.length_x, part.width_y) / 2 - 0.5);
+          return (
+            <label
+              className="mt-1.5 block pt-1.5 border-t border-slate-100"
+              title="顶面开口的等壁厚抽壳（OpenCASCADE B-Rep MakeThickSolid）；这是建模特征，3 轴刀路需自己加型腔工序"
+            >
+              <span className="text-[10px] text-slate-500">抽壳壁厚 (mm) · 顶面开口</span>
+              <input
+                type="number"
+                step="0.5"
+                min="0"
+                max={maxShell}
+                value={shellVal}
+                onChange={(e) => {
+                  const val = Math.max(0, Math.min(maxShell, Number(e.target.value) || 0));
+                  const filtered = part.features.filter((f) => f.type !== 'shell');
+                  if (val >= 0.2) {
+                    filtered.unshift({
+                      id: 'f_shell',
+                      name: `抽壳 壁厚${val}mm（顶面开口）`,
+                      type: 'shell',
+                      x: part.length_x / 2,
+                      y: part.width_y / 2,
+                      length: part.length_x,
+                      width: part.width_y,
+                      depth: val,
+                      through: true,
+                      corner_radius: 0,
+                      hole_strategy: 'auto',
+                      wall_finish_allowance: 0,
+                      floor_finish_allowance: 0,
+                      chamfer: 0,
+                      enabled: true,
+                      notes: '顶面开口等壁厚抽壳（OpenCASCADE B-Rep MakeThickSolid 建模特征）',
+                    });
+                  }
+                  onChangePart({ ...part, features: filtered });
+                }}
+                className="mt-0.5 w-full h-7 px-2 rounded border border-[#cfd7e3] num-mono text-xs text-slate-900 focus:border-[#2563eb] focus:outline-none"
+              />
+              <span className="text-[10px] text-slate-400">建模特征：实体做顶面开口的等壁厚抽壳（用内核体检可看体积变化）</span>
+            </label>
+          );
+        })()}
           </div>
         )}
       </div>

@@ -70,10 +70,14 @@ def _rounded_rect_pts(cx, cy, w, h, r, seg=8):
             pts.append((ccx + rr * math.cos(ang), ccy + rr * math.sin(ang)))
     return pts
 
+_BUILD_NOTES: dict[str, list[str]] = {}
+
+
 def build_solid(part: PartModel):
     """PartModel → 精确 TopoDS_Shape（唯一几何真相）。未装 OCP 或构建失败返回 None。"""
     if not HAS_OCP:
         return None
+    _notes: list[str] = []
     try:
         # 1. 根据成品形状构造真实非矩形或矩形 3D 实体：X:[0,lx], Y:[0,ly], Z:[-lz,0]
         if part.part_shape == "freeform" and len(part.outline_points) >= 3:
@@ -155,6 +159,36 @@ def build_solid(part: PartModel):
                 ax = gp_Ax2(gp_Pnt(f.x, f.y, -dep), gp_Dir(0.0, 0.0, 1.0))
                 cyl = BRepPrimAPI_MakeCylinder(ax, f.diameter / 2.0, dep + 1.0).Shape()
                 solid = BRepAlgoAPI_Cut(solid, cyl).Shape()
+            elif f.type == "shell" and f.depth > 0.2:
+                # 顶面开口等壁厚抽壳（OpenCASCADE MakeThickSolid）
+                try:
+                    from OCP.BRepAdaptor import BRepAdaptor_Surface
+                    from OCP.GeomAbs import GeomAbs_Plane
+                    from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeThickSolid
+                    from OCP.collections import List_TopoDS_Shape
+
+                    _closing = List_TopoDS_Shape()
+                    _sexp = TopExp_Explorer(solid, TopAbs_FACE)
+                    while _sexp.More():
+                        _sfa = _ocp_face(_sexp.Current())
+                        _sad = BRepAdaptor_Surface(_sfa)
+                        if _sad.GetType() == GeomAbs_Plane:
+                            _sn = _sad.Plane().Axis().Direction()
+                            _sloc = _sad.Plane().Location()
+                            if abs(abs(_sn.Z()) - 1.0) < 1e-6 and abs(_sloc.Z()) < 0.05:
+                                _closing.Append(_sfa)
+                        _sexp.Next()
+                    if _closing.Size() > 0:
+                        _smk = BRepOffsetAPI_MakeThickSolid()
+                        _smk.MakeThickSolidByJoin(solid, _closing, -float(f.depth), 1e-3)
+                        _smk.Build()
+                        if _smk.IsDone():
+                            solid = _smk.Shape()
+                            _notes.append('抽壳已生效（顶面开口等壁厚）')
+                        else:
+                            _notes.append('抽壳未能生效：几何太复杂。试试用 ↑↓ 把抽壳特征移到特征树最前（先抽壳再挖孔/型腔）')
+                except Exception:
+                    _notes.append('抽壳未能生效：几何太复杂。试试用 ↑↓ 把抽壳特征移到特征树最前（先抽壳再挖孔/型腔）')
             elif f.type in ("pocket", "slot") and f.depth > 0.2:
                 if len(f.polygon_points) >= 3:
                     poly = BRepBuilderAPI_MakePolygon()
@@ -366,6 +400,10 @@ def build_solid(part: PartModel):
                             solid = mk_hc.Shape()
             except Exception:
                 pass
+        try:
+            _BUILD_NOTES[_shape_key(part)] = _notes
+        except Exception:
+            pass
         return solid
     except Exception:
         import traceback
@@ -455,6 +493,7 @@ def solid_stats(part: PartModel) -> dict:
         return {"available": False, "reason": "实体构建失败（特征拓扑异常）"}
     try:
         stats = _stats_of_shape(shape)
+        stats["notes"] = list(_BUILD_NOTES.get(key, []))
     except Exception:
         import traceback
         traceback.print_exc()

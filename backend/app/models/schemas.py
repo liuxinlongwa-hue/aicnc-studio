@@ -18,6 +18,7 @@ FeatureType = Literal[
     "surface_finish",
     "surface_waterline",
     "surface_rough",
+    "shell",
 ]
 SketchEntityKind = Literal["centerline", "line", "arc", "rect", "circle", "slot", "polygon"]
 HoleStrategy = Literal["auto", "peck_drill", "helical_bore"]

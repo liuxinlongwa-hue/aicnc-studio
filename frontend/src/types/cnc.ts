@@ -13,7 +13,8 @@ export type FeatureType =
   | 'engrave_image'
   | 'surface_finish'
   | 'surface_waterline'
-  | 'surface_rough';
+  | 'surface_rough'
+  | 'shell';
 export type SketchEntityKind = 'centerline' | 'line' | 'arc' | 'rect' | 'circle' | 'slot' | 'polygon';
 export type HoleStrategy = 'auto' | 'peck_drill' | 'helical_bore';
 export type CutDirection = 'auto' | 'climb' | 'conventional';
@@ -666,6 +667,7 @@ export interface SolidKernelStats {
   solids?: number;
   bbox?: number[];
   reason?: string;
+  notes?: string[];
 }
 
 export interface SolidKernelMesh {

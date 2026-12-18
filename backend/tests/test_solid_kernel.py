@@ -47,6 +47,13 @@ class TestSolidKernel(unittest.TestCase):
         expect = 100 * 50 * 20 - 5 * (30 * 20 - (4 - math.pi) * 16)
         self.assertAlmostEqual(st['volume_mm3'], expect, delta=expect * 0.002)
         self.assertTrue(st['valid'])
+    def test_shell_volume(self) -> None:
+        feat = {'id': 'f_shell', 'name': 'shell', 'type': 'shell', 'x': 50, 'y': 25, 'length': 100,
+                'width': 50, 'depth': 2, 'through': True, 'enabled': True}
+        st = sk.solid_stats(_box_part([feat]))
+        # 100×50×20 外 box，顶面开口，壁/底 2mm → 外部 100000 − 内部 96×46×18=79488
+        self.assertAlmostEqual(st['volume_mm3'], 100 * 50 * 20 - 96 * 46 * 18, delta=10)
+        self.assertTrue(st['valid'])
     def test_tessellation_matches_box(self) -> None:
         mesh = sk.tessellate_part(_box_part(), 0.15)
         self.assertTrue(mesh['available'])
