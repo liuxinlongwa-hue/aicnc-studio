@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Factory, Gauge, Monitor, Pencil, Plus, Trash2 } from 'lucide-react';
+import { EyeOff, Factory, Gauge, Monitor, Pencil, Plus, Trash2 } from 'lucide-react';
 import type {
   ControllerType,
   CoolantMode,
@@ -80,6 +80,22 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
   const [newMachX, setNewMachX] = useState(400);
   const [newMachY, setNewMachY] = useState(300);
   const [newMachZ, setNewMachZ] = useState(150);
+  const [showAllMachines, setShowAllMachines] = useState(false);
+  const [machineQuery, setMachineQuery] = useState('');
+  const [hiddenMachineIds, setHiddenMachineIds] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem('aicnc_hidden_machines_v1') || '[]'); } catch { return []; }
+  });
+
+  useEffect(() => {
+    try { localStorage.setItem('aicnc_hidden_machines_v1', JSON.stringify(hiddenMachineIds)); } catch { /* ignore */ }
+  }, [hiddenMachineIds]);
+
+  const _mq = machineQuery.trim().toLowerCase();
+  const machineMatches = (m: MachineProfile) => !_mq || `${m.short_name} ${m.name}`.toLowerCase().includes(_mq);
+  const visibleMachines = allMachines.filter((m) => m.id === machineId || (!hiddenMachineIds.includes(m.id) && machineMatches(m)));
+  const otherVisibleCount = visibleMachines.filter((m) => m.id !== machineId).length;
+  const expandMachineList = showAllMachines || !!_mq;
+  const displayedMachines = expandMachineList ? visibleMachines : visibleMachines.filter((m) => m.id === machineId);
 
   const effPower = machineOverride.spindle_kw ?? currentMachine?.spindle_kw ?? 7.5;
   const effSpindleType: SpindleType =
@@ -312,7 +328,26 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
         )}
 
         <div className="space-y-2">
-          {allMachines.map((m) => {
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              value={machineQuery}
+              onChange={(e) => setMachineQuery(e.target.value)}
+              placeholder="搜索机床（名称/型号）…"
+              aria-label="搜索机床"
+              className="flex-1 h-7 px-2 rounded border border-[#cfd7e3] bg-[#fafbfd] text-[11px]"
+            />
+            {expandMachineList && (
+              <button
+                type="button"
+                onClick={() => { setShowAllMachines(false); setMachineQuery(''); }}
+                className="h-7 px-2 rounded border border-slate-200 bg-white hover:bg-slate-50 text-[10.5px] text-slate-600 shrink-0"
+              >
+                收起列表
+              </button>
+            )}
+          </div>
+          {displayedMachines.map((m) => {
             const active = m.id === machineId;
             const isCustom = customMachines.some((cm) => cm.id === m.id);
             return (
@@ -354,6 +389,19 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                     >
                       {m.has_atc ? '带自动刀库' : '无刀库 · 手动换刀'}
                     </span>
+                    {!active && (
+                      <button
+                        type="button"
+                        title="从列表里隐藏这台机床（可恢复）"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setHiddenMachineIds((prev) => (prev.includes(m.id) ? prev : [...prev, m.id]));
+                        }}
+                        className="p-1 rounded text-slate-400 hover:text-amber-600 hover:bg-amber-50"
+                      >
+                        <EyeOff className="w-3 h-3" />
+                      </button>
+                    )}
                     {isCustom && onUpdateCustomMachine && (
                       <button
                         type="button"
@@ -393,6 +441,24 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
               </div>
             );
           })}
+          {!expandMachineList && otherVisibleCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowAllMachines(true)}
+              className="w-full h-7 rounded border border-slate-200 bg-white hover:bg-slate-50 text-[10.5px] text-slate-600 font-medium"
+            >
+              展开其他机床（{otherVisibleCount} 台）
+            </button>
+          )}
+          {hiddenMachineIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setHiddenMachineIds([])}
+              className="w-full h-6 rounded text-[10px] text-slate-500 hover:text-slate-800 underline"
+            >
+              已隐藏 {hiddenMachineIds.length} 台机床 · 恢复显示
+            </button>
+          )}
         </div>
       </div>
 
