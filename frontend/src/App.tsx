@@ -1713,12 +1713,13 @@ export default function App() {
     setAiParamResult(null);
   };
 
-  const handleRequestAIOptimizeParams = async () => {
-    if (!part) return;
+  const handleRequestAIOptimizeParams = async (partOverride?: PartModel) => {
+    const targetPart = partOverride ?? part;
+    if (!targetPart) return;
     setAiParamLoading(true);
     try {
       const res = await optimizeParamsWithAI({
-        part,
+        part: targetPart,
         machine_id: machineId,
         machine_override: machineOverride,
         cut_aggressiveness: cutAggressiveness,
@@ -2476,6 +2477,11 @@ export default function App() {
                 onOpenDatumPlaneSketch={handleOpenDatumPlaneSketch}
                 onClearAll={handleClearAll}
                 onDeleteStock={handleDeleteStock}
+                onAfterAiBuild={(nextPart) => {
+                  if (aiConfig.api_key || aiConfig.provider === 'ollama') {
+                    void handleRequestAIOptimizeParams(nextPart);
+                  }
+                }}
               />
             )}
             {currentStep === 2 && (

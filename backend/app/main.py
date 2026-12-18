@@ -344,6 +344,40 @@ async def ai_build_from_prompt(req: TextToCADRequest):
     )
 
 
+@app.post("/api/ai/build-from-prompt/stream")
+async def ai_build_from_prompt_stream(req: TextToCADRequest):
+    """AI 建模流式版：NDJSON 事件 — {"type":"delta","text":...} 逐 token，最后 {"type":"result","data": TextToCADResponse}。"""
+    import asyncio
+
+    q: asyncio.Queue = asyncio.Queue()
+
+    async def _run():
+        try:
+            res = await build_part_from_prompt(
+                req.prompt, req.current_part, req.ai_config,
+                chat_history=req.chat_history, recent_actions=req.recent_actions,
+                mentions=req.mentions, tools=req.tools,
+                on_delta=lambda t: q.put_nowait({"type": "delta", "text": t}),
+            )
+            q.put_nowait({"type": "result", "data": res.model_dump()})
+        except Exception as e:  # noqa: BLE001
+            q.put_nowait({"type": "error", "message": str(e)[:300]})
+        finally:
+            q.put_nowait(None)
+
+    async def _gen():
+        task = asyncio.create_task(_run())
+        while True:
+            item = await q.get()
+            if item is None:
+                break
+            yield json.dumps(item, ensure_ascii=False) + "\n"
+
+        await task
+
+    return StreamingResponse(_gen(), media_type="application/x-ndjson")
+
+
 @app.post("/api/engrave/image")
 async def engrave_image_upload(
     file: UploadFile = File(...),

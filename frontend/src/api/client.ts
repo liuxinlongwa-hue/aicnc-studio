@@ -246,6 +246,48 @@ export function buildPartFromPrompt(payload: {
   });
 }
 
+export async function buildPartFromPromptStream(
+  payload: {
+    prompt: string;
+    current_part: PartModel | null;
+    ai_config: AIProviderConfig;
+    chat_history?: AIChatTurn[];
+    recent_actions?: string[];
+    mentions?: { kind: 'tool' | 'feature'; id: string; label?: string }[];
+    tools?: ToolItem[];
+  },
+  onDelta: (text: string) => void,
+): Promise<TextToCADResponse> {
+  const resp = await fetch(`${API_BASE}/ai/build-from-prompt/stream`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok || !resp.body) throw new Error(`HTTP ${resp.status}`);
+  const reader = resp.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  let result: TextToCADResponse | null = null;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let idx: number;
+    while ((idx = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, idx).trim();
+      buf = buf.slice(idx + 1);
+      if (!line) continue;
+      const ev = JSON.parse(line);
+      if (ev.type === 'delta') onDelta(String(ev.text || ''));
+      else if (ev.type === 'result') result = ev.data as TextToCADResponse;
+      else if (ev.type === 'error') throw new Error(String(ev.message || 'AI 流式请求失败'));
+    }
+  }
+  if (!result) throw new Error('AI 流式响应缺失结果');
+  return result;
+}
+
+
 export function previewTextEngrave(payload: {
   text: string;
   font_size_mm: number;

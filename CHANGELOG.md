@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.9.69 — 2026-12-18
+
+### AI 建模流式返回 + 建模后自动 AI 参数建议
+- 新端点 `/api/ai/build-from-prompt/stream`：NDJSON 事件流 — delta(token) → result(TextToCADResponse)
+  - `_post_chat_completions_stream`：httpx SSE stream，逐块回调 on_delta；build_part_from_prompt 加 on_delta 参数
+- 前端：`buildPartFromPromptStream(payload, onDelta)` 读流；Step1Import 的 busy 行显示实时生成预览
+- 建模成功后自动调用 AI 参数优化（有 API Key 时）→ 直接应用 overrides（handleRequestAIOptimizeParams 支持传入新 part）
+- 新增 test_ai_stream_endpoint.py；后端 148 测试
+
 ## v0.9.68 — 2026-12-18
 
 ### AI 建模：结构校验→报错回喂自修 / 上下文瘦身 / 按官方文档做多轮对话

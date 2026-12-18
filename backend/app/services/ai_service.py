@@ -335,6 +335,51 @@ async def _post_chat_completions_with_retry(
     raise last_exc
 
 
+async def _post_chat_completions_stream(
+    base_url: str,
+    api_key: str,
+    payload: dict,
+    on_delta,
+    timeout_s: float = 120.0,
+):
+    """SSE 流式版 chat/completions：逐块回调 on_delta(text)。返回 (status_code, content, meta)。"""
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    url = f"{base_url}/chat/completions"
+    p = {**payload, "stream": True}
+    parts: list[str] = []
+    meta: dict = {}
+    async with httpx.AsyncClient(timeout=timeout_s) as client:
+        async with client.stream("POST", url, headers=headers, json=p) as resp:
+            if resp.status_code != 200:
+                body = (await resp.aread()).decode("utf-8", "ignore")
+                return resp.status_code, "", {"error": body[:300]}
+            async for line in resp.aiter_lines():
+                if not line.startswith("data:"):
+                    continue
+                chunk = line[5:].strip()
+                if chunk == "[DONE]":
+                    break
+                try:
+                    j = json.loads(chunk)
+                except Exception:
+                    continue
+                if j.get("model"):
+                    meta["model"] = j["model"]
+                ch = j.get("choices") or []
+                if not ch:
+                    continue
+                t = (ch[0].get("delta") or {}).get("content") or ""
+                if t:
+                    parts.append(t)
+                    try:
+                        on_delta(t)
+                    except Exception:
+                        pass
+    return 200, "".join(parts), meta
+
+
 async def test_ai_connection(cfg: AIProviderConfig) -> AITestResponse:
     provider, base_url, api_key, model, _ = _resolve_effective_config(cfg)
     if not base_url:
@@ -1998,6 +2043,7 @@ async def build_part_from_prompt(
     recent_actions: Optional[list[str]] = None,
     mentions: Optional[list[MentionRef]] = None,
     tools: Optional[list[ToolItem]] = None,
+    on_delta=None,
 ) -> TextToCADResponse:
     """
     核心功能：用大白话直接 AI 精确建模（支持从零形容毛坯/飞面/钻孔/R角/螺旋镗孔/外轮廓/刻字，也支持多轮记忆、相对修改、歧义主动询问选项与撤销/重做）。
@@ -2167,7 +2213,18 @@ async def build_part_from_prompt(
 
         fallback_reason = ""
         try:
-            resp = await _post_chat_completions_with_retry(base_url, api_key, req_payload, timeout_s=60.0, max_retries=2)
+            if on_delta is not None:
+                _st, _sc, _meta = await _post_chat_completions_stream(base_url, api_key, req_payload, on_delta)
+
+                class _StreamResp:  # 适配原来的 resp.status_code / resp.json() 用法
+                    status_code = _st
+
+                    def json(self):
+                        return {"model": _meta.get("model", model), "choices": [{"message": {"content": _sc}}]}
+
+                resp = _StreamResp()
+            else:
+                resp = await _post_chat_completions_with_retry(base_url, api_key, req_payload, timeout_s=60.0, max_retries=2)
             if resp.status_code == 200:
                 data = resp.json()
                 actual_model = data.get("model", model)

@@ -34,6 +34,7 @@ import { clampDatumOffset, datumOffsetExists, datumPlaneName } from '../utils/da
 import {
   analyzeDrawingImage,
   buildPartFromPrompt,
+  buildPartFromPromptStream,
   exportRealStep,
   previewTextEngrave,
   upload3DModel,
@@ -64,6 +65,7 @@ interface Step1ImportProps {
   onOpenDatumPlaneSketch?: (dp: DatumPlane) => void;
   onClearAll?: () => void;
   onDeleteStock?: () => void;
+  onAfterAiBuild?: (part: PartModel) => void;
 }
 
 type Step1Tab = 'prompt' | 'engrave' | 'import';
@@ -136,6 +138,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
   onOpenDatumPlaneSketch,
   onClearAll,
   onDeleteStock,
+  onAfterAiBuild,
 }) => {
   const imgInputRef = useRef<HTMLInputElement | null>(null);
   const cadInputRef = useRef<HTMLInputElement | null>(null);
@@ -147,6 +150,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
   const [datumZ, setDatumZ] = useState<string>('-5');
   const [datumMsg, setDatumMsg] = useState<string>('');
   const [busy, setBusy] = useState<'prompt' | 'image' | 'cad' | 'step' | 'engrave_img' | null>(null);
+  const [streamPreview, setStreamPreview] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [cadScriptNotes, setCadScriptNotes] = useState<string[]>([]);
   const [dragActive, setDragActive] = useState(false);
@@ -402,15 +406,19 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
         role: m.role,
         content: m.text,
       }));
-      const res = await buildPartFromPrompt({
-        prompt: text,
-        current_part: incrementalMode ? part : null,
-        ai_config: aiConfig,
-        chat_history: chatTurns,
-        recent_actions: recentActions.slice(-10),
-        mentions: mentionItems,
-        tools,
-      });
+      setStreamPreview('');
+      const res = await buildPartFromPromptStream(
+        {
+          prompt: text,
+          current_part: incrementalMode ? part : null,
+          ai_config: aiConfig,
+          chat_history: chatTurns,
+          recent_actions: recentActions.slice(-10),
+          mentions: mentionItems,
+          tools,
+        },
+        (d) => setStreamPreview((prev) => (prev + d).slice(-500)),
+      );
 
       if (res.needs_clarification && res.clarification && res.clarification.options.length > 0) {
         onAppendAIMessage?.({
@@ -445,6 +453,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
       }
 
       onChangePart(res.part, `AI建模：${res.summary}`);
+      onAfterAiBuild?.(res.part);
       if (!incrementalMode) setIncrementalMode(true);
       onRecordAction?.(`AI建模：${res.summary}`);
       onAppendAIMessage?.({
@@ -993,6 +1002,11 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                 <div className="flex items-center gap-2 px-2.5 py-1.5 text-xs text-[#2563eb] font-medium">
                   <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                   <span>AI 正在理解并直接更新 3D 模型...</span>
+                  {streamPreview && (
+                    <span className="text-[10px] text-slate-400 font-mono truncate max-w-[380px]" title={streamPreview}>
+                      {streamPreview.slice(-90)}
+                    </span>
+                  )}
                 </div>
               )}
             </div>
