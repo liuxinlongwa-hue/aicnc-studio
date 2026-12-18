@@ -577,6 +577,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const [simAuditMode, setSimAuditMode] = useState(false);
   const [simAuditResult, setSimAuditResult] = useState<DeviationAuditResult | null>(null);
   const [simReconcile, setSimReconcile] = useState<SimReconcileResult | null>(null);
+  const [replanBusy, setReplanBusy] = useState(false);
   const [showKernelMesh, setShowKernelMesh] = useState(false);
   const [aiFxLabel, setAiFxLabel] = useState<string | null>(null);
   const aiFxTimerRef = useRef<number | null>(null);
@@ -4763,6 +4764,12 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     segTimeline,
   ]);
 
+  // 「重新算刀路」点击后给反馈：新 plan 到了就结束 busy（按钮变「重算中…」→ 恢复）
+  useEffect(() => {
+    if (replanBusy) setReplanBusy(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plan]);
+
   const faceStyle =
     'absolute inset-0 flex items-center justify-center text-[10px] font-semibold tracking-wider text-slate-700 bg-[#f8fafc]/95 border border-slate-400/70 hover:bg-[#2563eb] hover:text-white hover:border-[#1d4ed8] transition-colors cursor-pointer select-none shadow-inner';
 
@@ -5336,11 +5343,12 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           {!simReconcile.ok && onReplan && (
             <button
               type="button"
-              onClick={() => onReplan()}
-              className="ml-2 underline font-semibold hover:text-amber-700"
+              onClick={() => { setReplanBusy(true); onReplan(); }}
+              disabled={replanBusy}
+              className="ml-2 underline font-semibold hover:text-amber-700 disabled:opacity-50"
               title="刀路可能是旧版本算的 / 改了参数没重算 → 点此重新生成刀路"
             >
-              🔄 重新算刀路
+              {replanBusy ? '⏳ 重算中…' : '🔄 重新算刀路'}
             </button>
           )}
         </div>
