@@ -576,6 +576,11 @@ async def _call_live_llm_for_features(
                 "diameter": t.diameter,
                 "flute_length": t.flute_length,
                 "stickout": t.stickout,
+                "flutes": t.flutes,
+                "corner_radius": t.corner_radius,
+                "shank_diameter": t.shank_diameter,
+                "coating": t.coating,
+                "material": t.material,
                 "suitable_for_steel": t.suitable_for_steel,
             }
             for t in tools
@@ -601,8 +606,14 @@ async def _call_live_llm_for_features(
             {
                 k: o.get(k)
                 for k in (
-                    "feature_id", "feature_name", "op_type", "tool_name", "rpm",
-                    "feed_xy", "feed_z", "step_down", "step_over", "cut_direction_used", "status",
+                    "feature_id", "feature_name", "op_type", "op_label", "strategy_desc",
+                    "tool_id", "tool_number", "tool_name", "tool_diameter", "flute_length", "stickout", "shank_diameter",
+                    "rpm", "spindle_direction", "feed_xy", "feed_z", "feed_finish", "feed_ramp", "ramp_angle_deg",
+                    "corner_decel_pct", "step_down", "step_over", "safe_z", "coolant", "coolant_mode", "overshoot_mm",
+                    "estimated_seconds", "load_percent", "vc_m_min", "fz_mm", "torque_nm",
+                    "drill_mode", "peck_q", "thread_spec", "thread_pitch",
+                    "cut_direction_used", "anti_witness_mark", "spring_pass", "use_cutter_comp",
+                    "status", "skipped", "skip_reason", "messages",
                 )
             }
             for o in (current_operations or [])[:60]
@@ -2755,6 +2766,8 @@ async def optimize_cutting_params_with_ai(
                 "max_rpm": machine.max_rpm,
                 "rigidity_factor": machine.rigidity_factor,
                 "coolant_mode": cool_cn,
+                "has_atc": machine.has_atc,
+                "has_flood_coolant": machine.has_flood_coolant,
             },
             "material": {**_material_std_ctx(material), "coolant_advice": material.coolant_advice},
             "operations": [
@@ -2765,15 +2778,46 @@ async def optimize_cutting_params_with_ai(
                     "op_label": o.op_label,
                     "tool_name": o.tool_name,
                     "tool_diameter": o.tool_diameter,
+                    "tool_number": o.tool_number,
+                    "flute_length": o.flute_length,
+                    "stickout": o.stickout,
+                    "shank_diameter": o.shank_diameter,
                     "baseline_rpm": o.rpm,
+                    "baseline_spindle_direction": o.spindle_direction,
                     "baseline_feed_xy": o.feed_xy,
                     "baseline_feed_z": o.feed_z,
+                    "baseline_feed_finish": o.feed_finish,
+                    "baseline_feed_ramp": o.feed_ramp,
+                    "baseline_ramp_angle_deg": o.ramp_angle_deg,
+                    "baseline_corner_decel_pct": o.corner_decel_pct,
                     "baseline_step_down": o.step_down,
                     "baseline_step_over": o.step_over,
+                    "baseline_vc_m_min": o.vc_m_min,
+                    "baseline_fz_mm": o.fz_mm,
+                    "baseline_torque_nm": o.torque_nm,
                     "baseline_load_pct": o.load_percent,
+                    "baseline_estimated_seconds": o.estimated_seconds,
+                    "baseline_coolant": o.coolant,
+                    "baseline_coolant_mode": o.coolant_mode,
+                    "baseline_cut_direction": o.cut_direction_used,
+                    "baseline_anti_witness_mark": o.anti_witness_mark,
+                    "baseline_spring_pass": o.spring_pass,
+                    "baseline_overshoot_mm": o.overshoot_mm,
+                    "baseline_drill_mode": o.drill_mode,
+                    "baseline_peck_q": o.peck_q,
+                    "baseline_thread_spec": o.thread_spec,
+                    "baseline_thread_pitch": o.thread_pitch,
                 }
                 for o in valid_ops
             ],
+            "tools": [
+                {"t": t.t_number, "name": t.name, "type": t.type, "diameter": t.diameter,
+                 "flutes": t.flutes, "flute_length": t.flute_length, "stickout": t.stickout,
+                 "shank_diameter": t.shank_diameter, "corner_radius": t.corner_radius,
+                 "coating": t.coating, "material": t.material}
+                for t in tools if t.enabled
+            ],
+            "total_estimated_seconds": round(sum(o.estimated_seconds for o in valid_ops), 1),
         }
         payload = {
             "model": model,

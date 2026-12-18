@@ -84,9 +84,16 @@ def evaluate_agent_state(
         {
             "feature_id": o.feature_id, "feature_name": o.feature_name, "op_type": o.op_type,
             "status": o.status, "tool": o.tool_name, "rpm": o.rpm, "feed_xy": o.feed_xy,
-            "feed_z": o.feed_z, "step_down": o.step_down, "step_over": o.step_over,
+            "feed_z": o.feed_z, "feed_finish": o.feed_finish, "feed_ramp": o.feed_ramp,
+            "ramp_angle_deg": o.ramp_angle_deg, "corner_decel_pct": o.corner_decel_pct,
+            "step_down": o.step_down, "step_over": o.step_over,
             "tool_diameter": o.tool_diameter, "stickout": o.stickout,
             "flute_length": o.flute_length, "shank_diameter": o.shank_diameter,
+            "vc_m_min": o.vc_m_min, "fz_mm": o.fz_mm, "torque_nm": o.torque_nm,
+            "load_percent": o.load_percent, "estimated_seconds": o.estimated_seconds,
+            "coolant": o.coolant, "coolant_mode": o.coolant_mode,
+            "anti_witness_mark": o.anti_witness_mark, "spring_pass": o.spring_pass,
+            "overshoot_mm": o.overshoot_mm, "drill_mode": o.drill_mode, "peck_q": o.peck_q,
             "cut_direction": o.cut_direction_used, "messages": o.messages[:2],
         }
         for o in ops[:50]
@@ -301,7 +308,9 @@ async def run_process_agent(
                 "material": _material_std_ctx(material),
                 "tools": [
                     {"id": t.id, "t_number": t.t_number, "name": t.name, "type": t.type,
-                     "diameter": t.diameter, "flute_length": t.flute_length, "stickout": t.stickout}
+                     "diameter": t.diameter, "flute_length": t.flute_length, "stickout": t.stickout,
+                     "flutes": t.flutes, "shank_diameter": t.shank_diameter,
+                     "corner_radius": t.corner_radius, "coating": t.coating, "material": t.material}
                     for t in tools if t.enabled
                 ],
                 "overrides": [o.model_dump(exclude_none=True) for o in cur_overrides],

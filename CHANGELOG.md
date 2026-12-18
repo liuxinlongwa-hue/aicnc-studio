@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.66 — 2026-12-18
+
+### AI 上下文补全「中间过程参数」：所有进给/转速/切深/负载/刀几何全带上
+- review 的 current_operations 从 11 个 key → 40+ 个：feed_finish/feed_ramp/ramp_angle_deg/corner_decel_pct/vc_m_min/fz_mm/torque_nm/load_percent/estimated_seconds/coolant/spring_pass/anti_witness_mark/drill_mode/peck_q/thread_*/overshoot_mm 等
+- AI 参数优化 operations 全部字段带 baseline_ 前缀；新增 tools 列表与 total_estimated_seconds
+- 多步 Agent 的 evaluation.operations 同样补全（feed_finish/feed_ramp/vc/fz/torque/load/estimated_seconds…）
+- tools 上下文补 flutes/corner_radius/shank_diameter/coating/material
+
 ## v0.9.65 — 2026-12-18
 
 ### AI（审查 / 参数优化 / 多步Agent）上下文注入材料标准数据 + 机床全参数

@@ -25,5 +25,16 @@ class TestAiMaterialStandardContext(unittest.TestCase):
         self.assertIn('标准切削数据', src)
 
 
+    def test_agent_operation_rows_have_full_params(self) -> None:
+        from app.data.presets import DEFAULT_TOOLS, MACHINES, DEFAULT_BLANK_PART
+        from app.services.agent_service import evaluate_agent_state
+        ev = evaluate_agent_state(DEFAULT_BLANK_PART, MACHINES['mitsubishi_m70_manual'], MATERIALS['a3_steel'], DEFAULT_TOOLS, [])
+        self.assertTrue(ev['operations'])
+        keys = set(ev['operations'][0].keys())
+        for k in ('feed_finish', 'feed_ramp', 'ramp_angle_deg', 'corner_decel_pct', 'vc_m_min',
+                  'fz_mm', 'torque_nm', 'load_percent', 'estimated_seconds', 'coolant', 'overshoot_mm'):
+            self.assertIn(k, keys)
+
+
 if __name__ == '__main__':
     unittest.main()
