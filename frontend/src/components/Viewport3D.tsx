@@ -4078,7 +4078,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           { key: 'left', label: '顶口左边', a: [feat.x - hw, feat.y - hh + edgeTrim], b: [feat.x - hw, feat.y + hh - edgeTrim] },
           { key: 'right', label: '顶口右边', a: [feat.x + hw, feat.y - hh + edgeTrim], b: [feat.x + hw, feat.y + hh - edgeTrim] },
         ];
-        for (const pe of pkEdges) {
+        for (const pe of (feat.type === 'slot' ? [] : pkEdges)) {
           const eRefId = `edge_pocket_rim_${feat.id}`;  // 顶口整圈边：4 直边 + 4 圆角弧边共用一个 geomRef
           const eSel = selectedGeomIds.has(eRefId);
           const [ax, , az] = toThree(pe.a[0], pe.a[1], 0);
@@ -4127,47 +4127,47 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         if (feat.type === 'slot') {
           const rc = Math.min(feat.corner_radius ?? 0, hh * 0.99, hw * 0.99);
           if (rc > 0.15) {
-            const arcDefs = [
-              { key: 'fr', label: '前右圆边', cx: feat.x + hw - rc, cy: feat.y - hh + rc, a0: -Math.PI / 2 },
-              { key: 'fl', label: '前左圆边', cx: feat.x - hw + rc, cy: feat.y - hh + rc, a0: -Math.PI },
-              { key: 'bl', label: '后左圆边', cx: feat.x - hw + rc, cy: feat.y + hh - rc, a0: Math.PI / 2 },
-              { key: 'br', label: '后右圆边', cx: feat.x + hw - rc, cy: feat.y + hh - rc, a0: 0 },
-            ];
-            for (const ad of arcDefs) {
-              const aRefId = `edge_pocket_rim_${feat.id}`;
-              const aSel = selectedGeomIds.has(aRefId);
-              const pts: THREE.Vector3[] = [];
-              for (let i = 0; i <= 14; i++) {
-                const a = ad.a0 + (Math.PI / 2) * (i / 14);
-                const [txa, , tza] = toThree(ad.cx + rc * Math.cos(a), ad.cy + rc * Math.sin(a), 0);
-                pts.push(new THREE.Vector3(txa, 0.22, tza));
-              }
-              const arcCurve = new THREE.CatmullRomCurve3(pts);
-              const arcMesh = new THREE.Mesh(
-                new THREE.TubeGeometry(arcCurve, 28, 0.35, 6, false),
-                new THREE.MeshBasicMaterial({
-                  color: aSel ? '#2563eb' : '#f59e0b',
-                  transparent: true,
-                  opacity: aSel ? 0.95 : pickFilter === 'edge' ? 0.68 : 0.002,
-                }),
-              );
-              arcMesh.userData = {
-                geomRef: {
-                  id: aRefId,
-                  kind: 'edge',
-                  label: `${feat.name} 顶口整圈边`,
-                  position: [ad.cx, ad.cy, 0],
-                  size_hint: `圆角弧边 R${rc} · 当前倒角 C${feat.chamfer ?? 0}`,
-                  current_chamfer: feat.chamfer ?? 0,
-                  linked_feature_id: feat.id,
-                } as SelectedGeomRef,
-                pickPriority: 11,
-                hoverTitle: `型腔顶边（整圈）：${feat.name} ${ad.label}`,
-                hoverSubtitle: `圆角 R${rc} · 单击/多选可让 AI 倒斜角或修改`,
-              };
-              pickablesOverlayRef.current.push(arcMesh);
-              group.add(arcMesh);
-            }
+            // 整圈连续顶口边（4 直边 + 4 圆角弧一次成环）→ 单个 TubeGeometry，无拼接缝
+            const loopPts: THREE.Vector3[] = [];
+            const addLoopPt = (px: number, py: number) => {
+              const [lpx, , lpz] = toThree(px, py, 0);
+              loopPts.push(new THREE.Vector3(lpx, 0.22, lpz));
+            };
+            const xl = feat.x - hw, xr = feat.x + hw, yf = feat.y - hh, yb = feat.y + hh;
+            addLoopPt(xl + rc, yf); addLoopPt(xr - rc, yf);
+            for (let i = 1; i <= 12; i++) { const a = -Math.PI / 2 + (Math.PI / 2) * (i / 12); addLoopPt(xr - rc + rc * Math.cos(a), yf + rc + rc * Math.sin(a)); }
+            addLoopPt(xr, yb - rc);
+            for (let i = 1; i <= 12; i++) { const a = (Math.PI / 2) * (i / 12); addLoopPt(xr - rc + rc * Math.cos(a), yb - rc + rc * Math.sin(a)); }
+            addLoopPt(xl + rc, yb);
+            for (let i = 1; i <= 12; i++) { const a = Math.PI / 2 + (Math.PI / 2) * (i / 12); addLoopPt(xl + rc + rc * Math.cos(a), yb - rc + rc * Math.sin(a)); }
+            addLoopPt(xl, yf + rc);
+            for (let i = 1; i <= 11; i++) { const a = Math.PI + (Math.PI / 2) * (i / 12); addLoopPt(xl + rc + rc * Math.cos(a), yf + rc + rc * Math.sin(a)); }
+            const loopCurve = new THREE.CatmullRomCurve3(loopPts, true, 'centripetal');
+            const loopSel = selectedGeomIds.has(`edge_pocket_rim_${feat.id}`);
+            const loopMesh = new THREE.Mesh(
+              new THREE.TubeGeometry(loopCurve, 260, 0.35, 6, true),
+              new THREE.MeshBasicMaterial({
+                color: loopSel ? '#2563eb' : '#f59e0b',
+                transparent: true,
+                opacity: loopSel ? 0.95 : pickFilter === 'edge' ? 0.68 : 0.002,
+              }),
+            );
+            loopMesh.userData = {
+              geomRef: {
+                id: `edge_pocket_rim_${feat.id}`,
+                kind: 'edge',
+                label: `${feat.name} 顶口整圈边`,
+                position: [feat.x, feat.y, 0],
+                size_hint: `整圈 · R${rc} · 当前倒角 C${feat.chamfer ?? 0}`,
+                current_chamfer: feat.chamfer ?? 0,
+                linked_feature_id: feat.id,
+              } as SelectedGeomRef,
+              pickPriority: 11,
+              hoverTitle: `型腔顶边（整圈）：${feat.name}`,
+              hoverSubtitle: `整圈连续圆角 R${rc} · 单击/多选可让 AI 倒斜角或修改`,
+            };
+            pickablesOverlayRef.current.push(loopMesh);
+            group.add(loopMesh);
           }
 
           // 槽两端半圆内壁：也归入同一个「型腔整圈侧壁」geomRef → 整圈侧壁连成一体、点击任何一处=选中整圈
