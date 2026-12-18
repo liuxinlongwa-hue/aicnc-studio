@@ -557,6 +557,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const needsRenderRef = useRef<boolean>(true);
   const gridRef = useRef<THREE.GridHelper | null>(null);
   const pickablesRef = useRef<THREE.Object3D[]>([]);
+  const hoveredPickRef = useRef<THREE.Object3D | null>(null);
   const pickablesBaseRef = useRef<THREE.Object3D[]>([]);
   const pickablesOverlayRef = useRef<THREE.Object3D[]>([]);
   const overlayGroupRef = useRef<THREE.Group | null>(null);
@@ -1456,6 +1457,29 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         return;
       }
       const hit = getHit(e);
+      // 悬停高亮：鼠标停在任何可拾取对象（面/边/孔内壁/角点…）上时染成琥珀色 + 让原本几乎透明的拾取片显形
+      const _hitObj = hit && hit.object.userData?.hoverTitle ? hit.object : null;
+      if (hoveredPickRef.current !== _hitObj) {
+        const _prev = hoveredPickRef.current;
+        if (_prev) {
+          const _pm = (_prev as THREE.Mesh).material as any;
+          const _sv = (_prev.userData as any).__hovSaved;
+          if (_pm && _sv) {
+            if (_sv.c != null && _pm.color) _pm.color.setHex(_sv.c);
+            if (_sv.o != null) _pm.opacity = _sv.o;
+          }
+        }
+        if (_hitObj) {
+          const _nm = (_hitObj as THREE.Mesh).material as any;
+          if (_nm && _nm.color) {
+            (_hitObj.userData as any).__hovSaved = { c: _nm.color.getHex(), o: _nm.opacity };
+            _nm.color.set('#f59e0b');
+            _nm.opacity = Math.max(_nm.opacity ?? 1, 0.22);
+          }
+        }
+        hoveredPickRef.current = _hitObj;
+        needsRenderRef.current = true;
+      }
       if (hit && hit.object.userData?.hoverTitle) {
         dom.style.cursor = hit.object.userData?.draggable ? 'grab' : 'pointer';
         const rect = container.getBoundingClientRect();
@@ -1775,11 +1799,27 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       }
     };
 
+    const onPointerLeave = () => {
+      const _prev = hoveredPickRef.current;
+      if (_prev) {
+        const _pm = (_prev as THREE.Mesh).material as any;
+        const _sv = (_prev.userData as any).__hovSaved;
+        if (_pm && _sv) {
+          if (_sv.c != null && _pm.color) _pm.color.setHex(_sv.c);
+          if (_sv.o != null) _pm.opacity = _sv.o;
+        }
+        hoveredPickRef.current = null;
+        needsRenderRef.current = true;
+      }
+      setHoverInfo(null);
+    };
+
     const onDblClick = (e: MouseEvent) => {
       if (e.button === 1) animateToView('iso');
     };
 
     dom.addEventListener('pointermove', onPointerMove);
+    dom.addEventListener('pointerleave', onPointerLeave);
     dom.addEventListener('pointerdown', onPointerDown);
     dom.addEventListener('pointerup', onPointerUp);
     dom.addEventListener('contextmenu', onContextMenu);
@@ -1921,6 +1961,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('pointerup', onWindowPointerUp);
       dom.removeEventListener('pointermove', onPointerMove);
+      dom.removeEventListener('pointerleave', onPointerLeave);
       dom.removeEventListener('pointerdown', onPointerDown);
       dom.removeEventListener('pointerup', onPointerUp);
       dom.removeEventListener('contextmenu', onContextMenu);
@@ -3753,7 +3794,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
         // 不可见宽容拾取管（r=1.8mm，轻松点中不费眼）
         const hitCyl = new THREE.Mesh(
-          new THREE.CylinderGeometry(1.8, 1.8, segLen, 8),
+          new THREE.CylinderGeometry(0.5, 0.5, segLen, 8),
           new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.001, depthWrite: false }),
         );
         hitCyl.position.copy(mid);
@@ -3779,7 +3820,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         // 可见高亮管（选中时亮蓝，切到「边」过滤模式时淡琥珀提示所有可选边）
         if (isSel || pickFilter === 'edge') {
           const visCyl = new THREE.Mesh(
-            new THREE.CylinderGeometry(isSel ? 1.15 : 0.65, isSel ? 1.15 : 0.65, segLen, 10),
+            new THREE.CylinderGeometry(isSel ? 0.40 : 0.25, isSel ? 0.40 : 0.25, segLen, 10),
             new THREE.MeshBasicMaterial({
               color: isSel ? '#2563eb' : '#f59e0b',
               transparent: true,
@@ -3816,7 +3857,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         const [tx, , tz] = toThree(px, py, 0);
 
         const cornerHit = new THREE.Mesh(
-          new THREE.CylinderGeometry(2.4, 2.4, lz + 1.5, 12),
+          new THREE.CylinderGeometry(0.85, 0.85, lz + 1.5, 12),
           new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.001, depthWrite: false }),
         );
         cornerHit.position.set(tx, -lz / 2, tz);
@@ -3838,7 +3879,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
         if (isSel || pickFilter === 'corner' || pickFilter === 'edge') {
           const visPillar = new THREE.Mesh(
-            new THREE.CylinderGeometry(isSel ? 1.35 : 0.85, isSel ? 1.35 : 0.85, lz + 0.6, 12),
+            new THREE.CylinderGeometry(isSel ? 0.50 : 0.35, isSel ? 0.50 : 0.35, lz + 0.6, 12),
             new THREE.MeshBasicMaterial({
               color: isSel ? '#2563eb' : '#10b981',
               transparent: true,
@@ -3849,7 +3890,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           group.add(visPillar);
 
           const topDot = new THREE.Mesh(
-            new THREE.SphereGeometry(isSel ? 2.4 : 1.7, 14, 14),
+            new THREE.SphereGeometry(isSel ? 1.0 : 0.7, 14, 14),
             new THREE.MeshBasicMaterial({ color: isSel ? '#1d4ed8' : '#059669' }),
           );
           topDot.position.set(tx, 0.5, tz);
@@ -3865,7 +3906,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         const refId = `edge_hole_${feat.id}`;
         const isSel = selectedGeomIds.has(refId);
         const [hx, , hz] = toThree(feat.x, feat.y, 0);
-        const torGeo = new THREE.TorusGeometry(feat.diameter / 2, isSel ? 0.9 : 0.65, 10, 36);
+        const torGeo = new THREE.TorusGeometry(feat.diameter / 2, isSel ? 0.35 : 0.30, 10, 36);
         torGeo.rotateX(Math.PI / 2);
         const torMesh = new THREE.Mesh(
           torGeo,
@@ -3901,7 +3942,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         if (!feat.through && dep < lz - 0.15) {
           const botRefId = `edge_hole_bottom_${feat.id}`;
           const botSel = selectedGeomIds.has(botRefId);
-          const bTorGeo = new THREE.TorusGeometry(Math.max(0.5, feat.diameter / 2 - 0.1), botSel ? 0.8 : 0.55, 8, 32);
+          const bTorGeo = new THREE.TorusGeometry(Math.max(0.5, feat.diameter / 2 - 0.1), botSel ? 0.35 : 0.30, 8, 32);
           bTorGeo.rotateX(Math.PI / 2);
           const bTor = new THREE.Mesh(
             bTorGeo,
@@ -3948,7 +3989,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           const pyIn = pc.cy < feat.y ? pc.cy + inset : pc.cy - inset;
           const [tx, , tz] = toThree(pxIn, pyIn, 0);
           const cHit = new THREE.Mesh(
-            new THREE.CylinderGeometry(2.0, 2.0, dep + 0.6, 10),
+            new THREE.CylinderGeometry(0.75, 0.75, dep + 0.6, 10),
             new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.001, depthWrite: false }),
           );
           cHit.position.set(tx, -dep / 2, tz);
@@ -3970,7 +4011,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           group.add(cHit);
           if (cSel || pickFilter === 'corner') {
             const cVis = new THREE.Mesh(
-              new THREE.CylinderGeometry(cSel ? 1.15 : 0.72, cSel ? 1.15 : 0.72, dep + 0.4, 10),
+              new THREE.CylinderGeometry(cSel ? 0.45 : 0.30, cSel ? 0.45 : 0.30, dep + 0.4, 10),
               new THREE.MeshBasicMaterial({ color: cSel ? '#2563eb' : '#10b981', transparent: true, opacity: cSel ? 0.95 : 0.65 }),
             );
             cVis.position.set(tx, -dep / 2, tz);
@@ -3998,7 +4039,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           const mid = new THREE.Vector3().addVectors(v1, v2).multiplyScalar(0.5);
           const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
           const eHit = new THREE.Mesh(
-            new THREE.CylinderGeometry(1.5, 1.5, slen, 8),
+            new THREE.CylinderGeometry(0.5, 0.5, slen, 8),
             new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.001, depthWrite: false }),
           );
           eHit.position.copy(mid);
@@ -4021,7 +4062,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           group.add(eHit);
           if (eSel || pickFilter === 'edge') {
             const eVis = new THREE.Mesh(
-              new THREE.CylinderGeometry(eSel ? 1.0 : 0.55, eSel ? 1.0 : 0.55, slen, 8),
+              new THREE.CylinderGeometry(eSel ? 0.35 : 0.25, eSel ? 0.35 : 0.25, slen, 8),
               new THREE.MeshBasicMaterial({ color: eSel ? '#2563eb' : '#f59e0b', transparent: true, opacity: eSel ? 0.95 : 0.58 }),
             );
             eVis.position.copy(mid);
@@ -4035,7 +4076,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         if (feat.boss_shape === 'circle') {
           const bRefId = `edge_boss_${feat.id}`;
           const bSel = selectedGeomIds.has(bRefId);
-          const btGeo = new THREE.TorusGeometry(bw / 2, bSel ? 0.85 : 0.6, 10, 32);
+          const btGeo = new THREE.TorusGeometry(bw / 2, bSel ? 0.35 : 0.30, 10, 32);
           btGeo.rotateX(Math.PI / 2);
           const btMesh = new THREE.Mesh(
             btGeo,
