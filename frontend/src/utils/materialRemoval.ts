@@ -48,6 +48,9 @@ export class StockSimulator {
   private readonly skirtStartVert: number;
   private readonly skirtQuadCount: number;
   private readonly topIndexCount: number;
+  // 矩形毛坯的可打穿底面网格（和顶面同分辨率）：通孔打穿后底面也必须露出孔洞
+  private readonly botIndexStart: number;
+  private readonly botVertStart: number;
   private readonly skirtBoundary: Array<{ idxA: number; idxB: number; nxv: number; nzv: number }>;
 
   private curSegIdx = 0;
@@ -186,10 +189,14 @@ export class StockSimulator {
     }
 
     // 预分配统一 Indexed BufferGeometry：顶面连续网格 + 四周外侧裙墙 + 底部封底
-    const totalVerts = vTotal + this.skirtQuadCount * 4 + 4 + extraBottomPts.length;
+    const bottomGridCount = shape === 'rectangular' ? vTotal : 0;
+    const totalVerts = vTotal + this.skirtQuadCount * 4 + bottomGridCount + 4 + extraBottomPts.length;
     const topQuads = nx * ny;
     this.topIndexCount = topQuads * 6;
-    const totalIndices = this.topIndexCount + this.skirtQuadCount * 6 + 6 + extraBottomFaces.length * 3;
+    const bottomGridIndexCount = shape === 'rectangular' ? this.topIndexCount : 0;
+    const totalIndices = this.topIndexCount + this.skirtQuadCount * 6 + bottomGridIndexCount + 6 + extraBottomFaces.length * 3;
+    this.botVertStart = vTotal + this.skirtQuadCount * 4;
+    this.botIndexStart = this.topIndexCount + this.skirtQuadCount * 6;
 
     this.posArr = new Float32Array(totalVerts * 3);
     this.normArr = new Float32Array(totalVerts * 3);
@@ -238,37 +245,26 @@ export class StockSimulator {
       this.idxArr[io++] = vb + 3;
     }
 
-    // 3. 底面封板（仅矩形时封底；圆形/异型也可用包络或跳过避免露边）
-    const botV = this.skirtStartVert + this.skirtQuadCount * 4;
+    // 3. 底面：矩形毛坯用「跟顶面同分辨率」的底面网格（通孔/通槽打穿后底面也露出孔洞）
+    //    之前是一整块 2 个三角形的底面封板，永远不会被打穿 → 从底部看通孔是封死的（用户说的「没铣透」）
+    const botV = this.botVertStart;
     if (shape === 'rectangular') {
-      const x0 = this.xMin;
-      const x1 = this.xMin + sx;
-      const z0 = -this.yMin;
-      const z1 = -(this.yMin + sy);
-      const bPts = [
-        [x0, this.zBottom, z1],
-        [x1, this.zBottom, z1],
-        [x1, this.zBottom, z0],
-        [x0, this.zBottom, z0],
-      ];
-      for (let k = 0; k < 4; k++) {
-        const o = (botV + k) * 3;
-        this.posArr[o] = bPts[k][0];
-        this.posArr[o + 1] = bPts[k][1];
-        this.posArr[o + 2] = bPts[k][2];
-        this.normArr[o] = 0;
-        this.normArr[o + 1] = -1;
-        this.normArr[o + 2] = 0;
-        this.colArr[o] = r0 * 0.8;
-        this.colArr[o + 1] = g0 * 0.8;
-        this.colArr[o + 2] = b0 * 0.8;
+      for (let iy = 0; iy < this.rows; iy++) {
+        for (let ix = 0; ix < this.cols; ix++) {
+          const i = iy * this.cols + ix;
+          const o = (botV + i) * 3;
+          this.posArr[o] = this.xMin + ix * this.dx;
+          this.posArr[o + 1] = this.zBottom;
+          this.posArr[o + 2] = -(this.yMin + iy * this.dy);
+          this.normArr[o] = 0;
+          this.normArr[o + 1] = -1;
+          this.normArr[o + 2] = 0;
+          this.colArr[o] = r0 * 0.8;
+          this.colArr[o + 1] = g0 * 0.8;
+          this.colArr[o + 2] = b0 * 0.8;
+        }
       }
-      this.idxArr[io++] = botV;
-      this.idxArr[io++] = botV + 1;
-      this.idxArr[io++] = botV + 2;
-      this.idxArr[io++] = botV;
-      this.idxArr[io++] = botV + 2;
-      this.idxArr[io++] = botV + 3;
+      // 底面索引由 rebuildTopIndices → writeBottomQuadIndices 写入（与顶面的 punched 掩码一致）
     } else if (extraBottomPts.length > 0) {
       const ebV = this.skirtStartVert + this.skirtQuadCount * 4 + 4;
       for (let k = 0; k < extraBottomPts.length; k++) {
@@ -724,7 +720,9 @@ export class StockSimulator {
         const dist2 = (gx - px) * (gx - px) + (gy - py) * (gy - py);
         if (dist2 > rOuter2) continue;
 
-        const zt = z1 + (z2 - z1) * t;
+        // 垂直下刀（plunge）vx=vy=0 → len2=0 时 t 恒为 0，旧代码 zt=z1 只按「下刀起点」切，永远切不到这一刀的下端！
+        // 垂直段要取较深的那个 z（min(z1,z2)）才对。
+        const zt = len2 > 1e-8 ? z1 + (z2 - z1) * t : Math.min(z1, z2);
         let dz = 0;
         if (toolType === 'drill' || toolType === 'center_drill') {
           if (dist2 > r2) continue;
@@ -948,6 +946,34 @@ export class StockSimulator {
     }
   }
 
+  private writeBottomQuadIndices(ix: number, iy: number): void {
+    if (this.botIndexStart < 0) return;
+    const rowA = iy * this.cols;
+    const i00 = rowA + ix;
+    const i10 = i00 + 1;
+    const i01 = i00 + this.cols;
+    const i11 = i01 + 1;
+    let io = this.botIndexStart + (iy * this.nx + ix) * 6;
+    const alive =
+      this.present[i00] === 1 && this.present[i10] === 1 &&
+      this.present[i01] === 1 && this.present[i11] === 1;
+    // 与顶面同一套 punched 判定：四点都低于 zPunch 才把这块底面挖掉
+    const punched =
+      this.zTop[i00] <= this.zPunch && this.zTop[i10] <= this.zPunch &&
+      this.zTop[i01] <= this.zPunch && this.zTop[i11] <= this.zPunch;
+    if (alive && !punched) {
+      const a = this.botVertStart + i00;
+      const b = this.botVertStart + i10;
+      const c = this.botVertStart + i11;
+      const d = this.botVertStart + i01;
+      this.idxArr[io++] = a; this.idxArr[io++] = b; this.idxArr[io++] = c;
+      this.idxArr[io++] = a; this.idxArr[io++] = c; this.idxArr[io++] = d;
+    } else {
+      this.idxArr[io++] = 0; this.idxArr[io++] = 0; this.idxArr[io++] = 0;
+      this.idxArr[io++] = 0; this.idxArr[io++] = 0; this.idxArr[io++] = 0;
+    }
+  }
+
   private updateDirtyTopIndices(x0: number, x1: number, y0: number, y1: number): void {
     const qx0 = Math.max(0, x0 - 1);
     const qx1 = Math.min(this.nx - 1, x1);
@@ -956,6 +982,7 @@ export class StockSimulator {
     for (let iy = qy0; iy <= qy1; iy++) {
       for (let ix = qx0; ix <= qx1; ix++) {
         this.writeQuadIndices(ix, iy);
+        this.writeBottomQuadIndices(ix, iy);
       }
     }
   }
@@ -964,6 +991,7 @@ export class StockSimulator {
     for (let iy = 0; iy < this.ny; iy++) {
       for (let ix = 0; ix < this.nx; ix++) {
         this.writeQuadIndices(ix, iy);
+        this.writeBottomQuadIndices(ix, iy);
       }
     }
   }

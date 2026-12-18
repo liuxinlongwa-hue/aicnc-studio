@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.9.44 — 2026-12-18
+
+### 修 bug：通孔/通槽仿真「没铣透」，底部看是封死的
+- **① 垂直 plunge 用错 z**：`carveChord` 里垂直段 len2=0 时 t 恒为 0 → `zt=z1`（这一刀的下刀起点），永远切不到这一刀的下端 z2
+  - 啄钻每刀只切到「本刀起点」：最后只到 −5.32（板厚 5）→ 孔底还留一层
+  - 修：`zt = len2 > 1e-8 ? z1+(z2−z1)*t : Math.min(z1, z2)`
+  - 实测 hole h1 中心 zTop：−5.30 → −5.75（floorLimit）；孔内 ≤ zPunch 格数 98 → 526
+- **② 底面封板永远不被打穿**：矩形毛坯底面原是一整块 2 三角形的封板（只在构造时建一次）
+  - 修：矩形底面改为与顶面同分辨率的「底面网格」，跟着同一套 punched 掩码挖掉（`writeBottomQuadIndices`）
+  - 实测：从底部 Raycaster 打中心孔：命中 2 → 0；底视图能看到 Ø22 中心孔 + 4×Ø3.3 孔
+- 新增 `materialRemovalPlunge.test.ts`、`materialRemovalBottomPunch.test.ts`；前端 52 测试通过
+
 ## v0.9.43 — 2026-12-18
 
 ### 修 bug：直槽加工后变宽一圈（图2 槽 4.5mm → 仿真切出约 8mm）
