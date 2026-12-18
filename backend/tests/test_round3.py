@@ -534,7 +534,7 @@ class TestMentionRefs(unittest.TestCase):
         payload = mock.call_args.args[2]
         up = json.loads(payload["messages"][-1]["content"])
         self.assertEqual(up["user_mentions"][0]["id"], "t5_em4")
-        self.assertIn("preferred_tool_id", payload["messages"][0]["content"])
+        self.assertIn("preferred_tool_id", up.get("dynamic_note", ""))  # 动态说明已移到 user payload（system 前缀保持稳定）
 
 
 class TestGlobalAssistant(unittest.TestCase):

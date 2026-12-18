@@ -212,7 +212,7 @@ def _extract_json_block(text: str) -> dict:
     return json.loads(raw)
 
 
-def _build_history_messages(chat_history: Optional[list[AIChatTurn]], limit: int = 10) -> list[dict]:
+def _build_history_messages(chat_history: Optional[list[AIChatTurn]], limit: int = 20) -> list[dict]:
     """将跨模块统一多轮记忆转为 OpenAI/DeepSeek messages（自动截取最近 limit 轮并限长防冗余）。"""
     if not chat_history:
         return []
@@ -221,8 +221,85 @@ def _build_history_messages(chat_history: Optional[list[AIChatTurn]], limit: int
         txt = (turn.content or "").strip()
         if not txt:
             continue
-        msgs.append({"role": turn.role, "content": txt[:320]})
+        # 官方多轮对话：完整拼接历史（含 assistant 的回复）→ 固定前缀还能吃到上下文缓存
+        msgs.append({"role": turn.role, "content": txt[:1200]})
     return msgs
+
+
+_AI_MODEL_FEATURE_TYPES = {
+    "top_face", "hole", "pocket", "slot", "contour", "boss", "chamfer_edge", "fillet_edge",
+    "engrave_text", "engrave_image", "surface_finish", "surface_waterline", "surface_rough",
+    "shell", "revolve", "sweep", "loft",
+}
+
+
+def _prune_empty(obj):
+    """递归去掉 None / "" / [] / {} 字段（AI 上下文瘦身，省 token）。"""
+    if isinstance(obj, dict):
+        return {k: _prune_empty(v) for k, v in obj.items() if v not in (None, "", [], {})}
+    if isinstance(obj, list):
+        return [_prune_empty(v) for v in obj if v not in (None, "", [], {})]
+    return obj
+
+
+def _ai_model_schema_problems(parsed) -> list[str]:
+    """AI 建模返回 JSON 的本地结构校验；返回问题列表（空=通过）。
+
+    用途：「报错回喂自修」—— 把这些问题 + 原回复 追加进 messages，让模型只重出修正后的完整 JSON。
+    """
+    if not isinstance(parsed, dict):
+        return ["顶层不是 JSON 对象"]
+    if parsed.get("needs_clarification") and isinstance(parsed.get("clarification"), dict):
+        return []
+    try:
+        if float(parsed.get("undo_steps") or 0) > 0 or float(parsed.get("redo_steps") or 0) > 0:
+            return []
+    except Exception:
+        pass
+    ops = parsed.get("operations")
+    if isinstance(ops, list) and ops:
+        return []  # 原子操作协议，交给 apply_atomic_operations 校验
+    part = parsed.get("part") if isinstance(parsed.get("part"), dict) else parsed
+    probs: list[str] = []
+    for k in ("length_x", "width_y", "thickness_z"):
+        v = part.get(k)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0:
+            probs.append(f"{k} 缺失或不是正数（{v!r}）")
+    feats = part.get("features")
+    if feats is None:
+        probs.append("part.features 缺失")
+        return probs[:12]
+    if not isinstance(feats, list):
+        probs.append("part.features 不是数组")
+        return probs[:12]
+    if not feats:
+        probs.append("part.features 是空数组")
+        return probs[:12]
+    seen = set()
+    for i, f in enumerate(feats[:80]):
+        if not isinstance(f, dict):
+            probs.append(f"features[{i}] 不是对象")
+            continue
+        t = f.get("type")
+        if t not in _AI_MODEL_FEATURE_TYPES:
+            probs.append(f"features[{i}] 的 type 未知：{t!r}")
+        fid = f.get("id")
+        if fid is not None:
+            if str(fid) in seen:
+                probs.append(f"features[{i}] id 重复：{fid}")
+            seen.add(str(fid))
+        if t == "hole":
+            dv = f.get("diameter")
+            if not isinstance(dv, (int, float)) or dv <= 0:
+                probs.append(f"features[{i}] hole 缺 diameter")
+        if t in ("pocket", "slot"):
+            for k in ("length", "width"):
+                if not isinstance(f.get(k), (int, float)):
+                    probs.append(f"features[{i}] {t} 缺 {k}")
+        for k in ("x", "y"):
+            if not isinstance(f.get(k), (int, float)):
+                probs.append(f"features[{i}] 缺 {k}")
+    return probs[:12]
 
 
 async def _post_chat_completions_with_retry(
@@ -314,7 +391,7 @@ async def analyze_drawing_image(
         system_prompt = (
             "你是资深三轴 CNC 机械工艺与 CAD 建模工程师。请仔细识别用户上传的零件工程图或手绘草图，"
             "提取成品精确外尺寸、外形类型（rectangular 矩形 / circular 圆形 / l_shaped L型 / clamp_profile 抱箍 / freeform 任意弯钩异形如机械手夹爪）、"
-            "厚度、毛坯尺寸、材料（默认 a3_steel）及所有钻铣加工特征（顶面、孔、型腔、槽、外轮廓与 R 角）。"
+            "厚度、毛坯尺寸、材料（默认 a3_steel，必须是以下之一：" + _material_catalog_text() + "）及所有钻铣加工特征（顶面、孔、型腔、槽、外轮廓与 R 角）。"
             "如果是歪歪扭扭的异形件（如机械手夹爪、曲柄），请把 part_shape 设为 freeform 并提供按顺时针或逆时针闭合的 outline_points（[[x,y],...]，10~30个关键轮廓点，左下角为(0,0)）。"
             "必须严格输出合法 JSON（遵循 json_object 模式），单位均为 mm：\n"
             "{\n"
@@ -686,7 +763,7 @@ async def _call_live_llm_for_features(
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": system_prompt},
-            *_build_history_messages(chat_history, limit=10),
+            *_build_history_messages(chat_history, limit=20),
             {"role": "user", "content": user_msg},
         ],
         "max_tokens": 4096,
@@ -2033,8 +2110,9 @@ async def build_part_from_prompt(
         )
 
         _tool_catalog = [t for t in (tools or []) if t.enabled is not False]
+        _dynamic_note = ""  # 动态内容放 user 消息 → system 前缀每轮不变，才能吃上下文缓存（官方多轮对话文档）
         if _tool_catalog:
-            system_prompt += (
+            _dynamic_note += (
                 "【可用刀具目录】"
                 + "；".join(
                     f"T{t.t_number} {t.name} id={t.id} Ø{t.diameter}mm {t.type} {t.flutes}刃 刃长{t.flute_length} 柄径{t.shank_diameter or t.diameter} R{t.corner_radius} {t.coating}"
@@ -2047,7 +2125,7 @@ async def build_part_from_prompt(
         if mentions:
             _tool_mentions = [m for m in mentions if m.kind == "tool"]
             _feat_mentions = [m for m in mentions if m.kind == "feature"]
-            system_prompt += (
+            _dynamic_note += (
                 "\n【@ 引用】用户在本轮消息里用 @ 引用了："
                 + "；".join([f"刀具 {m.label or m.id} (id={m.id})" for m in _tool_mentions]
                            + [f"特征 {m.label or m.id} (id={m.id})" for m in _feat_mentions])
@@ -2062,7 +2140,8 @@ async def build_part_from_prompt(
         user_payload = {
             "user_description": prompt,
             "recent_actions": (recent_actions or [])[-10:],
-            "current_part": current_part.model_dump(exclude={"custom_mesh_positions"}) if current_part else None,
+            "current_part": _prune_empty(current_part.model_dump(exclude={"custom_mesh_positions"})) if current_part else None,
+            "dynamic_note": _dynamic_note,
             "user_mentions": [m.model_dump() for m in (mentions or [])],
             "available_tools": [
                 {"id": t.id, "t_number": t.t_number, "name": t.name, "type": t.type,
@@ -2078,7 +2157,7 @@ async def build_part_from_prompt(
             "response_format": {"type": "json_object"},
             "messages": [
                 {"role": "system", "content": system_prompt},
-                *_build_history_messages(chat_history, limit=10),
+                *_build_history_messages(chat_history, limit=20),
                 {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
             ],
             "max_tokens": 4096,
@@ -2094,6 +2173,31 @@ async def build_part_from_prompt(
                 actual_model = data.get("model", model)
                 content_str = data["choices"][0]["message"].get("content") or ""
                 parsed = _extract_json_block(content_str)
+                _schema_probs = _ai_model_schema_problems(parsed)
+                if _schema_probs:
+                    # 结构校验没过 → 按官方多轮对话规范：把「模型原回复 + 校验报错」追加到 messages，让模型一键自修（1 轮）
+                    try:
+                        _fix_msgs = list(req_payload["messages"]) + [
+                            {"role": "assistant", "content": content_str[:8000]},
+                            {"role": "user", "content": (
+                                "你上次返回的 JSON 没通过本地结构校验，问题：\n- "
+                                + "\n- ".join(_schema_probs[:8])
+                                + "\n请只返回修正后的完整 JSON 对象（不要解释、不要 markdown 代码块）。"
+                            )},
+                        ]
+                        _fix_resp = await _post_chat_completions_with_retry(
+                            base_url, api_key, {**req_payload, "messages": _fix_msgs}, timeout_s=60.0, max_retries=1
+                        )
+                        if _fix_resp.status_code == 200:
+                            _fix_data = _fix_resp.json()
+                            _fix_content = _fix_data["choices"][0]["message"].get("content") or ""
+                            _fix_parsed = _extract_json_block(_fix_content)
+                            if not _ai_model_schema_problems(_fix_parsed):
+                                parsed = _fix_parsed
+                                content_str = _fix_content
+                                data = _fix_data
+                    except Exception:
+                        pass
                 undo_steps = max(0, min(10, int(parsed.get("undo_steps") or 0)))
                 redo_steps = max(0, min(10, int(parsed.get("redo_steps") or 0)))
                 if (undo_steps > 0 or redo_steps > 0) and current_part is not None:
@@ -3617,7 +3721,7 @@ async def assist_sketch_with_ai(
             "response_format": {"type": "json_object"},
             "messages": [
                 {"role": "system", "content": system_prompt},
-                *_build_history_messages(chat_history, limit=10),
+                *_build_history_messages(chat_history, limit=20),
                 {"role": "user", "content": json.dumps(user_ctx, ensure_ascii=False)},
             ],
             "max_tokens": 4096,

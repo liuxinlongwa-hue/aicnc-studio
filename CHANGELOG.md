@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.9.68 — 2026-12-18
+
+### AI 建模：结构校验→报错回喂自修 / 上下文瘦身 / 按官方文档做多轮对话
+- 新增 `_ai_model_schema_problems()` 本地 JSON 结构校验（尺寸正数、type 合法、hole 有 diameter、id 不重复…）
+  → 不过时按官方多轮对话规范：把「模型原回复 + 校验报错」追加进 messages，让模型自修 1 轮
+- 上下文瘦身：`_prune_empty()` 递归去掉 None/""/[]/{}（current_part dump 明显变小）
+- 官方文档「多轮对话 / 上下文硬盘缓存」：
+  - system 里的动态内容（可用刀具目录、@引用说明）搬到 user payload 的 dynamic_note → system 前缀固定
+  - 历史 10→20 轮、每条 320→1200 字（完整拼接含 assistant 回复）
+- 图纸识别 analyze-image prompt 加 16 种材料标准目录
+- 新增 test_ai_modeling_repair.py（3 条）；后端 147 测试
+
 ## v0.9.67 — 2026-12-18
 
 ### AI 建模 prompt 修复 + 加强
