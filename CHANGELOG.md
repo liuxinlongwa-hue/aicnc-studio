@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.108 — 2026-12-20
+
+### 圆弧离散锯齿全链路修：弦高 ≤0.01mm 自适应采样
+- 前端新增 arcSampling.ts（ARC_CHORD_TOL_MM=0.01）：圆/弧、端点帽、多边形圆角全部自适应采样（r24 圆 64→109 点）
+- 后端 arc_sampling.py：_clip_poly_rect 裁剪后弧段圆拟合重采样（弦高 0.029→0.0125mm）；非 clipped polygon 型腔也统一平滑；buffer quad_segs 按半径自适应；圆角矩形/抱箍轮廓/旋转槽端帽等低分辨率源一并修
+- _clip_poly_rect 支持 MultiPolygon 取最大块
+- 新增 18 条回归（后端 171、前端 67 全过）
+
 ## v0.9.107 — 2026-12-20
 
 ### 自适应摆线 pocket 的超边内尖角残料修复

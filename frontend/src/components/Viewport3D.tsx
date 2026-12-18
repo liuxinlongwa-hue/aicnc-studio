@@ -11,6 +11,7 @@ const TP_FAT_LINE_MATS = new Set<LineMaterial>();
 // 按工序分色的调色板
 const TOOLPATH_OP_PALETTE = ['#2563eb', '#0891b2', '#16a34a', '#d97706', '#9333ea', '#dc2626', '#0284c7', '#4d7c0f', '#c026d3', '#0f766e'];
 import { clipPolygonToRect } from '../utils/clipPolygon';
+import { circlePolygonPoints } from '../utils/arcSampling';
 import { Brush, Evaluator, SUBTRACTION, ADDITION } from 'three-bvh-csg';
 import {
   Box,
@@ -69,11 +70,7 @@ function buildSideVolumeWorldGeo(
   const ph = lz;
   let rawPts: Array<[number, number]> = [];
   if ((sf.type === 'hole' || sf.type === 'boss') && sf.diameter) {
-    const rr = sf.diameter / 2;
-    for (let k = 0; k < 64; k++) {
-      const a = (Math.PI * 2 * k) / 64;
-      rawPts.push([sf.x + rr * Math.cos(a), sf.y + rr * Math.sin(a)]);
-    }
+    rawPts = circlePolygonPoints(sf.x, sf.y, sf.diameter / 2);
   } else if (sf.polygon_points && sf.polygon_points.length >= 3) {
     rawPts = sf.polygon_points.map(([a, b]) => [a, b] as [number, number]);
   } else if (sf.length && sf.width) {
@@ -2928,11 +2925,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       const ph = lz;
       let rawPts: Array<[number, number]> = [];
       if (sf.type === 'hole' && sf.diameter) {
-        const rr = sf.diameter / 2;
-        for (let k = 0; k < 64; k++) {
-          const a = (Math.PI * 2 * k) / 64;
-          rawPts.push([sf.x + rr * Math.cos(a), sf.y + rr * Math.sin(a)]);
-        }
+        rawPts = circlePolygonPoints(sf.x, sf.y, sf.diameter / 2);
       } else if (sf.polygon_points && sf.polygon_points.length >= 3) {
         rawPts = sf.polygon_points.map(([a, b]) => [a, b] as [number, number]);
       } else if (sf.length && sf.width) {

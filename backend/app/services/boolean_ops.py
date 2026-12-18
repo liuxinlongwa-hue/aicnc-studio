@@ -5,6 +5,7 @@ bolean 结果写成一个 pocket（切割体）特征（polygon_points）。
 from __future__ import annotations
 
 from app.models.schemas import FeatureItem, PartModel
+from app.services.arc_sampling import round_quad_segs
 
 
 def _polygon_of(f: FeatureItem):
@@ -22,7 +23,9 @@ def _polygon_of(f: FeatureItem):
             g = Polygon([(x0, y0), (x0 + w, y0), (x0 + w, y0 + h), (x0, y0 + h)])
         elif f.type == "hole" and f.diameter:
             from shapely.geometry import Point
-            g = Point(float(f.x), float(f.y)).buffer(float(f.diameter) / 2.0, resolution=24)
+            # 圆按弦高 ≤0.01mm 自适应（旧固定 96 段：大圆布尔后 polygon_points 有锯齿）
+            _rr = float(f.diameter) / 2.0
+            g = Point(float(f.x), float(f.y)).buffer(_rr, resolution=round_quad_segs(_rr))
         else:
             return None
         if not g.is_valid:

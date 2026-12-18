@@ -47,6 +47,7 @@ import { ContextMenu, type ContextMenuItem, type ContextMenuState } from './Cont
 import { filletPolygonCorners } from '../utils/polygonFillet';
 import { clipPolygonToRect } from '../utils/clipPolygon';
 import { getBoundaryClearance, extendClippedPolygon } from '../utils/clippedBoundary';
+import { circlePolygonPoints } from '../utils/arcSampling';
 import {
   arc3PointsToSvgPath,
   arcEntityToSvgPath,
@@ -991,10 +992,8 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
       pts = f.polygon_points.map((p) => [p[0], p[1]] as [number, number]);
     } else if (f.type === 'hole' && f.diameter) {
       const rr = f.diameter / 2;
-      pts = Array.from({ length: 64 }, (_, k) => {
-        const a = (Math.PI * 2 * k) / 64;
-        return [f.x + rr * Math.cos(a), f.y + rr * Math.sin(a)] as [number, number];
-      });
+      // 弦高 ≤0.01mm 自适应（旧固定 64 点 → 圆边界锯齿）
+      pts = circlePolygonPoints(f.x, f.y, rr);
     } else if (f.length && f.width) {
       pts = rectToPolygonPoints(f.x, f.y, f.length, f.width).map((p) => [p[0], p[1]] as [number, number]);
     }
@@ -1205,11 +1204,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
       if (ent.kind === 'rect' && ent.cx != null && ent.cy != null && ent.width && ent.height)
         return rectToPolygonPoints(ent.cx, ent.cy, ent.width, ent.height);
       if (ent.kind === 'circle' && ent.cx != null && ent.cy != null && ent.diameter) {
-        const rr = ent.diameter / 2;
-        return Array.from({ length: 48 }, (_, i) => {
-          const a = (2 * Math.PI * i) / 48;
-          return [ent.cx! + rr * Math.cos(a), ent.cy! + rr * Math.sin(a)];
-        });
+        return circlePolygonPoints(ent.cx, ent.cy, ent.diameter / 2);
       }
       if ((ent.kind === 'line' || ent.kind === 'arc') && selectedClosedLoop)
         return selectedClosedLoop.points.map((q) => [q[0], q[1]]);
@@ -1475,11 +1470,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
     if (ent.kind === 'rect' && ent.cx != null && ent.cy != null && ent.width && ent.height)
       return rectToPolygonPoints(ent.cx, ent.cy, ent.width, ent.height);
     if (ent.kind === 'circle' && ent.cx != null && ent.cy != null && ent.diameter) {
-      const rr = ent.diameter / 2;
-      return Array.from({ length: 48 }, (_, i) => {
-        const a = (2 * Math.PI * i) / 48;
-        return [ent.cx! + rr * Math.cos(a), ent.cy! + rr * Math.sin(a)];
-      });
+      return circlePolygonPoints(ent.cx, ent.cy, ent.diameter / 2);
     }
     return null;
   };

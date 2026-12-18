@@ -15,14 +15,26 @@ describe('migrateClippedSketchOutlines', () => {
     } as unknown as PartModel;
     const out = migrateClippedSketchOutlines(part);
     const f = out.features[0];
-    // 只裁到边界外扩一个刀半径（默认 5.5mm），不是整个 64 点圆都保留（避免空刀）
-    expect((f.polygon_points ?? []).length).toBeLessThan(64);
-    expect((f.polygon_points ?? []).length).toBeGreaterThan(10);
-    expect(Math.max(...(f.polygon_points ?? []).map((p) => p[0]))).toBeGreaterThan(100);
-    expect(Math.max(...(f.polygon_points ?? []).map((p) => p[0]))).toBeLessThanOrEqual(105.6);
+    // 弦高 ≤0.01mm 自适应：半径 24 圆 109 点（旧固定 64 点）；裁到边界外扩一个刀半径后仍 >64 点、< 整圆
+    const pts = f.polygon_points ?? [];
+    expect(pts.length).toBeGreaterThan(64);
+    expect(pts.length).toBeLessThan(109);
+    expect(Math.max(...pts.map((p) => p[0]))).toBeGreaterThan(100);
+    expect(Math.max(...pts.map((p) => p[0]))).toBeLessThanOrEqual(105.6);
     expect(f.x).toBeLessThan(89);
     expect(f.length).toBeGreaterThan(35);
     expect(f.length).toBeLessThan(48);
+    // 弧段最大弦高 < 0.05mm（按圆几何量化；旧 64 点约 0.029mm）
+    let maxSag = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      const mx = (a[0] + b[0]) / 2;
+      const my = (a[1] + b[1]) / 2;
+      if (mx > 105.4) continue; // 排除 x=105.5 的裁剪边界直边
+      maxSag = Math.max(maxSag, 24 - Math.hypot(mx - 89, my - 50));
+    }
+    expect(maxSag).toBeLessThan(0.05);
   });
   it('leaves parts without clipped features untouched', () => {
     const part = { id: 'p', features: [], sketch_entities: [] } as unknown as PartModel;

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { PartModel, ToolItem, ToolpathSegment } from '../types/cnc';
+import { circlePolygonPoints } from './arcSampling';
 
 export interface OriginOffset {
   ox: number;
@@ -167,11 +168,11 @@ export class StockSimulator {
       if (shape === 'cylindrical') {
         const rad = (part.stock_diameter || Math.max(sx, sy)) / 2;
         extraBottomPts.push([ccx, ccz]);
-        for (let i = 0; i < 64; i++) {
-          const a = (i / 64) * Math.PI * 2;
-          extraBottomPts.push([ccx + Math.cos(a) * rad, ccz + Math.sin(a) * rad]);
-        }
-        for (let i = 1; i <= 64; i++) extraBottomFaces.push([0, i === 64 ? 1 : i + 1, i]);
+        // 圆形毛坯封底也按弦高 ≤0.01mm 自适应（旧 64 点 → 大直径底边有可见折线）
+        const rimPts = circlePolygonPoints(0, 0, rad);
+        for (const [px, pz] of rimPts) extraBottomPts.push([ccx + px, ccz + pz]);
+        const rimN = rimPts.length;
+        for (let i = 1; i <= rimN; i++) extraBottomFaces.push([0, i === rimN ? 1 : i + 1, i]);
       } else {
         const hx = sx / 2;
         const hy = sy / 2;

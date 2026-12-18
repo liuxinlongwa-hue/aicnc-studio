@@ -1,3 +1,5 @@
+import { arcSegmentCount } from './arcSampling';
+
 /** 给多边形的凸角加内圆角（凸角），返回新的顶点序列（保留外形尺寸，不向质心缩）。 */
 export function filletPolygonCorners(points: Array<[number, number]>, radius: number): Array<[number, number]> {
   const n = points.length;
@@ -65,7 +67,8 @@ export function filletPolygonCorners(points: Array<[number, number]>, radius: nu
       out.push([v[0], v[1]]);
       continue;
     }
-    const steps = Math.max(3, Math.min(24, Math.ceil(delta / (Math.PI / 12))));
+    // 弦高 ≤0.01mm 自适应（旧固定 12° 步长：大 R 圆角会用很少的折线段）
+    const steps = Math.max(3, arcSegmentCount(rr, delta));
     for (let j = 0; j <= steps; j++) {
       const ang = a1 + (delta * j) / steps;
       out.push([

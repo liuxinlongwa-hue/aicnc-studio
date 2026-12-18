@@ -1,4 +1,5 @@
 import type { PartModel, SketchEntity, ToolItem } from '../types/cnc';
+import { circlePolygonPoints } from './arcSampling';
 import { getBoundaryClearance, extendClippedPolygon } from './clippedBoundary';
 import { rectToPolygonPoints } from './sketchGeometry';
 
@@ -9,10 +10,8 @@ function round2(v: number): number {
 function fullOutlineFromSketch(sk: SketchEntity): number[][] | null {
   if (sk.kind === 'circle' && sk.cx != null && sk.cy != null && sk.diameter) {
     const r = sk.diameter / 2;
-    return Array.from({ length: 64 }, (_, i) => {
-      const a = (Math.PI * 2 * i) / 64;
-      return [round2(sk.cx! + r * Math.cos(a)), round2(sk.cy! + r * Math.sin(a))];
-    });
+    // 旧版固定 64 点 → 弦高约 0.03~0.07mm，仿真边界锯齿；改弦高 ≤0.01mm 自适应
+    return circlePolygonPoints(sk.cx, sk.cy, r).map(([px, py]) => [round2(px), round2(py)]);
   }
   if ((sk.kind === 'rect' || sk.kind === 'slot') && sk.cx != null && sk.cy != null && sk.width && sk.height) {
     return rectToPolygonPoints(sk.cx, sk.cy, sk.width, sk.height);

@@ -29,6 +29,12 @@ from app.models.schemas import (
     ToolpathSegment,
 )
 from app.services.engraving import generate_text_engrave_strokes
+from app.services.arc_sampling import (
+    arc_segment_count,
+    circle_points,
+    round_quad_segs,
+    smooth_arc_polygon,
+)
 
 
 def apply_machine_override(
@@ -1419,7 +1425,7 @@ def _build_operation_toolpath(
                         _ob_pg = ShapelyPolygon(_ob_pts)
                         if not _ob_pg.is_valid:
                             _ob_pg = _ob_pg.buffer(0)
-                        _ob_pg = _ob_pg.buffer(r, join_style="round", quad_segs=16)
+                        _ob_pg = _ob_pg.buffer(r, join_style="round", quad_segs=round_quad_segs(r))
                         boss_poly_obstacles.append((_ob_pg, float(bf.depth or 0.0)))
                         _poly_done = True
                     except Exception:
@@ -1775,9 +1781,9 @@ def _build_operation_toolpath(
                         if _bg.area > 0.01 and _pkt_geom.intersects(_bg):
                             _isle_geoms.append(_bg)
                     if _isle_geoms:
-                        _allowed = _pkt_geom.buffer(-(d / 2.0) - 0.05, join_style="round", quad_segs=16)
+                        _allowed = _pkt_geom.buffer(-(d / 2.0) - 0.05, join_style="round", quad_segs=round_quad_segs(d / 2.0 + 0.05))
                         for _ig in _isle_geoms:
-                            _allowed = _allowed.difference(_ig.buffer(d / 2.0 + 0.3, join_style="round", quad_segs=4))
+                            _allowed = _allowed.difference(_ig.buffer(d / 2.0 + 0.3, join_style="round", quad_segs=round_quad_segs(d / 2.0 + 0.3)))
                         if _allowed.is_empty or _allowed.area < 0.05:
                             op.status = "error"
                             op.messages.append("型腔内有凸台岛，避让后没有可下刀空间 → 请改小刀或调整凸台/型腔尺寸。")
@@ -1801,7 +1807,7 @@ def _build_operation_toolpath(
                                         _rings.append(_rg1)
                             if _cr.area < 0.2:
                                 break
-                            _cr = _cr.buffer(-_step)
+                            _cr = _cr.buffer(-_step, join_style="round", quad_segs=round_quad_segs(_step))
                         if _rings:
                             _p0 = _allowed.representative_point()
                             _p0x, _p0y = float(_p0.x), float(_p0.y)
@@ -1958,8 +1964,8 @@ def _build_operation_toolpath(
                         _ad_poly = _ad_poly.buffer(0)
                     _ad_tool_r = d / 2.0
                     _ad_wall = feature.wall_finish_allowance if op.anti_witness_mark else 0.0
-                    _ad_rough = _ad_poly.buffer(-(_ad_tool_r + _ad_wall), join_style="round", quad_segs=16)
-                    _ad_fin_region = _ad_poly.buffer(-_ad_tool_r, join_style="round", quad_segs=16)
+                    _ad_rough = _ad_poly.buffer(-(_ad_tool_r + _ad_wall), join_style="round", quad_segs=round_quad_segs(_ad_tool_r + _ad_wall))
+                    _ad_fin_region = _ad_poly.buffer(-_ad_tool_r, join_style="round", quad_segs=round_quad_segs(_ad_tool_r))
                     if getattr(feature, "sketch_clipped", False):
                         # 与常规环切同一思路：sketch_clipped 裁出的工件边界是「开口」不是刀壁，
                         # 裁剪后轮廓贴到工件边界时，许可区并上
@@ -1970,12 +1976,12 @@ def _build_operation_toolpath(
                         if _ad_poly.distance(_ad_rect.boundary) <= 1e-6:
                             _ad_keep = _ad_rect.difference(_ad_poly)
                             _ad_edge_open = _ad_rect.difference(
-                                _ad_keep.buffer(_ad_tool_r, join_style="round", quad_segs=16)
+                                _ad_keep.buffer(_ad_tool_r, join_style="round", quad_segs=round_quad_segs(_ad_tool_r))
                             )
                             _ad_rough = _ad_rough.union(_ad_edge_open)
                             _ad_fin_region = _ad_fin_region.union(_ad_edge_open)
                     _ad_loop_r = max(0.35, min(_ad_tool_r, 0.45 * d))
-                    _ad_core = _ad_rough.buffer(-_ad_loop_r, join_style="round", quad_segs=8)
+                    _ad_core = _ad_rough.buffer(-_ad_loop_r, join_style="round", quad_segs=max(8, round_quad_segs(_ad_loop_r)))
 
                     if (
                         not _ad_rough.is_empty
@@ -2105,7 +2111,7 @@ def _build_operation_toolpath(
                 if not _pp.is_valid:
                     _pp = _pp.buffer(0)
                 _pp = shapely_orient(_pp, sign=1.0 if ccw_inner else -1.0)
-                _cr = _pp.buffer(-tool_r, join_style="round", quad_segs=16)
+                _cr = _pp.buffer(-tool_r, join_style="round", quad_segs=round_quad_segs(tool_r))
                 if getattr(feature, "sketch_clipped", False):
                     # sketch_clipped 裁出的工件边界是「开口」不是刀壁：若把裁剪直边也当墙
                     # 做 buffer(-刀半径)，圆弧与边界相交处的内尖角刀半径进不去 → 留残料。
@@ -2118,7 +2124,7 @@ def _build_operation_toolpath(
                     if _pp.distance(_rect_local.boundary) <= 1e-6:
                         _keep_mat = _rect_local.difference(_pp)
                         _edge_open = _rect_local.difference(
-                            _keep_mat.buffer(tool_r, join_style="round", quad_segs=16)
+                            _keep_mat.buffer(tool_r, join_style="round", quad_segs=round_quad_segs(tool_r))
                         )
                         _cr = _cr.union(_edge_open)
                 if _cr.geom_type == "MultiPolygon":
@@ -2165,7 +2171,7 @@ def _build_operation_toolpath(
                                 _lvl_rings.append(_ic)
                     if _lvl_rings:
                         _ring_levels.append(_lvl_rings)
-                    _cur_geom = _cur_geom.buffer(-_ring_step)
+                    _cur_geom = _cur_geom.buffer(-_ring_step, join_style="round", quad_segs=round_quad_segs(_ring_step))
             else:
                 _ring_levels = [[[(float(x), float(y)) for x, y in outer_poly]]]
 
@@ -2786,7 +2792,7 @@ def _build_operation_toolpath(
                 _boss_pg = ShapelyPolygon([(float(p[0]) - ox, float(p[1]) - oy) for p in _boss_loop])
                 if not _boss_pg.is_valid:
                     _boss_pg = _boss_pg.buffer(0)
-                _boss_buf = _boss_pg.buffer(r, join_style="round", quad_segs=16)
+                _boss_buf = _boss_pg.buffer(r, join_style="round", quad_segs=round_quad_segs(r))
                 if _boss_buf.geom_type == "MultiPolygon":
                     _boss_buf = max(_boss_buf.geoms, key=lambda g: g.area)
                 _boss_ring = [(x, y) for x, y in shapely_orient(_boss_buf, sign=1.0 if ccw_outer else -1.0).exterior.coords]
@@ -3006,8 +3012,13 @@ def _build_operation_toolpath(
                 (lx - _r_br, ly - _r_br, _r_br, 0.0),
                 (_r_bl, ly - _r_bl, _r_bl, 0.5 * math.pi),
             ):
-                for _j in range(6):
-                    _ang = _a0 + (math.pi / 2.0) * (_j / 5.0)
+                if _rr <= 0.05:
+                    raw_poly_pts.append((_ccx, _ccy))
+                    continue
+                # 圆角按弦高 ≤0.01mm 自适应采样（旧版固定 6 点/90° → 大 R 角是折线）
+                _qs = arc_segment_count(_rr, math.pi / 2.0)
+                for _j in range(_qs + 1):
+                    _ang = _a0 + (math.pi / 2.0) * (_j / _qs)
                     raw_poly_pts.append((_ccx + _rr * math.cos(_ang), _ccy + _rr * math.sin(_ang)))
         else:
             # clamp_profile 抱箍异形轮廓离散化
@@ -3016,8 +3027,10 @@ def _build_operation_toolpath(
             ear_top = ly - 4.0
             ear_bot = 4.0
             raw_poly_pts = [(lx, ear_bot), (lx, ear_top), (rad, ear_top), (rad, ly)]
-            for k in range(1, 16):
-                ang = math.pi / 2.0 + math.pi * (k / 16.0)
+            # 抱箍半圆按弦高 ≤0.01mm 自适应（旧版固定 16 段 → 大半径是折线）
+            _n_clamp = arc_segment_count(rad, math.pi)
+            for k in range(1, _n_clamp):
+                ang = math.pi / 2.0 + math.pi * (k / _n_clamp)
                 raw_poly_pts.append((rad + rad * math.cos(ang), rad + rad * math.sin(ang)))
             raw_poly_pts.append((rad, ear_bot))
 
@@ -3027,7 +3040,7 @@ def _build_operation_toolpath(
         base_poly = base_poly0
 
         def build_offset_ring(offset_dist: float, ccw_dir: bool, poly=None) -> list[tuple[float, float]]:
-            buffered = (poly if poly is not None else base_poly).buffer(offset_dist, join_style="round", quad_segs=5)
+            buffered = (poly if poly is not None else base_poly).buffer(offset_dist, join_style="round", quad_segs=round_quad_segs(abs(offset_dist)))
             # 若偏置产生多个壳，取面积最大的外环
             if buffered.geom_type == "MultiPolygon":
                 buffered = max(buffered.geoms, key=lambda g: g.area)
@@ -3302,12 +3315,29 @@ def build_skipped_warning_paths(part: PartModel, operations: list[OperationPlan]
 
 
 def _clip_poly_rect(points: list, lx: float, ly: float) -> list:
-    """用 Shapely 把 polygon 裁到工件矩形 [0,lx]×[0,ly]（统一几何内核第一步）。"""
+    """用 Shapely 把 polygon 裁到工件矩形 [0,lx]×[0,ly]（统一几何内核第一步）。
+
+    裁剪后对仍然「像圆弧」的边界段做圆拟合 + 弦高 ≤0.01mm 的自适应重采样：
+    64 点低分辨率圆被裁后单弦弦高约 0.03mm（半径越大越夸张）→ 仿真边界锯齿；
+    只平滑弧段（含弧与裁剪直边的桥接点），工件边界直边与尖角保持原样。
+    """
     try:
         from shapely.geometry import Polygon as _SP, box as _sbox
         g = _SP([(float(p[0]), float(p[1])) for p in points]).intersection(_sbox(0.0, 0.0, lx, ly))
+        if g.geom_type == "MultiPolygon" and not g.is_empty:
+            g = max(g.geoms, key=lambda q: q.area)
         if g.geom_type == "Polygon" and not g.is_empty:
-            return [[float(x), float(y)] for x, y in list(g.exterior.coords)[:-1]]
+            coords = [[float(x), float(y)] for x, y in list(g.exterior.coords)[:-1]]
+            try:
+                _sm = smooth_arc_polygon(coords, (0.0, 0.0, float(lx), float(ly)))
+                if _sm and len(_sm) >= 3:
+                    _sg = _SP([(float(q[0]), float(q[1])) for q in _sm])
+                    # 平滑只允许小幅改变面积（防止误拟合成别的形状）
+                    if _sg.is_valid and g.area > 1e-9 and 0.97 * g.area <= _sg.area <= 1.03 * g.area:
+                        coords = _sm
+            except Exception:
+                pass
+            return coords
         return []
     except Exception:
         return points
@@ -3330,6 +3360,16 @@ def generate_operations_and_toolpaths(
     for _f in part.features:
         if getattr(_f, "sketch_clipped", False) and getattr(_f, "polygon_points", None):
             _f.polygon_points = _clip_poly_rect(_f.polygon_points, part.length_x, part.width_y)
+    # 其余 polygon 型腔/槽/凸台：旧档里低分辨率弧段也统一按弦高 ≤0.01mm 平滑重采样
+    for _f in part.features:
+        if getattr(_f, "sketch_clipped", False):
+            continue
+        _fpts = getattr(_f, "polygon_points", None)
+        if _fpts and len(_fpts) >= 4:
+            try:
+                _f.polygon_points = smooth_arc_polygon(_fpts, None)
+            except Exception:
+                pass
     override_map = {ov.feature_id: ov for ov in overrides}
 
     # 自动抬高安全高度以越过压板螺栓最高点 + 12mm

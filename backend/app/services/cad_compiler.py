@@ -14,6 +14,7 @@ import re
 from typing import Any, Optional
 
 from app.models.schemas import FeatureItem, PartModel, SketchConstraint
+from app.services.arc_sampling import arc_segment_count
 
 # 国标公制粗牙螺纹 -> 推荐底孔直径 (mm)
 METRIC_TAP_DRILL_MM: dict[str, float] = {
@@ -103,6 +104,8 @@ def build_rotated_slot_polygon(
     w = max(2.0, float(width))
     l = max(w + 0.5, float(length))
     r = w / 2.0
+    # 端帽半圆按弦高 ≤0.01mm 自适应（旧固定 12 段：大槽宽端帽是折线）
+    cap_steps = max(int(cap_steps), arc_segment_count(r, math.pi))
     half_straight = max(0.2, (l - w) / 2.0)
     rot = math.radians(rotation_deg)
     cos_a, sin_a = math.cos(rot), math.sin(rot)
@@ -152,8 +155,8 @@ def build_arc_slot_geometry(
     if abs(delta) > math.pi * 1.98:
         delta = math.copysign(math.pi * 1.95, delta)
 
-    arc_len = abs(delta) * r_out
-    n = max(steps, min(120, int(math.ceil(arc_len / 1.0))))
+    # 弦高 ≤0.01mm 自适应（旧 max(56, min(120, arc_len))：大半径长弧变折线）
+    n = max(1, max(steps, arc_segment_count(r_out, delta)))
     ccw = delta >= 0
     end_dir = 1.0 if ccw else -1.0
 
@@ -167,8 +170,8 @@ def build_arc_slot_geometry(
     for i in range(n + 1):
         th = a0 + delta * (i / n)
         poly.append([round(cx + r_out * math.cos(th), 2), round(cy + r_out * math.sin(th), 2)])
-    # 终点半圆帽
-    cap_steps = 14
+    # 终点半圆帽（同样按弦高自适应）
+    cap_steps = max(14, arc_segment_count(half_w, math.pi))
     end_th = a0 + delta
     end_cx = cx + r * math.cos(end_th)
     end_cy = cy + r * math.sin(end_th)
@@ -248,13 +251,15 @@ def build_curved_path_slot_geometry(
         left_pts.append([round(px + nx * half_w, 2), round(py + ny * half_w, 2)])
         right_pts.append([round(px - nx * half_w, 2), round(py - ny * half_w, 2)])
 
+    # 端帽半圆按弦高 ≤0.01mm 自适应（旧固定 10 段）
+    _cap_steps = max(10, arc_segment_count(half_w, math.pi))
     # 终点半圆帽
     end_cap: list[list[float]] = []
     ex, ey = sampled[-1]
     enx, eny = normals[-1]
     end_a0 = math.atan2(eny, enx)
-    for k in range(1, 10):
-        a = end_a0 - math.pi * (k / 10.0)
+    for k in range(1, _cap_steps):
+        a = end_a0 - math.pi * (k / _cap_steps)
         end_cap.append([round(ex + half_w * math.cos(a), 2), round(ey + half_w * math.sin(a), 2)])
 
     # 起点半圆帽
@@ -262,8 +267,8 @@ def build_curved_path_slot_geometry(
     sx, sy = sampled[0]
     snx, sny = normals[0]
     start_a0 = math.atan2(-sny, -snx)
-    for k in range(1, 10):
-        a = start_a0 - math.pi * (k / 10.0)
+    for k in range(1, _cap_steps):
+        a = start_a0 - math.pi * (k / _cap_steps)
         start_cap.append([round(sx + half_w * math.cos(a), 2), round(sy + half_w * math.sin(a), 2)])
 
     poly = _dedupe_poly(left_pts + end_cap + list(reversed(right_pts)) + start_cap)

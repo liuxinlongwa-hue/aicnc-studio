@@ -1,4 +1,5 @@
 import type { PartModel, SketchEntity } from '../types/cnc';
+import { arcSegmentCount } from './arcSampling';
 
 export interface Pt {
   x: number;
@@ -1006,8 +1007,9 @@ export function filletPolygonVertex(
     while (delta > Math.PI) delta -= Math.PI * 2;
     while (delta < -Math.PI) delta += Math.PI * 2;
 
-    for (let i = 0; i <= arcSteps; i++) {
-      const th = a1 + (delta * i) / arcSteps;
+    const adaptiveSteps = Math.max(arcSteps, arcSegmentCount(effR, Math.abs(delta)));
+    for (let i = 0; i <= adaptiveSteps; i++) {
+      const th = a1 + (delta * i) / adaptiveSteps;
       inserted.push([round2(cx + effR * Math.cos(th)), round2(cy + effR * Math.sin(th))]);
     }
   }
@@ -1288,8 +1290,8 @@ export function sampleArcPoints(ent: SketchEntity, steps = 48): number[][] {
   };
   const ccwSpan = normCCW(info.startAngle, info.endAngle);
   const delta = info.ccw ? ccwSpan : -(Math.PI * 2 - ccwSpan);
-  const arcLen = Math.abs(delta) * info.radius;
-  const n = Math.max(steps, Math.min(120, Math.ceil(arcLen / 1.0)));
+  // 弦高 ≤0.01mm 自适应；steps 仅作为最少段数（旧 120 段上限会让大圆弧变折线）
+  const n = Math.max(1, Math.max(steps, arcSegmentCount(info.radius, delta)));
   const pts: number[][] = [];
   for (let i = 0; i <= n; i++) {
     const th = info.startAngle + (delta * i) / n;
@@ -1336,8 +1338,8 @@ export function arcToClosedPolygon(
   };
   const ccwSpan = normCCW(info.startAngle, info.endAngle);
   const delta = info.ccw ? ccwSpan : -(Math.PI * 2 - ccwSpan);
-  const arcLen = Math.abs(delta) * rOut;
-  const n = Math.max(steps, Math.min(120, Math.ceil(arcLen / 1.0)));
+  // 外弧半径最大 → 以它为准按弦高自适应；内弧共用同一 n，只会更密
+  const n = Math.max(1, Math.max(steps, arcSegmentCount(rOut, delta)));
 
   const poly: number[][] = [];
   // 1) 外侧弧：start -> end
@@ -1349,7 +1351,8 @@ export function arcToClosedPolygon(
   const endTh = info.startAngle + delta;
   const endCx = info.cx + info.radius * Math.cos(endTh);
   const endCy = info.cy + info.radius * Math.sin(endTh);
-  const capSteps = 14;
+  // 端帽半径是 halfW：同样按弦高 ≤0.01mm 自适应（旧固定 14 段在 halfW 大时不够圆）
+  const capSteps = Math.max(4, arcSegmentCount(halfW, Math.PI));
   const endDir = info.ccw ? 1 : -1;
   for (let i = 1; i < capSteps; i++) {
     const a = endTh + (endDir * Math.PI * i) / capSteps;
