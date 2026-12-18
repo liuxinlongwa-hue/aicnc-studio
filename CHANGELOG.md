@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.113 — 2026-12-20
+
+### AI 聊天文字挤成一团 + 清空后网格不贴坐标系
+- 新增 AIChatMessageContent.tsx：正文/自检纵向 flex-col、min-w-0 break-words whitespace-pre-wrap；流式状态行状态文案上、预览下，去掉 truncate/nowrap；滚动依赖加 streamPreview
+- 新增 viewportGrid.ts：has_body=false 时 grid y=-0.05（贴 XY 基准面 y=0），有实体仍用原公式；x/z 中心保持 G54 原点
+- 前端 98 tests（+13），后端 174 OK
+
 ## v0.9.112 — 2026-12-20
 
 ### AI 流式建模状态行泄露原始 JSON → 只显示中文人话

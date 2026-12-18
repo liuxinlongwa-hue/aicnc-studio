@@ -12,6 +12,7 @@ const TP_FAT_LINE_MATS = new Set<LineMaterial>();
 const TOOLPATH_OP_PALETTE = ['#2563eb', '#0891b2', '#16a34a', '#d97706', '#9333ea', '#dc2626', '#0284c7', '#4d7c0f', '#c026d3', '#0f766e'];
 import { clipPolygonToRect } from '../utils/clipPolygon';
 import { circlePolygonPoints } from '../utils/arcSampling';
+import { viewportGridPlacement } from '../utils/viewportGrid';
 import { buildCavityRimGeometry, cavityRimWorldBounds, clipCavityLinerContour, computeLinerCutDepths, currentTopSurfaceY, dedupeConsecutive } from '../utils/simCavityLiner';
 import { Brush, Evaluator, SUBTRACTION, ADDITION } from 'three-bvh-csg';
 import {
@@ -992,7 +993,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
     // 精密工业工作台网格（主次线层次清晰）
     const grid = new THREE.GridHelper(320, 32, '#94a3b8', '#cbd5e1');
-    grid.position.y = -28;
+    grid.position.y = -28; // 占位；animate 每帧用 viewportGridPlacement() 贴到参照底面（空文档 = XY 基准面 y=0）
     const gridMats = Array.isArray(grid.material) ? grid.material : [grid.material];
     gridMats.forEach((m) => {
       m.transparent = true;
@@ -1919,14 +1920,15 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       }
       if (gridRef.current) {
         const gp = stateRef.current.part;
-        const zBottomWorld = Math.min(-gp.thickness_z, gp.stock_top_allowance - gp.stock_z);
-        // 工作台网格贴住零件/毛坯底面（以前固定 y=-28 → 5mm 薄板悬空 23mm 看着像浮空）
-        const gy = zBottomWorld - 0.05;
+        // 工作台网格贴住参照底面：有实体 = 零件/毛坯底（以前固定 y=-28 → 薄板悬空看着像浮空）；
+        // 空文档 / 清空后（has_body=false）= XY 基准面 y=0（不能沿用清空前的 thickness/stock 旧值）。
+        const gridPlacement = viewportGridPlacement(gp, camera.position.y);
+        const gy = gridPlacement.y;
         if (Math.abs(gridRef.current.position.y - gy) > 0.01) {
           gridRef.current.position.y = gy;
           dirty = true;
         }
-        const wantGrid = camera.position.y > zBottomWorld - 1;
+        const wantGrid = gridPlacement.visible;
         if (gridRef.current.visible !== wantGrid) {
           gridRef.current.visible = wantGrid;
           dirty = true;

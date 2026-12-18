@@ -32,6 +32,7 @@ import type {
 } from '../types/cnc';
 import { clampDatumOffset, datumOffsetExists, datumPlaneName } from '../utils/datumPlane';
 import { appendStreamPreview } from '../utils/streamPreview';
+import { AIChatMessageContent, AIStreamStatus } from './AIChatMessageContent';
 import {
   analyzeDrawingImage,
   buildPartFromPrompt,
@@ -220,7 +221,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
     if (chatScrollRef.current) {
       chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
     }
-  }, [aiMessages.length, busy]);
+  }, [aiMessages.length, busy, streamPreview]);
 
   const updatePromptMention = (value: string, caret: number) => {
     setPromptText(value);
@@ -881,7 +882,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                 if (msg.role === 'user') {
                   return (
                     <div key={msg.id} className="flex justify-end">
-                      <div className="max-w-[86%] rounded-xl rounded-tr-sm bg-[#181b20] text-white px-3 py-2 text-[12px] leading-relaxed shadow-xs">
+                      <div className="max-w-[86%] min-w-0 rounded-xl rounded-tr-sm bg-[#181b20] text-white px-3 py-2 text-[12px] leading-relaxed shadow-xs break-words whitespace-pre-wrap">
                         {msg.text}
                       </div>
                     </div>
@@ -898,22 +899,18 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-start gap-2 min-w-0">
+                      <div className="flex items-start gap-2 min-w-0 flex-1">
                         {hasClarify ? (
                           <Sparkles className="w-4 h-4 text-[#2563eb] shrink-0 mt-0.5" />
                         ) : (
                           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                         )}
-                        <span className="text-slate-800 font-medium leading-relaxed break-words">{msg.text}</span>
-                        {msg.selfCheck && (
-                          msg.selfCheck.length > 0 ? (
-                            <div className="mt-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-1 text-[10.5px] text-amber-900">
-                              ⚠ 自检：{msg.selfCheck.join(' · ')}
-                            </div>
-                          ) : (
-                            <div className="mt-1 text-[10px] text-emerald-700">🔍 自检通过（数量 / 孔位 / 尺寸与要求一致）</div>
-                          )
-                        )}
+                        <AIChatMessageContent
+                          text={msg.text}
+                          selfCheck={msg.selfCheck}
+                          detail={msg.detail}
+                          detailExpanded={isExpanded}
+                        />
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
                         {isLastAssistant && !hasClarify && canUndo && onUndo && (
@@ -962,7 +959,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                                 }`}
                               >
                                 <div className="text-[11.5px] font-semibold flex items-center justify-between gap-2">
-                                  <span className={isLocked && !isPicked ? 'text-slate-500' : 'text-slate-900'}>
+                                  <span className={`min-w-0 break-words ${isLocked && !isPicked ? 'text-slate-500' : 'text-slate-900'}`}>
                                     {opt.label}
                                   </span>
                                   <span
@@ -979,7 +976,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                                 </div>
                                 {opt.description && (
                                   <div
-                                    className={`text-[10.5px] mt-0.5 leading-snug ${
+                                    className={`text-[10.5px] mt-0.5 leading-snug break-words whitespace-pre-wrap ${
                                       isLocked && !isPicked ? 'text-slate-400' : 'text-slate-500'
                                     }`}
                                   >
@@ -992,31 +989,10 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                         </div>
                       );
                     })()}
-                    {isExpanded && msg.detail && msg.detail.length > 0 && (
-                      <div className="pl-6 pt-1 space-y-0.5 text-[11px] text-slate-500 border-t border-slate-100">
-                        {msg.detail.map((d, dIdx) => (
-                          <div key={dIdx}>· {d}</div>
-                        ))}
-                      </div>
-                    )}
                   </div>
                 );
               })}
-              {busy === 'prompt' && (
-                <div
-                  className="flex items-center gap-2 px-2.5 py-1.5 text-xs text-[#2563eb] font-medium"
-                  role="status"
-                  aria-live="polite"
-                >
-                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                  <span>AI 正在理解并直接更新 3D 模型...</span>
-                  {streamPreview && (
-                    <span className="text-[10px] text-slate-500 truncate max-w-[380px]" title={streamPreview}>
-                      {streamPreview}
-                    </span>
-                  )}
-                </div>
-              )}
+              {busy === 'prompt' && <AIStreamStatus streamPreview={streamPreview} />}
             </div>
 
             <form onSubmit={handleBuildFromPrompt} className="space-y-2">
