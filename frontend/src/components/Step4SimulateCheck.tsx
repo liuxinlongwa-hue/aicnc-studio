@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -64,6 +64,19 @@ export const Step4SimulateCheck: React.FC<Step4SimulateCheckProps> = React.memo(
       setUndercutBusy(false);
     }
   };
+
+  // 自动运行倒扣体检：进入第 4 步 / 零件变化后自动跑（不用手动点按钮）；按钮仍可手动重跑
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (!cancelled) void runUndercutCheck();
+    }, 400);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [part]);
 
   if (!plan) {
     return <div className="text-xs text-slate-500 py-8 text-center">暂无仿真数据</div>;
@@ -229,7 +242,7 @@ export const Step4SimulateCheck: React.FC<Step4SimulateCheckProps> = React.memo(
             onClick={runUndercutCheck}
             className="h-6 px-2 rounded border border-indigo-300 bg-white hover:bg-indigo-100 text-[10.5px] font-medium text-indigo-800 disabled:opacity-50"
           >
-            {undercutBusy ? '分析中…' : '运行倒扣体检'}
+            {undercutBusy ? '分析中…' : (undercutRes ? '重新体检' : '运行倒扣体检')}
           </button>
         </div>
         <div className="text-[10.5px] leading-relaxed text-indigo-900/80">

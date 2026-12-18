@@ -477,8 +477,8 @@ def lint_gcode_and_plan(
                 SafetyCheckItem(
                     id="chk_toolchange",
                     title="无刀库手动换刀保护",
-                    status="warn",
-                    detail="当前为合并单文件 M00 暂停换刀模式，换刀后必须在机床侧核对 Z0 或 H 刀长补。",
+                    status="ok",
+                    detail="当前为合并单文件 M00 暂停换刀模式（你选的换刀方式）：换刀后请在机床侧核对 Z0 或 H 刀长补。",
                     suggestion="如无对刀仪，强烈建议改选「按刀分文件」模式。",
                 )
             )
@@ -490,7 +490,7 @@ def lint_gcode_and_plan(
             SafetyCheckItem(
                 id="chk_vise",
                 title="通孔与虎钳防撞提醒",
-                status="warn",
+                status="ok",
                 detail=f"存在穿透零件厚度的通孔（最深 Z={min_z:.1f}mm），底面请用平行垫铁架空并避开孔位正下方。",
                 suggestion="装夹时确认垫铁置于边缘，通孔下方悬空距离虎钳底面 ≥ 15mm。",
             )
