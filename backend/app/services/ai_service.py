@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 import httpx
 from dotenv import load_dotenv
 
-from app.data.presets import DEFAULT_BLANK_PART
+from app.data.presets import DEFAULT_BLANK_PART, MATERIALS
 from app.models.schemas import (
     AIChatTurn,
     AIOpParamRecommendation,
@@ -89,6 +89,14 @@ def _material_std_ctx(material: MaterialPreset) -> dict:
         "vc_range_text": material.vc_range_text,
         "fz_range_text": material.fz_range_text,
     }
+
+
+def _material_catalog_text() -> str:
+    """AI 建模提示词里的材料目录（自动从 MATERIALS 生成，新增材料不会漏）。"""
+    return " | ".join(
+        f"{m.id}({m.name} · {m.recommended_flutes or '—'} · 线速 {m.vc_carbide_m_min:g} m/min · 每齿进给 {m.fz_base_mm:g} mm)"
+        for m in MATERIALS.values()
+    )
 
 
 PROVIDER_DEFAULT_URLS = {
@@ -1999,7 +2007,7 @@ async def build_part_from_prompt(
             "   • 清空：用户说「清空全部 / 空白文档」时，返回的 part 必须 has_body=false、has_stock=false、features=[]、sketch_entities=[]、datum_planes=[]，绝不能还留 top_face 或旧实体。\n"
             "15. 【42 步进电机 / NEMA17 固定板标准】4 个 M3 安装孔必须排成 31×31mm 方阵（相对中心 ±15.5mm，2×2），中心 Ø22 让位孔，常用板 46×46×5；孔用 Ø3.3 通孔（或 M3 螺纹）。用户只说了「42 步进电机固定板/安装板」就按这套来；方阵用 add_parametric 的 pattern {\"kind\":\"rectangular\",\"nx\":2,\"ny\":2,\"dx\":31,\"dy\":31} 一次生成 4 个孔，绝不要排成一排。\n"
             "支持的 part_shape: rectangular | circular | l_shaped | clamp_profile | freeform（若为 freeform 必须给闭合 outline_points [[x,y],...]）。\n"
-            "支持的 material_id: a3_steel(A3/Q235碳钢) | steel_45(45号钢) | ss_304(304不锈钢) | cast_iron(HT250灰铸铁) | al_6061(6061铝) | al_7075(7075航空铝) | brass_h59(H59黄铜) | pom(POM赛钢) | acrylic(亚克力/PMMA) | wood_hard(硬木/实木) | wood_mdf(MDF密度板/胶合板)。\n"
+            "支持的 material_id: " + _material_catalog_text() + "。\n"
             "支持的 stock_shape: rectangular | cylindrical | l_shaped | irregular_cast。\n"
             "支持的 feature type: top_face | hole | pocket | slot | contour | boss | engrave_text。\n"
             "必须严格返回合法 JSON 对象（json_object 模式）：\n"
@@ -2029,7 +2037,7 @@ async def build_part_from_prompt(
             system_prompt += (
                 "【可用刀具目录】"
                 + "；".join(
-                    f"T{t.t_number} {t.name} id={t.id} Ø{t.diameter}mm"
+                    f"T{t.t_number} {t.name} id={t.id} Ø{t.diameter}mm {t.type} {t.flutes}刃 刃长{t.flute_length} 柄径{t.shank_diameter or t.diameter} R{t.corner_radius} {t.coating}"
                     for t in _tool_catalog[:40]
                 )
                 + "。即使没有用 @ 引用，只要用户在文字里点名「用 T5 刀 / 用 Ø6 刀 / 用 4mm 立铣刀」，"
@@ -2057,7 +2065,10 @@ async def build_part_from_prompt(
             "current_part": current_part.model_dump(exclude={"custom_mesh_positions"}) if current_part else None,
             "user_mentions": [m.model_dump() for m in (mentions or [])],
             "available_tools": [
-                {"id": t.id, "t_number": t.t_number, "name": t.name, "diameter": t.diameter}
+                {"id": t.id, "t_number": t.t_number, "name": t.name, "type": t.type,
+                 "diameter": t.diameter, "flutes": t.flutes, "flute_length": t.flute_length,
+                 "shank_diameter": t.shank_diameter, "corner_radius": t.corner_radius,
+                 "coating": t.coating, "material": t.material}
                 for t in _tool_catalog[:40]
             ],
         }

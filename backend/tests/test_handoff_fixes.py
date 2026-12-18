@@ -113,14 +113,15 @@ class TestMaterialWhitelist(unittest.TestCase):
         for must in ("acrylic", "wood_hard", "wood_mdf"):
             self.assertIn(must, VALID_MATERIAL_IDS)
 
-    def test_ai_prompt_lists_all_eleven_materials(self) -> None:
-        # 不需要真实联网：读 ai_service 源码中的提示词字符串，确认不再只列 8 种
-        import inspect
+    def test_ai_prompt_lists_all_materials(self) -> None:
+        # 材料列表由 _material_catalog_text() 从 MATERIALS 自动生成（新增材料不会再漏）
+        from app.services.ai_service import _material_catalog_text
 
-        src = inspect.getsource(ai_service)
-        self.assertIn("acrylic(亚克力/PMMA)", src)
-        self.assertIn("wood_hard(硬木/实木)", src)
-        self.assertIn("wood_mdf(MDF密度板/胶合板)", src)
+        txt = _material_catalog_text()
+        for m in MATERIALS.values():
+            self.assertIn(m.id, txt)
+        self.assertIn("acrylic", txt)
+        self.assertIn("wood_mdf", txt)
 
 
 class TestZipExportGate(unittest.TestCase):

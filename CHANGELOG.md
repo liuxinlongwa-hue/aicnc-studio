@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.67 — 2026-12-18
+
+### AI 建模 prompt 修复 + 加强
+- 材料枚举从写死 11 种 → 自动由 MATERIALS 生成：含新 5 种材料，并带 推荐刃数/线速/每齿进给，防名单过期
+- 可用刀具目录补全：类型/刃数/刃长/柄径/R角/涂层（及 available_tools JSON 同字段）
+- 旧测试 test_ai_prompt_lists_all_eleven_materials 改成检查 _material_catalog_text() 覆盖全部材料
+
 ## v0.9.66 — 2026-12-18
 
 ### AI 上下文补全「中间过程参数」：所有进给/转速/切深/负载/刀几何全带上
