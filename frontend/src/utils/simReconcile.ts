@@ -15,6 +15,8 @@ export interface SimReconcileResult {
   ok: boolean;
   checked: number;
   issues: string[];
+  /** 结构化失败信息（供诊断显示：刀路最深 z vs 仿真 zTop） */
+  fails: Array<{ featureId: string; name: string; sampleMaxZ: number }>;
   message: string;
 }
 
@@ -30,6 +32,7 @@ export function reconcileThroughFeatures(
   oy: number,
 ): SimReconcileResult {
   const issues: string[] = [];
+  const fails: Array<{ featureId: string; name: string; sampleMaxZ: number }> = [];
   let checked = 0;
   const feats = part.features.filter(
     (f) =>
@@ -71,12 +74,15 @@ export function reconcileThroughFeatures(
         if (z > worst) worst = z;
       }
     }
-    if (bad > 0) issues.push(`${f.name || f.id} 没打穿（${bad}/${pts.length} 采样点，最高 z=${worst.toFixed(2)}）`);
+    if (bad > 0) {
+      issues.push(`${f.name || f.id} 没打穿（${bad}/${pts.length} 采样点，最高 z=${worst.toFixed(2)}）`);
+      fails.push({ featureId: f.id, name: f.name || f.id, sampleMaxZ: worst });
+    }
   }
 
   const ok = issues.length === 0;
   const message = ok
     ? `✅ 仿真对账通过：${checked} 个通孔/通槽都已打穿，与 3D 模型一致`
     : `⚠ 仿真对账：${issues.join('；')}`;
-  return { ok, checked, issues, message };
+  return { ok, checked, issues, fails, message };
 }

@@ -4620,6 +4620,24 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         const rec = reconcileThroughFeatures(part, {
           zTop: _s.zTop, cols: _s.cols, rows: _s.rows, xMin: _s.xMin, yMin: _s.yMin, dx: _s.dx, dy: _s.dy, zPunch: _s.zPunch,
         }, _rox, _roy);
+        if (!rec.ok) {
+          // 诊断：失败特征对应刀路的最深 z（区分「刀路没到 -6.2」还是「仿真没切到」）
+          const _opFeat = new Map<string, string>();
+          for (const o of plan?.operations ?? []) if (o.feature_id) _opFeat.set(o.id, o.feature_id);
+          const _featMinZ = new Map<string, number>();
+          for (const seg of toolpathSegments) {
+            if (seg.kind === 'rapid') continue;
+            const fid = _opFeat.get(seg.op_id);
+            if (!fid) continue;
+            const z = Math.min(seg.z1, seg.z2);
+            if (z < (_featMinZ.get(fid) ?? 1e9)) _featMinZ.set(fid, z);
+          }
+          const diag = rec.fails.map((f) => {
+            const mz = _featMinZ.get(f.featureId);
+            return `${f.name}: 刀路最深Z=${mz === undefined ? '无' : mz.toFixed(2)} / 仿真zTop=${f.sampleMaxZ.toFixed(2)}`;
+          }).join('；');
+          rec.message += '｜诊断：' + diag;
+        }
         setSimReconcile((prev) => (prev && prev.message === rec.message ? prev : rec));
       } else {
         setSimReconcile((prev) => (prev ? null : prev));
