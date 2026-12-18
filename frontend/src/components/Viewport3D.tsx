@@ -3063,6 +3063,12 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       shape.lineTo(sw / 2, sh / 2);
       shape.lineTo(-sw / 2, sh / 2);
       shape.closePath();
+      const addHoleIfInside = (hp: THREE.Path) => {
+        const hpPts = hp.getPoints(8);
+        if (hpPts.every((q) => Math.abs(q.x) < sw / 2 - 0.01 && Math.abs(q.y) < sh / 2 - 0.01)) {
+          addHoleIfInside(hp);
+        }
+      };
       for (const f of part.features) {
         if (!f.enabled || f.sketch_plane_is_side) continue;
         // 底面只挖通孔（盲孔底面应保持完整）
@@ -3072,7 +3078,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         if (f.type === 'hole' && f.diameter) {
           const hp = new THREE.Path();
           hp.absarc(fx, fy, f.diameter / 2, 0, Math.PI * 2, true);
-          shape.holes.push(hp);
+          addHoleIfInside(hp);
         } else if ((f.type === 'pocket' || f.type === 'slot') && f.length && f.width) {
           const hw = f.length / 2;
           const hh = f.width / 2;
@@ -3095,7 +3101,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             hp.lineTo(fx - hw, fy + hh);
           }
           hp.closePath();
-          shape.holes.push(hp);
+          addHoleIfInside(hp);
         }
       }
       return new THREE.ShapeGeometry(shape, 24);
