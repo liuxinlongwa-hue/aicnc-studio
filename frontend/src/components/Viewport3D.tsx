@@ -4284,7 +4284,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           });
           const wPos: number[] = [];
           const wIdx: number[] = [];
-          for (const [qx, qy] of shrunk) {
+          for (const [qx, qy] of polyPts) {
             const [txq, , tzq] = toThree(qx, qy, 0);
             wPos.push(txq, 0, tzq, txq, -dep2, tzq);
           }
@@ -4293,7 +4293,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           wg.setAttribute('position', new THREE.Float32BufferAttribute(wPos, 3));
           wg.setIndex(wIdx); wg.computeVertexNormals();
           const pSel = selectedGeomIds.has(`face_pocket_wall_${feat.id}`);
-          const wm = new THREE.Mesh(wg, new THREE.MeshBasicMaterial({ color: pSel ? '#2563eb' : '#06b6d4', transparent: true, opacity: pSel ? 0.42 : pickFilter === 'face' ? 0.08 : 0.002, side: THREE.DoubleSide, depthWrite: false }));
+          const wm = new THREE.Mesh(wg, new THREE.MeshBasicMaterial({ color: pSel ? '#2563eb' : '#06b6d4', transparent: true, opacity: pSel ? 0.42 : pickFilter === 'face' ? 0.08 : 0.002, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
           wm.userData = { geomRef: { id: `face_pocket_wall_${feat.id}`, kind: 'face', label: `${feat.name} 型腔整圈侧壁`, position: [feat.x, feat.y, -dep2 / 2], normal: [0, 0, 1], size_hint: `多边形内壁 × 深 ${dep2}mm`, linked_feature_id: feat.id } as SelectedGeomRef, pickPriority: 16, hoverTitle: `型腔侧壁（整圈）：${feat.name}`, hoverSubtitle: `多边形内壁 · 深 ${dep2}mm · 单击选中整圈侧壁` };
           pickablesOverlayRef.current.push(wm);
           group.add(wm);
