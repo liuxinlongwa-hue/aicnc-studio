@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.9.103 — 2026-12-19
+
+### sketch_clipped 的弧形缺口：高亮/拾取显示整个圆 → 按裁剪后轮廓
+- 超边裁剪（sketch_clipped）的多边形特征，实体是裁剪后的半圆，但拾取用的 polygon_points 是未裁的原始圆 → 选中显示整个圆
+- 加 clipPolygonToPartRect（Sutherland-Hodgman 裁到 [0,lx]×[0,ly]）→ floor / 整圈侧壁 / 顶口边 / 顶面挖洞都用裁剪后的轮廓
+
 ## v0.9.102 — 2026-12-19
 
 ### 底面选中后高亮镜像（洞的位置反了）

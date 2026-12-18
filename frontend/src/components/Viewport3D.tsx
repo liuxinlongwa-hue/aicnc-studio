@@ -296,6 +296,21 @@ function createPolygonPathCW(points: number[][], offsetX: number, offsetY: numbe
   return path;
 }
 
+function clipPolygonToPartRect(points: number[][], lx: number, ly: number): number[][] {
+  let poly: number[][] = points.map(([x, y]) => [x, y]);
+  const planes: Array<[number, number, number]> = [[1, 0, lx], [-1, 0, 0], [0, 1, ly], [0, -1, 0]];
+  for (const [nx, ny, c] of planes) {
+    const inp = poly; poly = [];
+    for (let i = 0; i < inp.length; i++) {
+      const a = inp[i], b = inp[(i + 1) % inp.length];
+      const da = nx * a[0] + ny * a[1] - c, db = nx * b[0] + ny * b[1] - c;
+      if (da <= 0) poly.push(a);
+      if ((da < 0 && db > 0) || (da > 0 && db < 0)) { const t = da / (da - db); poly.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
+    }
+  }
+  return poly;
+}
+
 function createPolygonShapeCCW(points: number[][], centerX: number, centerY: number): THREE.Shape {
   let area2 = 0;
   for (let i = 0; i < points.length; i++) {
@@ -3661,7 +3676,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         const refId = `face_pocket_${feat.id}`;
         const isSel = selectedGeomIds.has(refId);
         const pGeo = _hasPolyPts
-          ? (() => { const g0 = new THREE.ShapeGeometry(createPolygonShapeCCW(feat.polygon_points!, feat.x, feat.y), 20); g0.rotateX(-Math.PI / 2); return g0; })()
+          ? (() => { const g0 = new THREE.ShapeGeometry(createPolygonShapeCCW(feat.sketch_clipped ? clipPolygonToPartRect(feat.polygon_points!, lx, ly) : feat.polygon_points!, feat.x, feat.y), 20); g0.rotateX(-Math.PI / 2); return g0; })()
           : new THREE.PlaneGeometry(Math.max(2, feat.length - 0.6), Math.max(2, feat.width - 0.6));
         if (!_hasPolyPts) pGeo.rotateX(-Math.PI / 2);
         const pMesh = new THREE.Mesh(
@@ -4271,7 +4286,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           }
         }
         if (_hasPolyPts) {
-          const polyPts = feat.polygon_points!;
+          const polyPts = feat.sketch_clipped ? clipPolygonToPartRect(feat.polygon_points!, lx, ly) : feat.polygon_points!;
           const dep2 = Math.min(lz - 0.1, feat.depth);
           let ccx = 0, ccy = 0;
           for (const [qx, qy] of polyPts) { ccx += qx; ccy += qy; }
