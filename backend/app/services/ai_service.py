@@ -22,6 +22,7 @@ from app.models.schemas import (
     AIOpParamRecommendation,
     AIOptimizeParamsResponse,
     AIProviderConfig,
+    AISuggestedTool,
     AISketchAssistResponse,
     AITestResponse,
     ClarificationOption,
@@ -2822,7 +2823,33 @@ async def optimize_cutting_params_with_ai(
         principles: list[str],
         live: bool,
         prov_label: str,
+        raw_suggested_tools: Optional[list] = None,
     ) -> AIOptimizeParamsResponse:
+        _st_sug: list[AISuggestedTool] = []
+        for _s in (raw_suggested_tools or [])[:3]:
+            if not isinstance(_s, dict):
+                continue
+            try:
+                _dia = float(_s.get("diameter") or 0)
+                if _dia <= 0:
+                    continue
+                _typ = str(_s.get("type") or "end_mill")
+                if _typ not in ("end_mill", "ball_mill", "chamfer_mill", "v_bit", "drill", "face_mill"):
+                    _typ = "end_mill"
+                _flen = float(_s.get("flute_length") or max(6.0, round(_dia * 4, 1)))
+                _stick = float(_s.get("stickout") or max(_flen + 10, 24))
+                _st_sug.append(AISuggestedTool(
+                    name=str(_s.get("name") or f"Ø{_dia:g} AI 建议刀").strip(),
+                    type=_typ, diameter=round(_dia, 2),
+                    flutes=max(1, min(8, int(_s.get("flutes") or 4))),
+                    flute_length=round(_flen, 1), stickout=round(_stick, 1),
+                    material=str(_s.get("material") or "硬质合金"),
+                    coating=str(_s.get("coating") or "AlTiN"),
+                    suitable_for_steel=bool(_s.get("suitable_for_steel", True)),
+                    reason=str(_s.get("reason") or ""),
+                ))
+            except Exception:
+                continue
         op_by_fid = {o.feature_id: o for o in valid_ops}
         recs: list[AIOpParamRecommendation] = []
         ovs: list[OperationOverride] = []
@@ -2879,6 +2906,16 @@ async def optimize_cutting_params_with_ai(
                     reason=reason,
                 )
             )
+            _extra_ov = {}
+            _slot_st = str(item.get("slot_strategy") or "")
+            if _slot_st in ("auto", "trochoidal", "linear_ramp"):
+                _extra_ov["slot_strategy"] = _slot_st
+            _hole_st = str(item.get("hole_strategy") or "")
+            if _hole_st in ("auto", "peck_drill", "helical_bore"):
+                _extra_ov["hole_strategy"] = _hole_st
+            _tool_id = str(item.get("tool_id") or "").strip()
+            if _tool_id:
+                _extra_ov["tool_id"] = _tool_id
             ovs.append(
                 OperationOverride(
                     feature_id=fid,
@@ -2890,6 +2927,7 @@ async def optimize_cutting_params_with_ai(
                     cut_direction=safe_dir,  # type: ignore[arg-type]
                     anti_witness_mark=anti_wm,
                     spring_pass=spring_p,
+                    **_extra_ov,
                 )
             )
 
@@ -2932,6 +2970,7 @@ async def optimize_cutting_params_with_ai(
             safety_principles=principles,
             recommendations=recs,
             overrides=ovs,
+            suggested_tools=_st_sug,
         )
 
     if api_key or provider == "ollama":
@@ -2941,6 +2980,8 @@ async def optimize_cutting_params_with_ai(
             "给出稳妥、保守、绝不断刀不闷车的专业切削参数（尤其是每次 Z 下刀深度 step_down、径向步距 step_over、转速 rpm、平面进给 feed_xy、Z下刀进给 feed_z、顺/逆铣方向及去接刀纹/光刀策略）。\n"
             "原则：\n"
             "0. 先看上下文 material 的标准切削数据：vc_range_text 线速 / fz_range_text 每齿进给 / recommended_flutes 刃数 / recommended_tool 推荐刀 / ap_ratio / ae_ratio；推荐的 rpm 须按 rpm=1000×Vc÷(π×D) 从标准线速算出，step_down/step_over 不得超出标准比例，再按 machine.category（industrial 工业机 / desktop 桌面机）+ spindle_kw + rigidity_factor 做保守修正。\n"
+            "   · 若 warnings 属「选刀/策略」问题（如近满刀切槽），请在顶层加 suggested_tools：{\"name\":\"Ø3 4刃钢用立铣刀\",\"type\":\"end_mill\",\"diameter\":3.0,\"flutes\":4,\"flute_length\":12,\"stickout\":24,\"coating\":\"AlTiN\",\"suitable_for_steel\":true,\"reason\":\"槽宽4.2→Ø3可走摆线铣槽\"}（前端会有「一键添加」按钮，加上后该槽自动改走摆线铣槽）。\n"
+            "   · item 里也可带策略/选刀字段：slot_strategy（auto|trochoidal|linear_ramp）、hole_strategy（auto|peck_drill|helical_bore）、tool_id（ctx.tools 里的 id，换用库里已有刀）→ 会自动变成 overrides 应用。\n"
             "   · operations[].warnings 是系统对这道工序的提醒（如近满刀切槽 Ø4 / 槽宽4.2）—— 若警告属「选刀/策略」问题（换小刀、改摆线铣槽），参数改不动它：请在 summary 或该条 reason 里直接给中文建议，别只改数值。\n"
             "1. 首件与新手优先保守：飞面大刀盘切钢 Z 下刀应 ≤ 0.40~0.50mm；750W 伺服切 A3 钢 Ø6 立铣刀 Z 下刀 ≤ 0.18~0.25mm；304 不锈钢严禁干切且严禁每齿进给过低蹭刃硬化。\n"
             "2. 严格返回 JSON 对象（json_object 模式）：\n"
@@ -2949,7 +2990,8 @@ async def optimize_cutting_params_with_ai(
             '  "safety_principles": ["要点1：Z下刀策略...", "要点2：冷却排屑...", "要点3：防接刀纹与首件试切倍率..."],\n'
             '  "items": [\n'
             '    {"feature_id":"...", "rpm": 3200, "feed_xy": 280, "feed_z": 70, "step_down": 0.25, "step_over": 1.6, "cut_direction": "climb|conventional|auto", "anti_witness_mark": true, "spring_pass": true, "reason": "简明说明为何这样设Z深与进给"}\n'
-            "  ]\n"
+            "  ],\n"
+            '  "suggested_tools": [{"name":"Ø3 4刃钢用立铣刀","type":"end_mill","diameter":3.0,"flutes":4,"flute_length":12,"stickout":24,"coating":"AlTiN","suitable_for_steel":true,"reason":"槽宽4.2mm→Ø3 只占71%，可走摆线铣槽"}]\n'
             "}"
         )
         ctx = {
@@ -3012,7 +3054,7 @@ async def optimize_cutting_params_with_ai(
                 for o in valid_ops
             ],
             "tools": [
-                {"t": o.tool_number, "name": o.tool_name, "diameter": o.tool_diameter,
+                {"id": o.tool_id, "t": o.tool_number, "name": o.tool_name, "diameter": o.tool_diameter,
                  "flute_length": o.flute_length, "stickout": o.stickout,
                  "shank_diameter": o.shank_diameter}
                 for o in {o.tool_number: o for o in valid_ops}.values()
@@ -3044,6 +3086,7 @@ async def optimize_cutting_params_with_ai(
                     principles=[str(x) for x in (parsed.get("safety_principles") or [])][:5],
                     live=True,
                     prov_label=f"{provider.upper()} · {actual_model}",
+                    raw_suggested_tools=(parsed.get("suggested_tools") if isinstance(parsed, dict) else None),
                 )
         except Exception:
             pass

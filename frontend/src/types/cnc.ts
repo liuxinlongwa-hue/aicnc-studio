@@ -598,6 +598,20 @@ export interface AIOpParamRecommendation {
   reason: string;
 }
 
+export interface AISuggestedTool {
+  id?: string;
+  name: string;
+  type: string;
+  diameter: number;
+  flutes: number;
+  flute_length: number;
+  stickout: number;
+  material?: string;
+  coating?: string;
+  suitable_for_steel?: boolean;
+  reason?: string;
+}
+
 export interface AIOptimizeParamsResponse {
   used_live_ai: boolean;
   provider_label: string;
@@ -605,6 +619,7 @@ export interface AIOptimizeParamsResponse {
   safety_principles: string[];
   recommendations: AIOpParamRecommendation[];
   overrides: OperationOverride[];
+  suggested_tools?: AISuggestedTool[];
 }
 
 export interface AISketchAssistResponse {

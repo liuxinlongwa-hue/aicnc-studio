@@ -19,7 +19,11 @@ class _Resp:
     status_code = 200
     def json(self):
         return {'model': 'deepseek-flash', 'choices': [{'message': {'content': json.dumps(
-            {'summary': 'ok', 'items': [], 'safety_principles': []})}}]}
+            {'summary': 'ok', 'items': [], 'safety_principles': [],
+             'suggested_tools': [{'name': 'Ø3 4刃钢用立铣刀', 'type': 'end_mill', 'diameter': 3.0,
+                                  'flutes': 4, 'flute_length': 12, 'stickout': 24,
+                                  'coating': 'AlTiN', 'suitable_for_steel': True,
+                                  'reason': '槽宽4.2→Ø3 摆线铣槽'}]})}}]}
 
 
 class TestAiOptimizeEndpoint(unittest.TestCase):
@@ -37,6 +41,10 @@ class TestAiOptimizeEndpoint(unittest.TestCase):
         sent = str(mock.call_args.args[2]['messages'][-1]['content'])
         self.assertIn('warnings', sent)
         self.assertIn('status', sent)
+        self.assertIn('suggested_tools', str(mock.call_args.args[2]['messages'][0]['content']))
+        st = r.json().get('suggested_tools') or []
+        self.assertEqual(len(st), 1)
+        self.assertAlmostEqual(st[0]['diameter'], 3.0)
 
 
 if __name__ == '__main__':

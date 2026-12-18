@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.9.80 — 2026-12-19
+
+### AI 推荐扩到「选刀 + 工艺策略」并可一键应用
+- AI 优化返回新增 `suggested_tools`：如「槽宽4.2→建议 Ø3 4刃立铣刀走摆线铣槽」
+  - 第3步 AI 结果里显示「AI 建议补一把刀」+「+ 一键添加这把刀」按钮 → 自动加刀（t号、启用）→ 重新算刀路
+  - 实测：加上 Ø3 后该槽自动 slot_trochoidal，warn 1→0
+- AI 的 items 现在可带 slot_strategy / hole_strategy / tool_id → 直接变成 overrides 应用（AI 能改策略/换用库里已有刀）
+- 优化上下文 tools 补 id（AI 才能点名换刀）
+- prompt 补 suggested_tools 与策略字段说明/示例
+
 ## v0.9.79 — 2026-12-19
 
 ### AI 参数优化的上下文补上「工序警告」warnings/status

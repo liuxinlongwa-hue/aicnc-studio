@@ -43,6 +43,7 @@ interface Step3ProcessToolsProps {
   onToggleMinimizeToolChanges?: (v: boolean) => void;
   onOpenTools?: () => void;
   onRequestAIOptimizeParams: () => void;
+  onAddSuggestedTool?: (t: any) => void;
   onApplyAIOptimizeParams: (ovs: OperationOverride[]) => void;
   onResetOverrides?: () => void;
   onHighlightFeature: (fid: string | null) => void;
@@ -66,6 +67,7 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
   onToggleMinimizeToolChanges,
   onOpenTools,
   onRequestAIOptimizeParams,
+  onAddSuggestedTool,
   onApplyAIOptimizeParams: _onApplyAIOptimizeParams,
   onResetOverrides,
   onHighlightFeature,
@@ -268,6 +270,25 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                 </button>
               </div>
             </div>
+            {(aiParamResult.suggested_tools?.length ?? 0) > 0 && (
+              <div className="rounded border border-blue-200 bg-blue-50/80 p-1.5 space-y-1 text-[10.5px]">
+                <div className="font-semibold text-blue-900">AI 建议补一把刀（加上就会自动走摆线铣槽等更合理的刀路）</div>
+                {(aiParamResult.suggested_tools ?? []).map((st, si) => (
+                  <div key={si} className="flex items-center justify-between gap-2 rounded bg-white border border-blue-100 px-1.5 py-1">
+                    <div className="min-w-0 text-slate-700 leading-snug">
+                      <b>{st.name}</b>　Ø{st.diameter} · {st.flutes}刃 · 刃长{st.flute_length} · 悬伸{st.stickout}
+                      {st.reason && <div className="text-slate-500">{st.reason}</div>}
+                    </div>
+                    {onAddSuggestedTool && (
+                      <button type="button" onClick={() => onAddSuggestedTool(st)}
+                        className="shrink-0 px-2 py-0.5 rounded bg-[#2563eb] text-white text-[10.5px] font-medium hover:bg-[#1d4ed8]">
+                        + 一键添加这把刀
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
             {showAiParamDetail && (
               <div className="space-y-1.5 pt-1 border-t border-emerald-200/70">
                 <p className="text-[10.5px] text-slate-700 leading-relaxed">{aiParamResult.summary}</p>

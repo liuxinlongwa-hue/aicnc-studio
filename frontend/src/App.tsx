@@ -1737,6 +1737,23 @@ export default function App() {
     }
   };
 
+  const handleAddSuggestedTool = (st: any) => {
+    setTools((prev) => {
+      const maxN = prev.reduce((m, t) => Math.max(m, t.t_number || 0), 0) + 1;
+      const id = `ai_t_${Date.now()}_${maxN}`;
+      const nt = {
+        ...st,
+        id,
+        t_number: maxN,
+        enabled: true,
+        spindle_direction: 'M03',
+        notes: st.reason || 'AI 建议补充的刀',
+      };
+      return [...prev, nt as any];
+    });
+    showGlobalToast(`已添加 ${st.name}，刀路会按新刀重新计算`);
+  };
+
   // 注意：这个函数会被直接当作 onClick={...} 回调（React 会把 MouseEvent 传进来）
   // → 不能带参数、不能把第一个参数当 part！（v0.9.69 曾经这么干 → JSON.stringify 循环引用报错）
   const handleRequestAIOptimizeParams = async () => {
@@ -2529,6 +2546,7 @@ export default function App() {
                 onToggleMinimizeToolChanges={setMinimizeToolChanges}
                 onOpenTools={() => setToolDialogOpen(true)}
                 onRequestAIOptimizeParams={handleRequestAIOptimizeParams}
+                onAddSuggestedTool={handleAddSuggestedTool}
                 onApplyAIOptimizeParams={handleApplyAIOptimizeParams}
                 onResetOverrides={() => {
                   setOverrides([]);

@@ -731,6 +731,22 @@ class AIOpParamRecommendation(BaseModel):
     reason: str
 
 
+class AISuggestedTool(BaseModel):
+    """AI 建议补充的刀具（如近满刀切槽 → 建议加一把 Ø3 立铣刀走摆线铣槽）。"""
+
+    id: str = ""
+    name: str
+    type: str = "end_mill"
+    diameter: float
+    flutes: int = 4
+    flute_length: float = 0.0
+    stickout: float = 0.0
+    material: str = "硬质合金"
+    coating: str = "AlTiN"
+    suitable_for_steel: bool = True
+    reason: str = ""
+
+
 class AIOptimizeParamsResponse(BaseModel):
     used_live_ai: bool
     provider_label: str
@@ -738,6 +754,7 @@ class AIOptimizeParamsResponse(BaseModel):
     safety_principles: list[str] = Field(default_factory=list)
     recommendations: list[AIOpParamRecommendation] = Field(default_factory=list)
     overrides: list[OperationOverride] = Field(default_factory=list)
+    suggested_tools: list[AISuggestedTool] = Field(default_factory=list)
 
 
 class AISketchAssistRequest(BaseModel):
