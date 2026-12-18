@@ -1006,7 +1006,7 @@ class TestRampAngleOverride(unittest.TestCase):
 
 
 class TestEmptyToolpathHealthWarning(unittest.TestCase):
-    def test_surface_finish_without_mesh_reports_empty_toolpath_warning(self) -> None:
+    def test_surface_finish_without_mesh_uses_kernel_mesh(self) -> None:
         part = {
             "id": "p", "name": "空刀路测试", "source": "preset", "length_x": 100, "width_y": 80,
             "thickness_z": 20, "stock_x": 104, "stock_y": 84, "stock_z": 21.5,
@@ -1022,11 +1022,12 @@ class TestEmptyToolpathHealthWarning(unittest.TestCase):
         res = TestClient(app).post("/api/plan", json={
             "part": part, "machine_id": "mitsubishi_m70_manual", "include_flip_setup": False,
         }).json()
-        warn = next(c for c in res["safety_checks"] if c["id"] == "chk_toolpath_health")
-        self.assertEqual(warn["status"], "warn")
-        self.assertIn("空刀路", warn["detail"])
-        self.assertIn("无网格曲面", warn["detail"])
-        self.assertTrue(res["can_export"], "空刀路只是警告，其余有效工序仍可导出")
+        # v0.9.42：没有导入网格时回落到 solid_kernel 的 OCC 三角化 → 3D 曲面刀路能生成
+        op = next(o for o in res["operations"] if o["op_type"] == "surface_finish")
+        segs = [s for s in res["toolpath_segments"] if s["op_id"] == op["id"]]
+        self.assertGreater(len(segs), 100)
+        health = [c for c in res["safety_checks"] if c["id"] == "chk_toolpath_health"]
+        self.assertFalse(any(c["status"] == "warn" and "空刀路" in c["detail"] for c in health))
 
     def test_disconnected_adjacent_cut_segments_are_reported(self) -> None:
         from app.models.schemas import PlanResponse

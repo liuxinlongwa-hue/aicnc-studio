@@ -1785,6 +1785,85 @@ def _guard_rebuild_against_regression(old_part: PartModel, new_part: PartModel, 
     return new_part, notes
 
 
+def self_check_part_against_prompt(part: PartModel, prompt: str) -> list[str]:
+    """AI 干完活自检：用户话里的数量 / 孔径 / 尺寸 / 方阵要求 vs 实际几何，返回不一致问题列表（空=通过）。"""
+    issues: list[str] = []
+    txt = prompt or ""
+    holes = [f for f in part.features if f.type == "hole" and f.enabled]
+
+    # 1) 方阵 / 孔距核对
+    if re.search(r"方阵|方形|正方形|孔距", txt) and holes:
+        mm = re.search(r"(\d+(?:\.\d+)?)\s*[×xX*]\s*(\d+(?:\.\d+)?)", txt)
+        if mm:
+            sq_dx, sq_dy = float(mm.group(1)), float(mm.group(2))
+            from collections import defaultdict as _dd
+            _groups: dict[float, list] = _dd(list)
+            for h in holes:
+                _groups[round(h.diameter or 0.0, 1)].append(h)
+            checked = False
+            for _dia, grp in _groups.items():
+                if len(grp) != 4:
+                    continue
+                checked = True
+                xs = sorted({round(h.x, 1) for h in grp})
+                ys = sorted({round(h.y, 1) for h in grp})
+                if len(xs) < 2 or len(ys) < 2:
+                    issues.append(f"4 个 Ø{_dia:g} 孔排成一条线，不是 {sq_dx:g}×{sq_dy:g} 方阵")
+                else:
+                    sx = round(xs[-1] - xs[0], 1)
+                    sy = round(ys[-1] - ys[0], 1)
+                    if abs(sx - sq_dx) > 1.0 or abs(sy - sq_dy) > 1.0:
+                        issues.append(f"4 孔间距 {sx:g}×{sy:g}，与要求的 {sq_dx:g}×{sq_dy:g} 不符")
+                break
+            if not checked and len(holes) < 4:
+                issues.append(f"要求 {sq_dx:g}×{sq_dy:g} 方阵，但只有 {len(holes)} 个孔")
+
+    # 2) 孔数量（N 个 ... 孔）
+    _cn = {"一": 1, "两": 2, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+    mq = re.search(r"([0-9]+|[一二两三四五六七八九十])\s*个\s*[^，。；、]{0,6}?孔", txt)
+    if mq and holes:
+        tok = mq.group(1)
+        exp_n = int(tok) if tok.isdigit() else _cn.get(tok, 0)
+        if exp_n and len(holes) != exp_n:
+            issues.append(f"说 {exp_n} 个孔，实际有 {len(holes)} 个")
+
+    # 3) 直径核对（要求提到 ØX 但没有任何孔匹配）
+    if holes:
+        for md in re.finditer(r"(?:Ø|φ|Φ)\s*([0-9]+(?:\.[0-9]+)?)", txt):
+            want_d = float(md.group(1))
+            if want_d < 0.5:
+                continue
+            if not any(abs((h.diameter or 0.0) - want_d) <= 0.15 for h in holes):
+                got = sorted({round(h.diameter or 0.0, 1) for h in holes})
+                issues.append(f"要求 Ø{want_d:g} 的孔，实际孔径是 {got}")
+                break
+
+    # 4) 外框尺寸（长×宽×厚）
+    mdims = re.search(r"(\d+(?:\.\d+)?)\s*[×xX*]\s*(\d+(?:\.\d+)?)\s*(?:[×xX*]\s*(\d+(?:\.\d+)?))?", txt)
+    if mdims:
+        dl = float(mdims.group(1))
+        dw = float(mdims.group(2))
+        dh = float(mdims.group(3)) if mdims.group(3) else None
+        # 只在数字看起来像外形尺寸时比较（排除 31×31 孔距这类）
+        is_spacing = bool(re.search(r"孔距|方阵|孔间|间距", txt))
+        if not is_spacing and dl >= 10 and dw >= 10:
+            dims_ok = (abs(dl - part.length_x) <= 0.8 and abs(dw - part.width_y) <= 0.8) or (
+                abs(dl - part.width_y) <= 0.8 and abs(dw - part.length_x) <= 0.8
+            )
+            if not dims_ok:
+                issues.append(f"说 {dl:g}×{dw:g}，实际板子 {part.length_x:g}×{part.width_y:g}")
+            if dh is not None and dh >= 1 and abs(dh - part.thickness_z) > 0.5:
+                issues.append(f"说厚 {dh:g}，实际厚 {part.thickness_z:g}")
+
+    # 5) 螺纹规格
+    mt = re.search(r"\b(M(?:3|4|5|6|8|10|12))\b", txt, re.IGNORECASE)
+    if mt and any(k in txt for k in ("螺纹", "攻丝", "牙孔")):
+        ts = mt.group(1).upper()
+        if not any((h.thread_spec or "").upper() == ts for h in holes):
+            issues.append(f"要求 {ts} 螺纹孔，但孔没设 thread_spec")
+
+    return issues
+
 async def build_part_from_prompt(
     prompt: str,
     current_part: Optional[PartModel],
@@ -1877,6 +1956,7 @@ async def build_part_from_prompt(
             "   • 型腔开粗：在 pocket feature 上加 \"pocket_strategy\": \"adaptive\"（自适应摆线小切宽）或 \"ring\"（默认常规环切）。\n"
             "   • 3D 建模特征（只改实体，3 轴不生成刀路）：shell 抽壳（depth=壁厚）、revolve 旋转（polygon_points 剖面 + revolve_op add|cut + revolve_axis \"y\" + revolve_axis_pos 轴X + revolve_angle 360）、sweep 扫掠圆管（sweep_path + sweep_diameter + sweep_op add|cut）、loft 放样（loft_sections + loft_height + loft_op add|cut）。\n"
             "   • 清空：用户说「清空全部 / 空白文档」时，返回的 part 必须 has_body=false、has_stock=false、features=[]、sketch_entities=[]、datum_planes=[]，绝不能还留 top_face 或旧实体。\n"
+            "15. 【42 步进电机 / NEMA17 固定板标准】4 个 M3 安装孔必须排成 31×31mm 方阵（相对中心 ±15.5mm，2×2），中心 Ø22 让位孔，常用板 46×46×5；孔用 Ø3.3 通孔（或 M3 螺纹）。用户只说了「42 步进电机固定板/安装板」就按这套来；方阵用 add_parametric 的 pattern {\"kind\":\"rectangular\",\"nx\":2,\"ny\":2,\"dx\":31,\"dy\":31} 一次生成 4 个孔，绝不要排成一排。\n"
             "支持的 part_shape: rectangular | circular | l_shaped | clamp_profile | freeform（若为 freeform 必须给闭合 outline_points [[x,y],...]）。\n"
             "支持的 material_id: a3_steel(A3/Q235碳钢) | steel_45(45号钢) | ss_304(304不锈钢) | cast_iron(HT250灰铸铁) | al_6061(6061铝) | al_7075(7075航空铝) | brass_h59(H59黄铜) | pom(POM赛钢) | acrylic(亚克力/PMMA) | wood_hard(硬木/实木) | wood_mdf(MDF密度板/胶合板)。\n"
             "支持的 stock_shape: rectangular | cylindrical | l_shaped | irregular_cast。\n"
@@ -2016,6 +2096,7 @@ async def build_part_from_prompt(
                         parsed_steps=parsed_steps,
                         undo_steps=0,
                         redo_steps=0,
+                        self_check=self_check_part_against_prompt(part, prompt),
                     )
 
                 raw_p = parsed.get("part") or parsed
@@ -2184,6 +2265,7 @@ async def build_part_from_prompt(
                     parsed_steps=parsed_steps,
                     undo_steps=0,
                     redo_steps=0,
+                    self_check=self_check_part_against_prompt(part, prompt),
                 )
             fallback_reason = f"在线模型返回 HTTP {resp.status_code}，已自动切换离线解析兜底"
         except Exception as exc:

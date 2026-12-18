@@ -504,6 +504,7 @@ export interface AIChatMessage {
   provider?: string;
   channel?: 'model' | 'selection' | 'sketch';
   clarification?: ClarificationPrompt;
+  selfCheck?: string[];
   timestamp: number;
 }
 
@@ -561,6 +562,7 @@ export interface TextToCADResponse {
   redo_steps?: number;
   needs_clarification?: boolean;
   clarification?: ClarificationPrompt | null;
+  self_check?: string[];
 }
 
 export interface AIOpParamRecommendation {

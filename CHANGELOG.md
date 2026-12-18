@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.9.42 — 2026-12-18
+
+### 3D CAM 接内核网格
+- cam_engine `_surface_heightfield` 回落：没有 `custom_mesh_positions` 时用 solid_kernel 的 OCC B-Rep 三角化（tessellate_part）
+- surface_finish / surface_waterline / surface_rough 三个 op 的守卫从「必须有导入网格」改为 `_has_surface_mesh()`
+- Step1「3D 曲面加工（Beta）」卡片对含 3D 建模特征（revolve / sweep / loft / shell）的零件也开放（在 图纸 / STEP tab）
+- 实测：revolve 件 + surface_finish → plan 生成 10625 段曲面刀路
+
+### AI 干完活自检（self_check）+ 方阵自检修复
+- 新增 `self_check_part_against_prompt`：对照用户话里的 孔数 / Ø / 尺寸 / 方阵 / 螺纹 与实际几何，返回不一致问题
+- TextToCADResponse.self_check → 前端 AI 消息下方显示「🔍 自检通过」或「⚠ 自检：4 个 Ø3.3 孔排成一条线，不是 31×31 方阵」
+- verify_and_repair: 发现 4 个同径孔排成一条线但用户要 31×31 方阵 → 自动重排成 2×2 方阵（并写进 repair 日志）
+
+### 42 步进电机（NEMA17）固定板标准模板
+- Step1 AI 快车道：说「42步进电机固定板/安装板」→ 直接出 46×46×5 板，4×Ø3.3 孔 31×31 方阵 + 中心 Ø22 让位孔（可带尺寸 46×46×5）
+- system prompt 补 NEMA17 标准：31×31 方阵用 add_parametric pattern rectangular nx=2 ny=2 dx=31 dy=31
+- 后端 134 测试通过
+
 ## v0.9.41 — 2026-12-18
 
 ### 修 bug：AI 说「已清空」但工件还在

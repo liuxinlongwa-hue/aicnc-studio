@@ -664,6 +664,8 @@ class TextToCADResponse(BaseModel):
     redo_steps: int = 0
     needs_clarification: bool = False
     clarification: Optional[ClarificationPrompt] = None
+    # AI 干完活自检：问题列表（空 = 自检通过）
+    self_check: list[str] = Field(default_factory=list)
 
 
 class AITestRequest(BaseModel):

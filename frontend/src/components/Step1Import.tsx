@@ -269,6 +269,37 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
         setPromptText('');
         inFlightPromptRef.current = false;
       };
+      // 42 步进电机（NEMA17）固定板标准模板：4×Ø3.3 孔 31×31 方阵 + 中心 Ø22 让位孔
+      if (/(42|nema\s*17|步进电机)/i.test(text) && /(固定板|安装板|电机板|电机座|安装座|法兰板)/.test(text)) {
+        const dm = text.match(/(\d+(?:\.\d+)?)\s*[×xX*]\s*(\d+(?:\.\d+)?)\s*(?:[×xX*]\s*(\d+(?:\.\d+)?))?/);
+        let L = 46, W = 46, T = 5;
+        if (dm) {
+          L = Math.max(30, Math.min(200, Number(dm[1]) || 46));
+          W = Math.max(30, Math.min(200, Number(dm[2]) || 46));
+          if (dm[3]) T = Math.max(2, Math.min(30, Number(dm[3]) || 5));
+        }
+        const cx = L / 2, cy = W / 2;
+        const mkHole = (id: string, name: string, x: number, y: number, d: number): FeatureItem => ({
+          id, name, type: 'hole', x, y, diameter: d, depth: T, through: true,
+          corner_radius: 0, hole_strategy: 'auto', wall_finish_allowance: 0.15,
+          floor_finish_allowance: 0.1, chamfer: 0, enabled: true,
+          notes: '42 步进电机（NEMA17）标准模板',
+        });
+        const n17: FeatureItem[] = [
+          { id: 'f_top', name: '顶面飞面', type: 'top_face', x: cx, y: cy, length: L, width: W, depth: 1, through: false, corner_radius: 0, hole_strategy: 'auto', wall_finish_allowance: 0, floor_finish_allowance: 0, chamfer: 0, enabled: true, notes: '' },
+          mkHole('f_n17_h1', '42电机安装孔 Ø3.3 (31×31 方阵)', cx - 15.5, cy - 15.5, 3.3),
+          mkHole('f_n17_h2', '42电机安装孔 Ø3.3 (31×31 方阵)', cx + 15.5, cy - 15.5, 3.3),
+          mkHole('f_n17_h3', '42电机安装孔 Ø3.3 (31×31 方阵)', cx - 15.5, cy + 15.5, 3.3),
+          mkHole('f_n17_h4', '42电机安装孔 Ø3.3 (31×31 方阵)', cx + 15.5, cy + 15.5, 3.3),
+          mkHole('f_n17_center', '中心让位孔 Ø22', cx, cy, 22),
+        ];
+        finishFast(
+          { ...part, length_x: L, width_y: W, thickness_z: T, has_body: true, has_stock: true, stock_x: L + 4, stock_y: W + 4, stock_z: T + 1.5, stock_top_allowance: 1, features: n17 },
+          `AI：42步进电机固定板 ${L}×${W}×${T}`,
+          `42 步进电机固定板：${L}×${W}×${T}，4×Ø3.3 孔 31×31 方阵 + 中心 Ø22 让位孔`,
+        );
+        return;
+      }
       const std = part.features.filter((f) => f.type === 'pocket');
       if (/自适应/.test(text) && /(开粗|型腔|摆线|清腔|粗加工)/.test(text) && std.length > 0) {
         finishFast(
@@ -422,6 +453,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
         detail: res.parsed_steps,
         provider: res.provider_label,
         channel: 'model',
+        selfCheck: res.self_check,
       });
     } catch (err) {
       const msg = String(err);
@@ -860,6 +892,15 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                         )}
                         <span className="text-slate-800 font-medium leading-relaxed break-words">{msg.text}</span>
+                        {msg.selfCheck && (
+                          msg.selfCheck.length > 0 ? (
+                            <div className="mt-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-1 text-[10.5px] text-amber-900">
+                              ⚠ 自检：{msg.selfCheck.join(' · ')}
+                            </div>
+                          ) : (
+                            <div className="mt-1 text-[10px] text-emerald-700">🔍 自检通过（数量 / 孔位 / 尺寸与要求一致）</div>
+                          )
+                        )}
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
                         {isLastAssistant && !hasClarify && canUndo && onUndo && (
@@ -1531,11 +1572,12 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
               ))}
             </div>
           )}
-          {part.custom_mesh_positions && part.custom_mesh_positions.length >= 9 && (
+          {(Boolean(part.custom_mesh_positions && part.custom_mesh_positions.length >= 9) || part.features.some((f) => ['revolve', 'sweep', 'loft', 'shell'].includes(f.type))) && (
             <div className="rounded-md border border-violet-200 bg-violet-50/60 p-2.5 space-y-2">
               <div className="text-[11px] font-semibold text-violet-900">3D 曲面加工（Beta）— 不知道选哪个？</div>
               <div className="text-[10.5px] leading-relaxed text-violet-900/80">
                 导入的曲面零件可以按下面 3 种方式加工。新手直接点 <b>「一键推荐」</b>：
+              <span className="block text-[10px] text-violet-700">已含 3D 建模特征（旋转/扫掠/放样/抽壳）时，用内核 B-Rep 三角化网格自动接 3D 曲面刀路。</span>
                 先 <b>开粗</b>（把大块余料挖掉）→ 再 <b>等高精加工</b>（沿每层轮廓把侧壁刮光）。
               </div>
               <div className="grid gap-1">

@@ -961,6 +961,46 @@ def _lower_intra_op_retracts(segs: list[ToolpathSegment], safe_z: float, clear_z
                 n.z1 = clear_z
 
 
+def _part_surface_triangles(part: PartModel):
+    """3D 曲面三角网格：优先用导入的 custom_mesh_positions，没有则用统一内核 solid_kernel 的 OCC 三角化。
+
+    这样 revolve / sweep / loft / shell 等 3D 建模特征也能直接生成 3D 曲面（高度场）刀路。
+    返回 (N,3,3) numpy 数组或 None。
+    """
+    import numpy as np
+
+    vals = part.custom_mesh_positions or []
+    if len(vals) >= 9:
+        return np.asarray(vals[: len(vals) // 9 * 9], dtype=float).reshape(-1, 3, 3)
+    try:
+        from app.services.solid_kernel import HAS_OCP, tessellate_part
+
+        if not HAS_OCP:
+            return None
+        mesh = tessellate_part(part, 0.2)
+        if not mesh.get("available"):
+            return None
+        pos = np.asarray(mesh.get("positions") or [], dtype=float).reshape(-1, 3)
+        idx = np.asarray(mesh.get("indices") or [], dtype=int).reshape(-1, 3)
+        if len(idx) == 0:
+            return None
+        return pos[idx]
+    except Exception:
+        return None
+
+
+def _has_surface_mesh(part: PartModel) -> bool:
+    """是否存在可用的 3D 曲面网格（导入网格 或 内核三角化）。"""
+    if part.custom_mesh_positions and len(part.custom_mesh_positions) >= 9:
+        return True
+    try:
+        from app.services.solid_kernel import HAS_OCP
+
+        return bool(HAS_OCP)
+    except Exception:
+        return False
+
+
 def _surface_heightfield(part: PartModel, step: float):
     """把导入的三角网格 (custom_mesh_positions) 投影成顶部高度场，用于 3D 自由曲面精加工。
 
@@ -969,10 +1009,9 @@ def _surface_heightfield(part: PartModel, step: float):
     """
     import numpy as np
 
-    vals = part.custom_mesh_positions or []
-    if len(vals) < 9:
+    arr = _part_surface_triangles(part)
+    if arr is None:
         return None
-    arr = np.asarray(vals[: len(vals) // 9 * 9], dtype=float).reshape(-1, 3, 3)
     lx, ly = max(part.length_x, 1e-3), max(part.width_y, 1e-3)
     step = max(0.15, float(step))
     nx = max(2, min(420, int(round(lx / step)) + 1))
@@ -1166,7 +1205,7 @@ def _build_operation_toolpath(
     if op.op_type == "surface_finish":
         # 3D 自由曲面精加工（Beta）：对导入 STL/STEP 网格的顶面高度场做平行行切。
         # 仅支持单值顶面（不允许倒扣）；球头刀尖贴面近似，适合 3D 打印件/自由曲面精修。
-        if not part.custom_mesh_positions or len(part.custom_mesh_positions) < 9:
+        if not _has_surface_mesh(part):
             return segs
         step = max(0.25, min(0.8, op.step_over, max(0.25, d * 0.35)))
         hf = _surface_heightfield(part, step)
@@ -1203,7 +1242,7 @@ def _build_operation_toolpath(
 
     if op.op_type == "surface_waterline":
         # 3D 等高（水线）精加工：沿高度场每个层高的等高轮廓走刀，适合陡壁/侧壁光顺。
-        if not part.custom_mesh_positions or len(part.custom_mesh_positions) < 9:
+        if not _has_surface_mesh(part):
             return segs
         import numpy as np
         step = max(0.25, min(0.8, op.step_over if op.step_over > 0 else d * 0.35))
@@ -1243,7 +1282,7 @@ def _build_operation_toolpath(
 
     if op.op_type == "surface_rough":
         # 3D 曲面等高开粗：按层高把毛坯上高于目标曲面的材料用平行行切扫掉，留精修余量。
-        if not part.custom_mesh_positions or len(part.custom_mesh_positions) < 9:
+        if not _has_surface_mesh(part):
             return segs
         step = max(0.4, min(1.5, op.step_over if op.step_over > 0 else d * 0.45))
         hf = _surface_heightfield(part, step)

@@ -1088,4 +1088,35 @@ def verify_and_repair_part_consistency(
             f.boss_shape = "polygon"
             repairs.append(f"已同步凸台「{f.name}」为多边形实体模式")
 
+    # 5. 方阵孔位自检：用户说「31×31 方阵 / 孔距」但 4 个同径孔排成一条线 → 自动重排成 2×2 方阵
+    if re.search(r"方阵|方形|正方形|孔距", combined_text):
+        _sqm = re.search(r"(\d+(?:\.\d+)?)\s*[×xX*]\s*(\d+(?:\.\d+)?)", combined_text)
+        if _sqm:
+            _sqdx, _sqdy = float(_sqm.group(1)), float(_sqm.group(2))
+            if _sqdx >= 3 and _sqdy >= 3:
+                from collections import defaultdict as _dd2
+                _hgrp: dict[float, list] = _dd2(list)
+                for _hf in part.features:
+                    if _hf.type == "hole" and _hf.enabled:
+                        _hgrp[round(_hf.diameter or 0.0, 1)].append(_hf)
+                for _dia, _grp in _hgrp.items():
+                    if len(_grp) != 4:
+                        continue
+                    _xs = sorted({round(h.x, 1) for h in _grp})
+                    _ys = sorted({round(h.y, 1) for h in _grp})
+                    if len(_xs) < 2 or len(_ys) < 2:
+                        _cx = sum(h.x for h in _grp) / 4.0
+                        _cy = sum(h.y for h in _grp) / 4.0
+                        _pos = [
+                            (_cx - _sqdx / 2.0, _cy - _sqdy / 2.0),
+                            (_cx + _sqdx / 2.0, _cy - _sqdy / 2.0),
+                            (_cx - _sqdx / 2.0, _cy + _sqdy / 2.0),
+                            (_cx + _sqdx / 2.0, _cy + _sqdy / 2.0),
+                        ]
+                        for _h, (_px, _py) in zip(sorted(_grp, key=lambda q: (round(q.x, 1), round(q.y, 1))), _pos):
+                            _h.x = round(_px, 2)
+                            _h.y = round(_py, 2)
+                        repairs.append(f"方阵自检：4 个 Ø{_dia:g} 孔原排成一条线 → 已重排成 {_sqdx:g}×{_sqdy:g} 方阵")
+                    break
+
     return part, repairs
