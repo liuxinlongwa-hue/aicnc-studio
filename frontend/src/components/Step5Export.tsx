@@ -8,7 +8,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { GCodePreview } from './GCodePreview';
-import type { CustomGCode, PlanResponse } from '../types/cnc';
+import type { CustomGCode, PlanResponse, ToolChangeMode } from '../types/cnc';
 
 interface Step5ExportProps {
   plan: PlanResponse | null;
@@ -29,6 +29,8 @@ interface Step5ExportProps {
   onDownloadZip: () => Promise<void>;
   customGcode?: CustomGCode;
   onChangeCustomGcode?: (v: CustomGCode) => void;
+  toolChangeMode?: ToolChangeMode;
+  onChangeToolChangeMode?: (v: ToolChangeMode) => void;
 }
 
 export const Step5Export: React.FC<Step5ExportProps> = ({
@@ -50,6 +52,8 @@ export const Step5Export: React.FC<Step5ExportProps> = ({
   onDownloadZip,
   customGcode = {},
   onChangeCustomGcode,
+  toolChangeMode,
+  onChangeToolChangeMode,
 }) => {
   const [activeFileIdx, setActiveFileIdx] = useState(0);
   const [downloading, setDownloading] = useState(false);
@@ -102,6 +106,28 @@ export const Step5Export: React.FC<Step5ExportProps> = ({
         </div>
       )}
 
+      {/* 单文件 NC 快捷入口：换刀方式 split_by_tool 时提示可一键切到 manual_m00 */}
+      {toolChangeMode === 'split_by_tool' && onChangeToolChangeMode && (
+        <div className="rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-2 text-[11px] text-indigo-900 flex items-center justify-between gap-2">
+          <span>
+            想要 <b>一个 .nc 文件</b>（全部工序合在一个程序里、中间 M00 停刀换刀）？ 把「换刀方式」改成
+            <b> 单文件中间自动抬刀 M00</b> 即可。
+          </span>
+          <button
+            type="button"
+            onClick={() => onChangeToolChangeMode('manual_m00')}
+            className="shrink-0 px-2 py-1 rounded border border-indigo-300 bg-white hover:bg-indigo-100 font-medium"
+          >
+            改成单文件 NC
+          </button>
+        </div>
+      )}
+      {toolChangeMode === 'manual_m00' && (
+        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-2 text-[11px] text-emerald-900">
+          当前是 <b>单文件 M00</b> 模式：全部工序在同一个 ALL_OPS.nc 里（换刀处 M00 暂停，按注释提示换刀并核对 Z0）。
+          下方「空走描边 / 翻面程序」等勾选项若不需要可关掉，关掉后就只剩这一个 .nc。
+        </div>
+      )}
       <details className="rounded-md border border-sky-200 bg-sky-50/80 px-2.5 py-2 text-[11px] text-sky-900">
         <summary className="cursor-pointer font-semibold">📘 后处理白话说明（小白必读：这些 G 代码什么意思）</summary>
         <div className="mt-1.5 space-y-1 leading-relaxed">

@@ -2573,6 +2573,8 @@ export default function App() {
                 onChangeIncludeDryRunTrace={setIncludeDryRunTrace}
                 onChangeIncludeSoftJawFixture={setIncludeSoftJawFixture}
                 onDownloadZip={handleDownloadZip}
+                toolChangeMode={toolChangeMode}
+                onChangeToolChangeMode={setToolChangeMode}
               />
             )}
           </div>
