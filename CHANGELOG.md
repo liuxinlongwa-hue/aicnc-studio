@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.110 — 2026-12-20
+
+### 仿真长槽槽底「锯齿状绿色斑块」：state 着色刷新 + slot_trochoidal 圆角
+- 根因 1（槽底绿色斑块）：`materialRemoval.carveChord` 只在「这一刀把 z 压低 >0.002」的瞬间才写 state。槽底被粗切到 -4 后，精修环 z 也是 -4 不再压低 → 不刷新 state：粗切绿(1) / 毛坯灰(0) / 精修亮绿(4) 混色成锯齿斑块。另外精修后的 lead_in 切入段 cutState=1 会把已精修面涂回粗切绿，slot_mill 的圆角弧 pass_role='corner' 也被算成粗切绿
+- 根因 2（槽端锯齿/残留）：slot_trochoidal 的精修环是纯矩形、无视 corner_radius → 实际切成「圆角=刀半径」的方头槽；cavLiner 对 slot 硬用 width/2（腰形）→ 与设计轮廓/实体 CSG 差 2.5mm，槽端露残料锯齿。修：精修按 corner_radius−刀半径走真实圆弧（和 slot_mill 一致）；cavLiner 的 slot 轮廓改用 f.corner_radius
+- 根因 3（槽端小尖刺）：flushDirtyRegion 的陡坡保边平滑会把过渡点 -3.63 平均到 -2.21（+1.42mm）→ 改为「只许压低」；THREE.Shape.getPoints 的重复弧端点让墙/rim 出退化三角形 → dedupeConsecutive 去重
+- 新增回归：materialRemovalState.test.ts 4 条（旧代码 4/4 失败）、simCavityLiner 去重 1 条、test_slot_trochoidal_corner.py 3 条；前端 76、后端 174 全过
+
 ## v0.9.109 — 2026-12-20
 
 ### 仿真型腔侧壁锯齿：sketch_clipped 轮廓裁剪 + 顶口解析 rim 条带

@@ -618,7 +618,7 @@ export class StockSimulator {
     const cutState: number =
       seg.kind === 'engrave' || toolType === 'v_bit'
         ? 3
-        : seg.pass_role === 'finish' || seg.pass_role === 'spring'
+        : seg.pass_role === 'finish' || seg.pass_role === 'spring' || seg.pass_role === 'corner'
           ? 4
           : seg.kind === 'plunge' || seg.kind === 'helix' || toolType === 'drill'
             ? 2
@@ -759,6 +759,14 @@ export class StockSimulator {
           if (prevZ > this.zPunch && nextZ <= this.zPunch) {
             this.punchDirty = true;
           }
+        } else if (cutState === 4 && dist2 <= r2 && cutZ <= prevZ + 0.002) {
+          // 本刀没有再压低高度（槽底已经切到目标层深），但刀刃确实贴到了这个表面：
+          // 仍要更新「表面种类」，让后一道精修亮绿覆盖前道粗切绿 / 毛坯原色。
+          // 旧逻辑只在压低的瞬间写 state → 先被粗切到的槽底永远保留旧色，
+          // 于是槽底出现 state 1/4/0 混色的锯齿状绿色斑块。改成「最后贴到该表面的刀路说了算」。
+          // 仅让精修/弹簧光刀（cutState=4）覆盖：随后的 lead_in 切入段 cutState=1，不能把精修面又涂回粗切色。
+          this.state[idx] = cutState;
+          touched = true;
         }
       }
     }
@@ -795,7 +803,10 @@ export class StockSimulator {
           // 仅对处于陡壁坡面中间的过渡点做微平滑，绝不糊掉水平顶面或槽底
           if (maxN - minN > 0.6 && h < maxN - 0.12 && h > minN + 0.12) {
             const avg = (h * 2 + hL + hR + hD + hU) / 6;
-            outH = avg < this.zBottom ? this.zBottom : avg;
+            // 只许压低、不许抬高：旧逻辑在槽端圆角等陡坡过渡点把高度平均到 -2.2（原 -3.6），
+            // 凭空冒出 1mm 高的小尖刺。压低只会把台阶抹平，不会造出局部凸点。
+            const smoothed = avg < h ? avg : h;
+            outH = smoothed < this.zBottom ? this.zBottom : smoothed;
           }
         }
         this.posArr[idx * 3 + 1] = outH;

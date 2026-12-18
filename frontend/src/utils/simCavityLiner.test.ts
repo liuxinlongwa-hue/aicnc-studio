@@ -5,6 +5,7 @@ import {
   buildCavityRimGeometry,
   cavityRimWorldBounds,
   clipCavityLinerContour,
+  dedupeConsecutive,
   type XZPoint,
 } from './simCavityLiner';
 import { circlePolygonPoints } from './arcSampling';
@@ -171,5 +172,18 @@ describe('simCavityLiner：sketch_clipped 半圆型腔仿真 liner', () => {
     expect(triArea).toBeCloseTo(expected, 3);
     expect(rimCovers(geo, 30, 10 - 0.3)).toBe(true);
     expect(rimCovers(geo, 30, 10 + 0.3)).toBe(false);
+  });
+});
+
+describe('simCavityLiner：roundedRect 轮廓去重（槽端尖刺）', () => {
+  it('THREE.Shape.getPoints 在弧段起止点会给出重复点 → 必须去掉（否则退化三角形法线朝上，槽端冒亮色尖刺）', () => {
+    // 实测 60×12 R3.5 的 roundedRect getPoints(36) 294 个点里有 2 对相邻重复点
+    expect(dedupeConsecutive([[0, 0], [1, 0], [1, 0], [1, 1], [0, 1], [0, 1]])).toEqual([
+      [0, 0], [1, 0], [1, 1], [0, 1],
+    ]);
+    // 闭合点 = 起点也要去掉（否则尾边零长度）
+    expect(dedupeConsecutive([[0, 0], [1, 0], [1, 1], [0, 0]])).toEqual([[0, 0], [1, 0], [1, 1]]);
+    // 正常轮廓原样返回
+    expect(dedupeConsecutive([[0, 0], [2, 0], [2, 2], [0, 2]])).toHaveLength(4);
   });
 });

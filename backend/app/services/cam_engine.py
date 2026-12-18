@@ -1725,36 +1725,84 @@ def _build_operation_toolpath(
         if op.anti_witness_mark:
             fin_half_w = max(0.2, (slot_w - d) / 2.0)
             fin_half_l = max(0.5, (slot_len - d) / 2.0)
+            # 槽端圆角必须按设计 corner_radius 走真实圆弧（腰形槽 corner_radius=槽宽/2 → 全圆端）：
+            # 旧版精修环是纯矩形 → 实际只切出「圆角=刀半径」的方头槽，与设计轮廓 / 仿真 liner 错位，
+            # 槽端留残料或过切、liner 与切削面之间露锯齿。r_path = 设计圆角半径 − 刀半径 = 刀心圆弧半径。
+            r_path = max(0.0, min(fin_half_w, fin_half_l, float(feature.corner_radius or 0.0) - r))
+            use_round = bool(use_arcs and r_path >= 0.25)
             passes = 2 if op.spring_pass else 1
             comp_on = comp_dir_code if op.use_cutter_comp else None
             comp_off = "G40" if op.use_cutter_comp else None
             for pass_i in range(passes):
                 p_feed = feed_spring if pass_i == 1 else feed_finish
+                p_corner_feed = feed_spring if pass_i == 1 else feed_corner
                 p_role = "spring" if pass_i == 1 else "finish"
                 add_seg("rapid", (fx, fy, safe_z), (fx, fy, 2.0))
                 add_seg("plunge", (fx, fy, 2.0), (fx, fy, z_bottom))
                 add_seg("cut", (fx, fy, z_bottom), (fx, fy - fin_half_w, z_bottom), comp=comp_on, feed=feed_lead_in, pass_role="lead_in")
-                loop_pts = (
-                    [
-                        (fx + fin_half_l, fy - fin_half_w, z_bottom),
-                        (fx + fin_half_l, fy + fin_half_w, z_bottom),
-                        (fx - fin_half_l, fy + fin_half_w, z_bottom),
-                        (fx - fin_half_l, fy - fin_half_w, z_bottom),
-                        (fx + 2.0, fy - fin_half_w, z_bottom),
-                    ]
-                    if ccw_inner
-                    else [
-                        (fx - fin_half_l, fy - fin_half_w, z_bottom),
-                        (fx - fin_half_l, fy + fin_half_w, z_bottom),
-                        (fx + fin_half_l, fy + fin_half_w, z_bottom),
-                        (fx + fin_half_l, fy - fin_half_w, z_bottom),
-                        (fx - 2.0, fy - fin_half_w, z_bottom),
-                    ]
-                )
                 prev = (fx, fy - fin_half_w, z_bottom)
-                for p in loop_pts:
-                    add_seg("cut", prev, p, feed=p_feed, pass_role=p_role)
-                    prev = p
+                if use_round:
+                    if ccw_inner:
+                        p1 = (fx + fin_half_l - r_path, fy - fin_half_w, z_bottom)
+                        p2 = (fx + fin_half_l, fy - fin_half_w + r_path, z_bottom)
+                        p3 = (fx + fin_half_l, fy + fin_half_w - r_path, z_bottom)
+                        p4 = (fx + fin_half_l - r_path, fy + fin_half_w, z_bottom)
+                        p5 = (fx - fin_half_l + r_path, fy + fin_half_w, z_bottom)
+                        p6 = (fx - fin_half_l, fy + fin_half_w - r_path, z_bottom)
+                        p7 = (fx - fin_half_l, fy - fin_half_w + r_path, z_bottom)
+                        p8 = (fx - fin_half_l + r_path, fy - fin_half_w, z_bottom)
+                        ov_pt = (fx + min(2.5, max(0.3, fin_half_l - r_path) * 0.5), fy - fin_half_w, z_bottom)
+                        add_seg("cut", prev, p1, feed=p_feed, pass_role=p_role)
+                        add_seg("arc_ccw", p1, p2, i_off=0.0, j_off=r_path, feed=p_corner_feed, pass_role="corner")
+                        add_seg("cut", p2, p3, feed=p_feed, pass_role=p_role)
+                        add_seg("arc_ccw", p3, p4, i_off=-r_path, j_off=0.0, feed=p_corner_feed, pass_role="corner")
+                        add_seg("cut", p4, p5, feed=p_feed, pass_role=p_role)
+                        add_seg("arc_ccw", p5, p6, i_off=0.0, j_off=-r_path, feed=p_corner_feed, pass_role="corner")
+                        add_seg("cut", p6, p7, feed=p_feed, pass_role=p_role)
+                        add_seg("arc_ccw", p7, p8, i_off=r_path, j_off=0.0, feed=p_corner_feed, pass_role="corner")
+                        add_seg("cut", p8, ov_pt, feed=p_feed, pass_role=p_role)
+                        prev = ov_pt
+                    else:
+                        p1 = (fx - fin_half_l + r_path, fy - fin_half_w, z_bottom)
+                        p2 = (fx - fin_half_l, fy - fin_half_w + r_path, z_bottom)
+                        p3 = (fx - fin_half_l, fy + fin_half_w - r_path, z_bottom)
+                        p4 = (fx - fin_half_l + r_path, fy + fin_half_w, z_bottom)
+                        p5 = (fx + fin_half_l - r_path, fy + fin_half_w, z_bottom)
+                        p6 = (fx + fin_half_l, fy + fin_half_w - r_path, z_bottom)
+                        p7 = (fx + fin_half_l, fy - fin_half_w + r_path, z_bottom)
+                        p8 = (fx + fin_half_l - r_path, fy - fin_half_w, z_bottom)
+                        ov_pt = (fx - min(2.5, max(0.3, fin_half_l - r_path) * 0.5), fy - fin_half_w, z_bottom)
+                        add_seg("cut", prev, p1, feed=p_feed, pass_role=p_role)
+                        add_seg("arc_cw", p1, p2, i_off=0.0, j_off=r_path, feed=p_corner_feed, pass_role="corner")
+                        add_seg("cut", p2, p3, feed=p_feed, pass_role=p_role)
+                        add_seg("arc_cw", p3, p4, i_off=r_path, j_off=0.0, feed=p_corner_feed, pass_role="corner")
+                        add_seg("cut", p4, p5, feed=p_feed, pass_role=p_role)
+                        add_seg("arc_cw", p5, p6, i_off=0.0, j_off=-r_path, feed=p_corner_feed, pass_role="corner")
+                        add_seg("cut", p6, p7, feed=p_feed, pass_role=p_role)
+                        add_seg("arc_cw", p7, p8, i_off=-r_path, j_off=0.0, feed=p_corner_feed, pass_role="corner")
+                        add_seg("cut", p8, ov_pt, feed=p_feed, pass_role=p_role)
+                        prev = ov_pt
+                else:
+                    loop_pts = (
+                        [
+                            (fx + fin_half_l, fy - fin_half_w, z_bottom),
+                            (fx + fin_half_l, fy + fin_half_w, z_bottom),
+                            (fx - fin_half_l, fy + fin_half_w, z_bottom),
+                            (fx - fin_half_l, fy - fin_half_w, z_bottom),
+                            (fx + 2.0, fy - fin_half_w, z_bottom),
+                        ]
+                        if ccw_inner
+                        else [
+                            (fx - fin_half_l, fy - fin_half_w, z_bottom),
+                            (fx - fin_half_l, fy + fin_half_w, z_bottom),
+                            (fx + fin_half_l, fy + fin_half_w, z_bottom),
+                            (fx + fin_half_l, fy - fin_half_w, z_bottom),
+                            (fx - 2.0, fy - fin_half_w, z_bottom),
+                        ]
+                    )
+                    for p in loop_pts:
+                        add_seg("cut", prev, p, feed=p_feed, pass_role=p_role)
+                        prev = p
                 add_seg("cut", prev, (fx, fy, z_bottom), comp=comp_off, feed=feed_lead_in, pass_role="lead_in")
                 add_seg("rapid", (fx, fy, z_bottom), (fx, fy, safe_z))
         return segs

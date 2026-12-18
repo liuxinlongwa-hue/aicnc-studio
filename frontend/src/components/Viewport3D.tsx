@@ -12,7 +12,7 @@ const TP_FAT_LINE_MATS = new Set<LineMaterial>();
 const TOOLPATH_OP_PALETTE = ['#2563eb', '#0891b2', '#16a34a', '#d97706', '#9333ea', '#dc2626', '#0284c7', '#4d7c0f', '#c026d3', '#0f766e'];
 import { clipPolygonToRect } from '../utils/clipPolygon';
 import { circlePolygonPoints } from '../utils/arcSampling';
-import { buildCavityRimGeometry, cavityRimWorldBounds, clipCavityLinerContour } from '../utils/simCavityLiner';
+import { buildCavityRimGeometry, cavityRimWorldBounds, clipCavityLinerContour, dedupeConsecutive } from '../utils/simCavityLiner';
 import { Brush, Evaluator, SUBTRACTION, ADDITION } from 'three-bvh-csg';
 import {
   Box,
@@ -4568,9 +4568,16 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         const s = createRoundedRectShape(
           f.length,
           f.width,
-          f.type === 'slot' ? Math.min(f.length, f.width) / 2 : (f.corner_radius ?? 0),
+          // 槽的 liner 轮廓必须与实体 CSG / 刀路一致：统一用设计 corner_radius
+          // （腰形槽 corner_radius=槽宽/2；圆角矩形槽 corner_radius<槽宽/2）。
+          // 旧版 slot 强行取 width/2 → corner_radius 较小的槽 liner 悬在切削边界外，槽端露锯齿/残料。
+          f.corner_radius ?? 0,
         );
-        contourPts = s.getPoints(36).map((p) => [f.x + p.x - ox, -(f.y + p.y - oy)]);
+        // THREE.Shape.getPoints 会在弧段起止点产生重复点（实测 294 点里 2 对零长度边）→
+        // 墙/rim 的退化三角形法线变成 (0,1,0)，槽端圆角处冒出一排亮色小尖刺。先去掉相邻重复点。
+        contourPts = dedupeConsecutive(
+          s.getPoints(36).map((p) => [f.x + p.x - ox, -(f.y + p.y - oy)] as [number, number]),
+        );
       }
       if (contourPts.length < 3) continue;
 

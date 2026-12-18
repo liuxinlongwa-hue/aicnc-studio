@@ -31,7 +31,7 @@ export interface CavityRimGeometryData {
   indices: number[];
 }
 
-function dedupeConsecutive(points: XZPoint[], eps = 1e-6): XZPoint[] {
+export function dedupeConsecutive(points: XZPoint[], eps = 1e-6): XZPoint[] {
   const out: XZPoint[] = [];
   for (let i = 0; i < points.length; i++) {
     const p = points[i];
