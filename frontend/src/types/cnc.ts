@@ -253,6 +253,10 @@ export interface MaterialPreset {
   specific_cutting_force_kc: number;
   coolant_advice: string;
   novice_tip: string;
+  recommended_flutes?: string;
+  recommended_tool?: string;
+  vc_range_text?: string;
+  fz_range_text?: string;
 }
 
 export interface AIProviderConfig {

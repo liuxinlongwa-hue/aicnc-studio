@@ -289,6 +289,11 @@ class MaterialPreset(BaseModel):
     specific_cutting_force_kc: float  # 单位切削力 (N/mm^2)
     coolant_advice: str
     novice_tip: str
+    # —— 公开切削数据标准（RivCut / Maritool / NS Tool 等）——
+    recommended_flutes: str = ""  # 推荐刃数，如 "2–3 刃"
+    recommended_tool: str = ""  # 推荐刀具类型，如 "2–3 刃 铝合金专用立铣刀"
+    vc_range_text: str = ""  # 公开线速度范围，如 "800–1,000 SFM（244–305 m/min）"
+    fz_range_text: str = ""  # 公开每齿进给范围，如 "Ø6 刀 0.076–0.127 mm/齿"
 
 
 class AIProviderConfig(BaseModel):

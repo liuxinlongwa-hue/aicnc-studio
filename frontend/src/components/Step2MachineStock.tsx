@@ -786,6 +786,22 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
               <span className="font-semibold text-slate-800">切削要点：</span>
               {currentMaterial.novice_tip}
             </div>
+            {(currentMaterial.recommended_tool || currentMaterial.vc_range_text) && (
+              <div className="rounded border border-slate-200 bg-white px-2 py-1.5 leading-relaxed">
+                {currentMaterial.recommended_tool && (
+                  <div>
+                    <span className="font-semibold text-slate-800">标准推荐刀具：</span>
+                    {currentMaterial.recommended_tool}
+                    {currentMaterial.recommended_flutes ? ` · ${currentMaterial.recommended_flutes}` : ''}
+                  </div>
+                )}
+                {currentMaterial.vc_range_text && (
+                  <div className="text-[10px] text-slate-500">
+                    公开切削数据参考：线速 {currentMaterial.vc_range_text}；每齿进给 {currentMaterial.fz_range_text}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="text-[10.5px] text-blue-800">
               <span className="font-semibold">冷却建议：</span>
               {currentMaterial.coolant_advice}

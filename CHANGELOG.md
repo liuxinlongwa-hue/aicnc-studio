@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.9.62 — 2026-12-18
+
+### 材料切削标准库：22 条公开数据 + 推荐刀具/刃数/线速/每齿进给
+- MaterialPreset 新增 recommended_flutes / recommended_tool / vc_range_text / fz_range_text；第2步材料卡显示
+- 按 RivCut/NS Tool/Maritool 数据：6061 800–1000 SFM, 7075 600–800, 1018 300–400, 4140 200–300, 304 100–150, 316 80–120, TC4 60–100, 黄铜 400–600, POM 500–800, PEEK 200–400
+- 新增 5 个材料：ss_316 / steel_40cr / ti_tc4 / al_6063 / peek（VALID_MATERIAL_IDS 同步）
+- ss_304 vc 55→45 m/min（180 SFM 超出 100–150 SFM 标准区间）
+- 新增 docs/CUTTING_STANDARDS.md（含来源链接 + 刃长/柄径/R角/刃数/侧铣最大切深标准）
+
 ## v0.9.61 — 2026-12-18
 
 ### 第 5 步加「单文件 NC」快捷入口
