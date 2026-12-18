@@ -206,6 +206,30 @@ def _reasoning_effort_for(cfg: Optional[AIProviderConfig]) -> str:
     return eff if eff in ("low", "medium", "high") else "high"
 
 
+# DeepSeek-Flash 的 reasoning_content 与最终 JSON 共用 max_tokens。用户要「十几个、20 个特征」时
+# 模型会反复推敲怎么排布，reasoning_effort=high + max_tokens=4096 会把预算全花光 → finish_reason=length、
+# content 为空（_extract_json_block 抛 json.decoder.JSONDecodeError: Expecting value）。
+# 降档到 low 后 8192 仍可能不够（实测随机再次花光），所以逐档抬预算重试，直到拿到非空/未截断的 JSON。
+_DEEPSEEK_RETRY_LADDER: tuple[tuple[str, int], ...] = (
+    ("low", 8192),
+    ("low", 16384),
+    ("low", 32768),
+)
+
+
+def _deepseek_needs_retry(content: str, finish_reason: str) -> bool:
+    """content 为空 / finish_reason=length（reasoning 吃光预算或 JSON 被截断）→ 值得升预算重试。"""
+    return (not (content or "").strip()) or str(finish_reason or "").lower() == "length"
+
+
+def _response_finish_reason(data: dict) -> str:
+    """取 chat/completions 返回的 finish_reason（缺失时返回空串，不抛异常）。"""
+    try:
+        return str((data.get("choices") or [{}])[0].get("finish_reason") or "")
+    except Exception:
+        return ""
+
+
 def _extract_json_block(text: str) -> dict:
     match = re.search(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", text)
     raw = match.group(1) if match else text.strip()
@@ -371,10 +395,20 @@ async def _post_chat_completions_stream(
                     continue
                 if j.get("model"):
                     meta["model"] = j["model"]
+                if j.get("usage"):
+                    meta["usage"] = j["usage"]
                 ch = j.get("choices") or []
                 if not ch:
                     continue
-                t = (ch[0].get("delta") or {}).get("content") or ""
+                # finish_reason 必须带回调用方：reasoning 吃光 max_tokens 时 DeepSeek 会返回
+                # finish_reason=length + 空 content，只有拿到它才能判断该「升预算重试」还是真出错。
+                if ch[0].get("finish_reason"):
+                    meta["finish_reason"] = ch[0]["finish_reason"]
+                _delta = ch[0].get("delta") or {}
+                _rc = _delta.get("reasoning_content") or ""
+                if _rc:
+                    meta["reasoning_chars"] = int(meta.get("reasoning_chars") or 0) + len(_rc)
+                t = _delta.get("content") or ""
                 if t:
                     parts.append(t)
                     try:
@@ -1753,25 +1787,66 @@ def _sanitize_ai_part(part: PartModel) -> tuple[PartModel, list[str]]:
             f.length = lx
             f.width = ly
 
-    # 检测并自动排开相互重叠/碰壁的孔（常见 AI 失误：把两个孔都放在中心点）
-    if len(holes) >= 2:
-        has_overlap = False
-        for i in range(len(holes)):
-            for j in range(i + 1, len(holes)):
-                h1, h2 = holes[i], holes[j]
-                dist = ((h1.x - h2.x) ** 2 + (h1.y - h2.y) ** 2) ** 0.5
-                min_dist = ((h1.diameter or 8.0) + (h2.diameter or 8.0)) / 2.0 + 3.0
-                if dist < min_dist:
-                    has_overlap = True
-                    break
-            if has_overlap:
-                break
+    # 检测并自动排开相互重叠的孔（常见 AI 失误：把两个孔都放在中心点）
+    # 只对比启用孔：清空后残留的 enabled=false 占位不算实体，也不该把真实孔位挤走。
+    active_holes = [h for h in holes if h.enabled]
+
+    def _hole_overlap(a: FeatureItem, b: FeatureItem) -> bool:
+        dist = math.hypot(a.x - b.x, a.y - b.y)
+        return dist < ((a.diameter or 8.0) + (b.diameter or 8.0)) / 2.0 + 3.0
+
+    if len(active_holes) >= 2:
+        has_overlap = any(
+            _hole_overlap(active_holes[i], active_holes[j])
+            for i in range(len(active_holes))
+            for j in range(i + 1, len(active_holes))
+        )
         if has_overlap:
-            n = len(holes)
-            for idx, h in enumerate(holes):
-                h.x = round(lx * (idx + 1) / (n + 1), 2)
-                h.y = round(ly / 2.0, 2)
-            notes.append(f"检测到 AI 初始排布的 {n} 个孔存在重叠，已自动沿中心线均匀错开排布。")
+            # 旧版一有冲突就把全部孔沿中心线重新排成一列（15 个孔间距 2.8mm 全叠一起）——太粗暴。
+            # 先只挪冲突孔：绕原位按 3mm 环、24 方向找最近可放位置（避让其他孔与型腔/槽），
+            # 找不到才退回旧的整列排布。
+            _block_boxes = [b for b in (
+                _feature_bbox_2d(f) for f in part.features if f.enabled and f.type != "hole"
+            ) if b is not None]
+            moved = 0
+            for h in active_holes:
+                if not any(_hole_overlap(h, o) for o in active_holes if o is not h):
+                    continue
+                r = (h.diameter or 8.0) / 2.0
+                m = r + 4.0
+                spot = None
+                for ring in range(1, 20):
+                    rad = ring * 3.0
+                    for k in range(24):
+                        ang = 2.0 * math.pi * k / 24.0
+                        cx = round(h.x + rad * math.cos(ang), 2)
+                        cy = round(h.y + rad * math.sin(ang), 2)
+                        if cx < m or cy < m or cx > lx - m or cy > ly - m:
+                            continue
+                        if any(o is not h and math.hypot(cx - o.x, cy - o.y) < r + (o.diameter or 8.0) / 2.0 + 3.0 for o in active_holes):
+                            continue
+                        if any(not _boxes_clear((cx - r, cy - r, cx + r, cy + r), ob, 1.0) for ob in _block_boxes):
+                            continue
+                        spot = (cx, cy)
+                        break
+                    if spot is not None:
+                        break
+                if spot is not None:
+                    h.x, h.y = spot
+                    moved += 1
+            if moved:
+                notes.append(f"检测到孔重叠，已将 {moved} 个冲突孔移到最近可用位置。")
+            still = any(
+                _hole_overlap(active_holes[i], active_holes[j])
+                for i in range(len(active_holes))
+                for j in range(i + 1, len(active_holes))
+            )
+            if still:
+                n = len(active_holes)
+                for idx, h in enumerate(active_holes):
+                    h.x = round(lx * (idx + 1) / (n + 1), 2)
+                    h.y = round(ly / 2.0, 2)
+                notes.append(f"检测到 AI 初始排布的 {n} 个孔存在重叠，已自动沿中心线均匀错开排布。")
 
     # 同步毛坯形状与尺寸，避免矩形工件残留圆形棒料毛坯（“圆套长方体”）
     if part.part_shape == "rectangular" and part.stock_shape == "cylindrical":
@@ -1984,6 +2059,250 @@ def _infer_has_body(part: PartModel) -> PartModel:
         part.has_body = True
     return part
 
+_FEATURE_COUNT_NUM_RE = r"(?:[0-9]+|十几|二十几|三十几|四十几|五十几|几十|[零一二两三四五六七八九十]+)"
+_FEATURE_COUNT_AFTER_RE = re.compile(
+    rf"({_FEATURE_COUNT_NUM_RE})\s*(?:多)?\s*(?:个|道|条|项)?\s*(?:以上|左右)?\s*(?:的)?\s*(?:加工)?特征"
+)
+_FEATURE_COUNT_BEFORE_RE = re.compile(
+    rf"特征[^0-9零一二两三四五六七八九十\n]{{0,18}}?({_FEATURE_COUNT_NUM_RE})\s*(?:个|道|条|项)"
+)
+
+
+def _feature_count_token_to_int(token: str) -> Optional[int]:
+    """把「20 / 二十 / 十几」这类特征数量词转成整数（失败返回 None）。"""
+    tok = (token or "").strip()
+    if not tok:
+        return None
+    if tok.isdigit():
+        return int(tok)
+    fuzzy = {"十几": 15, "二十几": 25, "三十几": 35, "四十几": 45, "五十几": 55, "几十": 40}
+    if tok in fuzzy:
+        return fuzzy[tok]
+    digits = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+    if "十" in tok:
+        tens_s, _, ones_s = tok.partition("十")
+        if tens_s and tens_s not in digits:
+            return None
+        if ones_s and ones_s not in digits:
+            return None
+        tens = digits[tens_s] if tens_s else 1
+        return tens * 10 + (digits[ones_s] if ones_s else 0)
+    return digits.get(tok) if len(tok) == 1 else None
+
+
+def _requested_feature_count(prompt: str) -> Optional[int]:
+    """解析「特征太少了…至少需要十几个、20 个特征吧」这类诉求的目标特征数量。
+
+    没提具体数量但明显嫌少（「特征太少 / 多一点 / 再多来点特征」）→ 默认补到 12 道。
+    不涉及特征数量的普通建模话术返回 None，避免误伤既有离线解析。
+    """
+    txt = prompt or ""
+    if "特征" not in txt:
+        return None
+    vals: list[int] = []
+    for rx in (_FEATURE_COUNT_AFTER_RE, _FEATURE_COUNT_BEFORE_RE):
+        for m in rx.finditer(txt):
+            v = _feature_count_token_to_int(m.group(1))
+            if v is not None and v >= 2:
+                vals.append(v)
+    if vals:
+        return min(200, max(vals))
+    if re.search(r"特征.{0,4}(?:太少|不够|太少|多一点|多点|多一些|多些|要多)|(?:多点|多一些|多来点|多来些|再加点|增加).{0,3}特征", txt):
+        return 12
+    return None
+
+
+def _feature_bbox_2d(f: FeatureItem) -> Optional[tuple[float, float, float, float]]:
+    """离线补特征时用于避让的 2D 包围盒；不占平面位置（飞面/外轮廓/边修饰等）返回 None。"""
+    if f.type in (
+        "top_face", "contour", "chamfer_edge", "fillet_edge",
+        "surface_rough", "surface_waterline", "surface_finish",
+        "shell", "revolve", "sweep", "loft",
+    ):
+        return None
+    if f.polygon_points and len(f.polygon_points) >= 3:
+        xs = [float(p[0]) for p in f.polygon_points if isinstance(p, (list, tuple)) and len(p) >= 2]
+        ys = [float(p[1]) for p in f.polygon_points if isinstance(p, (list, tuple)) and len(p) >= 2]
+        if xs and ys:
+            return (min(xs), min(ys), max(xs), max(ys))
+    if f.type == "hole" or (f.type == "boss" and f.boss_shape == "circle"):
+        r = float(f.diameter or 0.0) / 2.0
+        if r > 0:
+            return (f.x - r, f.y - r, f.x + r, f.y + r)
+        return None
+    w = float(f.length or f.diameter or 0.0)
+    h = float(f.width or f.diameter or 0.0)
+    if w > 0 and h > 0:
+        return (f.x - w / 2.0, f.y - h / 2.0, f.x + w / 2.0, f.y + h / 2.0)
+    return None
+
+
+def _boxes_clear(a: tuple[float, float, float, float], b: tuple[float, float, float, float], gap: float) -> bool:
+    return (
+        a[2] + gap <= b[0] or b[2] + gap <= a[0]
+        or a[3] + gap <= b[1] or b[3] + gap <= a[1]
+    )
+
+
+def _enrich_feature_count_from_prompt(part: PartModel, prompt: str) -> tuple[PartModel, list[str]]:
+    """按用户「至少 N 个特征」的诉求确定性补齐数量（离线兜底与在线结果共用）。
+
+    用户说「特征太少了，至少需要十几个、20 个特征吧」时：
+    - 离线正则解析原本只认识孔/槽/刻字关键词 → 原样复制上一轮 3 道特征；
+    - 在线模型也可能只给 16 道，不到用户要的下限。
+    这里按尺寸确定性补：四角螺纹安装孔 → 边缘定位孔 → 直槽 → 型腔/六角腔 → 网格工艺孔。
+    候选全部做 2D 包围盒避让（孔-孔留 ≥3mm、其他 ≥1.5mm）和边界留白（孔 d/2+4、腔槽 3mm），
+    保证不动既有特征、不被 _sanitize_ai_part 再挪位 / 触发全孔重排。放不下就换位置，补到目标为止。
+    """
+    target = _requested_feature_count(prompt)
+    if target is None or len(part.features) >= target:
+        return part, []
+
+    target = min(120, target)
+    part = part.model_copy(deep=True)
+    lx, ly, lz = float(part.length_x), float(part.width_y), float(part.thickness_z)
+    boxes = [b for b in (_feature_bbox_2d(f) for f in part.features) if b is not None]
+    added: list[FeatureItem] = []
+    used_ids = {f.id for f in part.features}
+    seq = 0
+
+    def _remaining() -> int:
+        return target - len(part.features) - len(added)
+
+    def _add(cand: FeatureItem) -> bool:
+        nonlocal seq
+        if _remaining() <= 0:
+            return False
+        b = _feature_bbox_2d(cand)
+        if b is None:
+            return False
+        edge = 4.0 if cand.type == "hole" else 3.0
+        if b[0] < edge - 1e-6 or b[1] < edge - 1e-6 or b[2] > lx - edge + 1e-6 or b[3] > ly - edge + 1e-6:
+            return False
+        for ob in boxes:
+            if not _boxes_clear(b, ob, 3.0 if cand.type == "hole" else 1.5):
+                return False
+        seq += 1
+        fid = f"f_nl_add_{seq}"
+        while fid in used_ids:
+            seq += 1
+            fid = f"f_nl_add_{seq}"
+        cand.id = fid
+        used_ids.add(fid)
+        added.append(cand)
+        boxes.append(b)
+        return True
+
+    # ① 四角螺纹安装孔（标准 M4 底孔 Ø3.3，板小用 M3）
+    if _remaining() > 0 and min(lx, ly) >= 26:
+        tap_d, tap_spec = (3.3, "M4") if min(lx, ly) >= 30 else (2.5, "M3")
+        m_tap = tap_d / 2.0 + 4.0
+        for cx, cy in ((m_tap, m_tap), (lx - m_tap, m_tap), (m_tap, ly - m_tap), (lx - m_tap, ly - m_tap)):
+            if _remaining() <= 0:
+                break
+            _add(FeatureItem(
+                id="", name=f"四角 {tap_spec} 螺纹安装孔", type="hole",
+                x=round(cx, 2), y=round(cy, 2), diameter=tap_d, depth=lz, through=True,
+                thread_spec=tap_spec, hole_strategy="peck_drill", chamfer=0.3,
+            ))
+
+    # ② 直槽：1mm 步进扫中轴/侧带找空位（横槽在上下空带，纵槽在左右空带；最多补 4 条）
+    if _remaining() > 0 and lx >= 30 and ly >= 30:
+        slot_w = round(max(4.0, min(6.0, min(lx, ly) * 0.12)), 2)
+        slot_len = round(min(lx * 0.45, ly * 0.45, 22.0), 1)
+        slot_dep = round(max(0.8, min(lz - 0.8, lz * 0.45)), 2)
+        _n_slot = 0
+        for _cy in range(int(3 + slot_w / 2.0), int(ly - 3 - slot_w / 2.0) + 1):
+            if _remaining() <= 0 or _n_slot >= 4:
+                break
+            if _add(compile_parametric_spec(
+                {"shape": "slot", "length": slot_len, "width": slot_w, "depth": slot_dep,
+                 "x": lx / 2.0, "y": float(_cy), "name": f"横向直槽 {slot_len:g}×{slot_w:g}"},
+                part, id_prefix="tmp_slot_h",
+            )[0]):
+                _n_slot += 1
+        for _cx in range(int(3 + slot_w / 2.0), int(lx - 3 - slot_w / 2.0) + 1):
+            if _remaining() <= 0 or _n_slot >= 4:
+                break
+            _rot_slot = compile_parametric_spec(
+                {"shape": "slot", "length": slot_len, "width": slot_w, "depth": slot_dep,
+                 "x": float(_cx), "y": ly / 2.0, "rotation_deg": 90.0,
+                 "name": f"纵向直槽 {slot_len:g}×{slot_w:g}"},
+                part, id_prefix="tmp_slot_v",
+            )[0]
+            # _sanitize_ai_part 的槽边界钳制按 length/width 当作 X/Y 包络；旋转 90° 后要交换回来，
+            # 否则纵向槽会被当成 20mm 宽的横槽强行夹到中间，落点与避让判断全错位。
+            _rot_slot.length, _rot_slot.width = _rot_slot.width, _rot_slot.length
+            if _add(_rot_slot):
+                _n_slot += 1
+
+    # ③ 小矩形浅腔（扫描空位，最多补 2 个）
+    if _remaining() > 0 and lx >= 30 and ly >= 30:
+        pkt_len = round(min(8.0, min(lx, ly) * 0.14), 1)
+        pkt_wid = pkt_len
+        pkt_dep = round(max(0.8, min(lz * 0.4, 2.5)), 2)
+        _n_pkt = 0
+        for _cy in range(int(3 + pkt_wid / 2.0), int(ly - 3 - pkt_wid / 2.0) + 1, 2):
+            if _remaining() <= 0 or _n_pkt >= 2:
+                break
+            for _cx in range(int(3 + pkt_len / 2.0), int(lx - 3 - pkt_len / 2.0) + 1, 2):
+                if _remaining() <= 0 or _n_pkt >= 2:
+                    break
+                if _add(FeatureItem(
+                    id="", name=f"矩形浅腔 {pkt_len:g}×{pkt_wid:g} 深{pkt_dep:g}", type="pocket",
+                    x=float(_cx), y=float(_cy),
+                    length=pkt_len, width=pkt_wid, depth=pkt_dep, corner_radius=2.0,
+                )):
+                    _n_pkt += 1
+                    break
+
+    # ④ 六角盲腔（参数化内核精确生成顶点）
+    if _remaining() > 0 and min(lx, ly) >= 28:
+        hex_d = round(min(8.0, min(lx, ly) * 0.18), 1)
+        _n_hex = 0
+        for _cy in range(int(3 + hex_d / 2.0), int(ly - 3 - hex_d / 2.0) + 1, 2):
+            if _remaining() <= 0 or _n_hex >= 1:
+                break
+            for _cx in range(int(3 + hex_d / 2.0), int(lx - 3 - hex_d / 2.0) + 1, 2):
+                if _add(compile_parametric_spec(
+                    {"shape": "polygon", "sides": 6, "diameter": hex_d,
+                     "depth": round(max(0.8, min(lz * 0.4, 2.0)), 2),
+                     "x": float(_cx), "y": float(_cy), "name": f"六角盲腔 Ø{hex_d:g}"},
+                    part, id_prefix="tmp_hex",
+                )[0]):
+                    _n_hex += 1
+                    break
+
+    # ⑤ 网格工艺孔：前面结构特征放完后，1mm 步进找剩余空位补足数量
+    #    先用大孔，占满后再退到 Ø2.5 / Ø2.0 小定位孔，保证「至少 N 个特征」尽量补满。
+    if _remaining() > 0:
+        for gd in (3.3 if min(lx, ly) >= 30 else 2.5, 2.5, 2.0):
+            if _remaining() <= 0:
+                break
+            gm = gd / 2.0 + 4.0
+            for _gy in range(int(round(gm)), int(ly - gm) + 1):
+                if _remaining() <= 0:
+                    break
+                for _gx in range(int(round(gm)), int(lx - gm) + 1):
+                    if _remaining() <= 0:
+                        break
+                    _add(FeatureItem(
+                        id="", name=f"工艺定位孔 Ø{gd:g}", type="hole",
+                        x=float(_gx), y=float(_gy),
+                        diameter=gd, depth=round(max(0.8, min(lz - 0.8, 2.4)), 2),
+                        through=False, hole_strategy="peck_drill",
+                    ))
+
+    if added:
+        part.features.extend(added)
+        type_counts: dict[str, int] = {}
+        for f in added:
+            type_counts[f.type] = type_counts.get(f.type, 0) + 1
+        detail = "、".join(f"{k}×{v}" for k, v in type_counts.items())
+        notes = [f"按「特征多一点」要求自动补充 {len(added)} 道特征（{detail}），共 {len(part.features)} 道"]
+        return part, notes
+    return part, []
+
 
 def self_check_part_against_prompt(part: PartModel, prompt: str) -> list[str]:
     """AI 干完活自检：用户话里的数量 / 孔径 / 尺寸 / 方阵要求 vs 实际几何，返回不一致问题列表（空=通过）。"""
@@ -2061,6 +2380,11 @@ def self_check_part_against_prompt(part: PartModel, prompt: str) -> list[str]:
         ts = mt.group(1).upper()
         if not any((h.thread_spec or "").upper() == ts for h in holes):
             issues.append(f"要求 {ts} 螺纹孔，但孔没设 thread_spec")
+
+    # 6) 特征总数下限：用户明确要「至少 N 个特征」时核对实际数量
+    _want_n = _requested_feature_count(txt)
+    if _want_n and len(part.features) < _want_n:
+        issues.append(f"要求至少 {_want_n} 个特征，实际只有 {len(part.features)} 个")
 
     return issues
 
@@ -2140,6 +2464,7 @@ async def build_part_from_prompt(
             "7.7 多个槽要用 pattern 等距铺开，禁止多个槽同心中：3 条 X 轴贯槽 → pattern={\"kind\":\"linear\",\"count\":3,\"angle_deg\":90,\"spread\":true,\"margin\":8}（沿 Y 方向均布 3 条）；2 条 Y 轴贯槽 → angle_deg:0。span_axis 为 x 时 pattern 的 x 定位自动取工件中心；槽宽没指定可用 6~8mm，深度必须按原话填 depth（「2 毫米深」→ depth:2）。\n"
             "7.8 对已有特征改尺寸/深度一律用 operations 的 update_feature；绝不能整份重吐 part 把既有夹具、毛坯模式、局部圆角或其它特征覆盖丢失（那会让用户觉得模型被复原了）。\n"
             "7.9 若 part.custom_mesh_positions 存在（已导入 STL/STEP）且用户要求「3D 曲面精加工 / 自由曲面 / 曲面光面」，用 add_parametric 的 spec 增加 {\"shape\":\"surface\"}（surface_finish，平行行切）。用户说「等高 / 水线 / 陡壁」用 {\"shape\":\"surface_waterline\"}；说「3D 曲面开粗 / 粗加工」用 {\"shape\":\"surface_rough\"}。推荐先 surface_rough 开粗，再 surface_waterline 或 surface_finish 精加工。普通平面零件不要添加。\n"
+            "7.10 特征数量下限：用户明确说「至少 N 个特征 / 要十几个、20 个特征 / 特征太少了」时，最终启用特征总数必须 ≥ N（当前已有特征也算数）。优先用 operations 的 add_parametric + pattern 在现有零件上批量追加（如矩形阵列 nx=2,ny=2 一次得 4 个孔），不要删旧特征重来、不要在 summary 里谎报数量；用户只嫌少没给数字时补到至少 12 个。\n"
             "8. 正多边形、圆弧槽、S形弯曲槽与阵列【强参数化编译协议，严禁手算坐标】！\n"
             "   - 当需要在现有零件（current_part != null）上新增/修改/删除特征、加阵列、加圆弧槽/弯曲槽、加六角形/星形、改倒角或尺寸时，【优先】在 JSON 顶层返回 `\"operations\": [...]` 原子操作列表（无需重吐整份 `part`，这样绝对不会意外丢掉用户已有圆角、毛坯模式或其他特征！）。\n"
             "   - 支持的原子操作 `op`：\n"
@@ -2245,55 +2570,57 @@ async def build_part_from_prompt(
             req_payload["reasoning_effort"] = _reasoning_effort_for(ai_config)
 
         fallback_reason = ""
-        try:
+
+        async def _send_cad_payload(payload: dict):
+            """发一次建模请求：流式走 SSE（顺便把 delta 回调给前端预览），非流式走带重试的普通 HTTP。"""
             if on_delta is not None:
-                _st, _sc, _meta = await _post_chat_completions_stream(base_url, api_key, req_payload, on_delta)
+                _st, _sc, _meta = await _post_chat_completions_stream(base_url, api_key, payload, on_delta)
 
                 class _StreamResp:  # 适配原来的 resp.status_code / resp.json() 用法
                     status_code = _st
 
                     def json(self):
-                        return {"model": _meta.get("model", model), "choices": [{"message": {"content": _sc}}]}
+                        return {
+                            "model": _meta.get("model", model),
+                            "choices": [{
+                                "message": {"content": _sc},
+                                "finish_reason": _meta.get("finish_reason"),
+                            }],
+                            "usage": _meta.get("usage"),
+                        }
 
-                resp = _StreamResp()
-            else:
-                resp = await _post_chat_completions_with_retry(base_url, api_key, req_payload, timeout_s=60.0, max_retries=2)
+                return _StreamResp()
+            return await _post_chat_completions_with_retry(base_url, api_key, payload, timeout_s=60.0, max_retries=2)
+
+        try:
+            resp = await _send_cad_payload(req_payload)
             if resp.status_code == 200:
                 data = resp.json()
                 actual_model = data.get("model", model)
                 content_str = data["choices"][0]["message"].get("content") or ""
-                if not content_str.strip() and provider == "deepseek":
-                    # deepseek-flash 在 reasoning_effort=high 时可能把 max_tokens(4096) 全花在 reasoning_content 上
-                    # （finish_reason=length），content 为空 → _extract_json_block 抛异常 → 走离线兜底（用户看到「已按描述生成…」）。
-                    # 实测同一 prompt 降档 reasoning_effort=low 可正常返回 JSON → 自动降档重试 1 次，避免空 content 白跑离线。
-                    _low_payload = {
-                        **req_payload,
-                        "reasoning_effort": "low",
-                        # max_tokens 也放宽到 8192：low 仍可能返回 finish_reason=length 的截断 JSON
-                        "max_tokens": max(int(req_payload.get("max_tokens") or 0), 8192),
-                    }
-                    try:
-                        if on_delta is not None:
-                            _st2, _sc2, _meta2 = await _post_chat_completions_stream(
-                                base_url, api_key, _low_payload, on_delta
-                            )
-                            if _st2 == 200 and (_sc2 or "").strip():
-                                content_str = _sc2
-                                data = {"model": _meta2.get("model", model), "choices": [{"message": {"content": _sc2}}]}
-                                actual_model = data.get("model", model)
-                        else:
-                            _resp2 = await _post_chat_completions_with_retry(
-                                base_url, api_key, _low_payload, timeout_s=60.0, max_retries=2
-                            )
-                            if _resp2.status_code == 200:
-                                _data2 = _resp2.json()
-                                _content2 = _data2["choices"][0]["message"].get("content") or ""
-                                if _content2.strip():
-                                    content_str = _content2
-                                    data = _data2
-                                    actual_model = data.get("model", model)
-                    except Exception:
-                        pass
+                finish_reason = _response_finish_reason(data)
+                if provider == "deepseek":
+                    # 空 content / finish_reason=length → 逐档降 reasoning_effort、抬 max_tokens（8192 → 16384 → 32768）。
+                    # 旧版只重试一次（low=8192）；「要 20 个特征」的长思考在 low 下也可能再次花光 8192 → 仍然空。
+                    for _effort, _budget in _DEEPSEEK_RETRY_LADDER:
+                        if not _deepseek_needs_retry(content_str, finish_reason):
+                            break
+                        _retry_payload = {
+                            **req_payload,
+                            "reasoning_effort": _effort,
+                            "max_tokens": max(int(req_payload.get("max_tokens") or 0), _budget),
+                        }
+                        try:
+                            _retry_resp = await _send_cad_payload(_retry_payload)
+                        except Exception:
+                            break
+                        if _retry_resp.status_code != 200:
+                            break
+                        _retry_data = _retry_resp.json()
+                        content_str = _retry_data["choices"][0]["message"].get("content") or ""
+                        finish_reason = _response_finish_reason(_retry_data)
+                        data = _retry_data
+                        actual_model = _retry_data.get("model", actual_model)
                 parsed = _extract_json_block(content_str)
                 _schema_probs = _ai_model_schema_problems(parsed)
                 if _schema_probs:
@@ -2367,6 +2694,8 @@ async def build_part_from_prompt(
                     san_notes = san_notes + _sk_notes + _lk_notes
                     part, repair_notes = verify_and_repair_part_consistency(part, summary_txt, prompt)
                     part = _sync_sketches_with_features(part)
+                    part, count_notes = _enrich_feature_count_from_prompt(part, prompt)
+                    repair_notes = repair_notes + count_notes
                     parsed_steps = list(parsed.get("parsed_steps") or op_logs or [f"共 {len(part.features)} 个特征"])[:3]
                     parsed_steps.extend([f"[校验] {n}" for n in (san_notes + repair_notes)])
                     return TextToCADResponse(
@@ -2554,6 +2883,8 @@ async def build_part_from_prompt(
                 if current_part is not None:
                     part, guard_notes = _guard_rebuild_against_regression(current_part, part, prompt)
                     repair_notes = repair_notes + guard_notes
+                part, count_notes = _enrich_feature_count_from_prompt(part, prompt)
+                repair_notes = repair_notes + count_notes
                 part = _infer_has_body(part)
                 parsed_steps = list(parsed.get("parsed_steps") or [f"共 {len(part.features)} 个特征"])[:3]
                 parsed_steps.extend([f"[校验] {n}" for n in (san_notes + repair_notes)])
@@ -2832,6 +3163,8 @@ def _offline_text_to_cad(prompt: str, current_part: Optional[PartModel]) -> Text
     if current_part is not None:
         part, guard_notes = _guard_rebuild_against_regression(current_part, part, prompt)
         steps.extend(guard_notes)
+    part, count_notes = _enrich_feature_count_from_prompt(part, prompt)
+    steps.extend(count_notes)
     part, san_notes = _sanitize_ai_part(part)
     part = _sync_sketches_with_features(part)
     part = _infer_has_body(part)

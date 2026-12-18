@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.115 — 2026-12-20
+
+### 「至少20个特征」只生成3个 → reasoning 吃光 token 空 content 与离线不解析数量
+- 重试阶梯 high4096 → low8192 → low16384 → low32768（空 content 或 finish_reason=length 都重试）；stream meta 记录 usage/finish_reason
+- _requested_feature_count 解析「至少十几个/20个特征」；在线/离线共用确定性补齐（45×58×5 3→20 特征，2D 避让、不重叠）
+- self_check 加数量下限；_sanitize_ai_part 冲突孔改局部避让（不再全排到中心线）
+- 后端 199 tests OK（+14）
+
 ## v0.9.114 — 2026-12-20
 
 ### 清空后 AI 建模看不到 / 草图完成又没了 → has_body 没补回 true
