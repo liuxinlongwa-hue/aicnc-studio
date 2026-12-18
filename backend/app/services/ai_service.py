@@ -2028,7 +2028,25 @@ def _guard_rebuild_against_regression(old_part: PartModel, new_part: PartModel, 
     if not destructive:
         known = {f.id for f in new_part.features}
         missing = [f for f in old_part.features if f.id not in known and f.id not in (prompt or "") and f.name not in (prompt or "")]
-        if missing:
+        _envelope_changed = any(
+            abs(a - b) > 0.5
+            for a, b in (
+                (old_part.length_x, new_part.length_x),
+                (old_part.width_y, new_part.width_y),
+                (old_part.thickness_z, new_part.thickness_z),
+            )
+        )
+        if missing and _envelope_changed:
+            # 整件尺寸变了（实测 90×116×10 → 600×200×20）：旧特征坐标是相对旧毛坯算的，直接补回
+            # 会和新件特征大面积重叠（旧 20 + 新 22 = 42 特征、41 个顶面 holes 互相压住 → earcut
+            # 炸出满屏三角片）。这种整件重做不能再走「缺了就补」，让模型给出的新特征集保持完整。
+            # 注意：不能只看「未说删除」——新建/重做零件时用户往往不会说「删除」。
+            notes.append(
+                f"零件尺寸已由 {old_part.length_x:g}×{old_part.width_y:g}×{old_part.thickness_z:g} "
+                f"变为 {new_part.length_x:g}×{new_part.width_y:g}×{new_part.thickness_z:g}，"
+                f"按整件重做处理：未沿用 {len(missing)} 个旧特征（旧坐标已不适用，避免与新特征重叠）"
+            )
+        elif missing:
             new_part.features.extend(f.model_copy(deep=True) for f in missing)
             names = "、".join(f.name for f in missing[:3])
             notes.append(f"已阻止疑似复原：保留了 {len(missing)} 个既有特征（{names}）")

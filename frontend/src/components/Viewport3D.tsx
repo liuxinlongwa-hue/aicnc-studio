@@ -11,6 +11,7 @@ const TP_FAT_LINE_MATS = new Set<LineMaterial>();
 // 按工序分色的调色板
 const TOOLPATH_OP_PALETTE = ['#2563eb', '#0891b2', '#16a34a', '#d97706', '#9333ea', '#dc2626', '#0284c7', '#4d7c0f', '#c026d3', '#0f766e'];
 import { clipPolygonToRect } from '../utils/clipPolygon';
+import { makeFacePlateGeometry, makeFacePlateHighlightMaterial } from '../utils/facePlateGeometry';
 import { circlePolygonPoints } from '../utils/arcSampling';
 import { viewportGridPlacement } from '../utils/viewportGrid';
 import { buildCavityRimGeometry, cavityRimWorldBounds, clipCavityLinerContour, computeLinerCutDepths, currentTopSurfaceY, dedupeConsecutive } from '../utils/simCavityLiner';
@@ -3067,83 +3068,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
     const [bx, , bz] = toThree(lx / 2, ly / 2, 0);
 
-    // 顶面拾取板：把孔/槽/型腔挖掉（ShapeGeometry holes），这样射线穿过孔口时不会误击顶面大板，而是真正命中孔壁
-    const makeFacePlateGeo = (sw: number, sh: number, throughOnly = false): THREE.BufferGeometry => {
-      const shape = new THREE.Shape();
-      shape.moveTo(-sw / 2, -sh / 2);
-      shape.lineTo(sw / 2, -sh / 2);
-      shape.lineTo(sw / 2, sh / 2);
-      shape.lineTo(-sw / 2, sh / 2);
-      shape.closePath();
-      const addHoleIfInside = (hp: THREE.Path) => {
-        const hpPts = hp.getPoints(8);
-        if (hpPts.every((q) => Math.abs(q.x) < sw / 2 - 0.01 && Math.abs(q.y) < sh / 2 - 0.01)) {
-          shape.holes.push(hp);
-          return;
-        }
-        // 跨边界孔洞：Sutherland-Hodgman 裁剪到矩形内再当 hole 加进去（不能直接加 → earcut 会炸三角翼）
-        let poly: Array<[number, number]> = hpPts.map((q) => [q.x, q.y]);
-        const HX = sw / 2, HY = sh / 2;
-        const planes: Array<[number, number, number]> = [[1, 0, HX], [-1, 0, HX], [0, 1, HY], [0, -1, HY]];
-        for (const [nx, ny, c] of planes) {
-          const inp = poly; poly = [];
-          for (let i = 0; i < inp.length; i++) {
-            const a = inp[i], b = inp[(i + 1) % inp.length];
-            const da = nx * a[0] + ny * a[1] - c, db = nx * b[0] + ny * b[1] - c;
-            if (da <= 0) poly.push(a);
-            if ((da < 0 && db > 0) || (da > 0 && db < 0)) { const t = da / (da - db); poly.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
-          }
-        }
-        poly = poly.filter((q, i) => { const pv = poly[(i + poly.length - 1) % poly.length]; return Math.hypot(q[0] - pv[0], q[1] - pv[1]) > 1e-6; });
-        if (poly.length >= 3) {
-          const chp = new THREE.Path();
-          chp.setFromPoints(poly.map(([x, y]) => new THREE.Vector2(x, y)));
-          chp.closePath();
-          shape.holes.push(chp);
-        }
-      };
-      for (const f of part.features) {
-        if (!f.enabled || f.sketch_plane_is_side) continue;
-        // 底面只挖通孔（盲孔底面应保持完整）
-        if (throughOnly && !(f.through || (f.depth ?? 0) >= lz - 0.2)) continue;
-        const fx = f.x - lx / 2;
-        const fy = f.y - ly / 2;
-        if (f.type === 'hole' && f.diameter) {
-          const hp = new THREE.Path();
-          hp.absarc(fx, fy, f.diameter / 2, 0, Math.PI * 2, true);
-          addHoleIfInside(hp);
-        } else if ((f.type === 'pocket' || f.type === 'slot') && f.length && f.width) {
-          if (f.polygon_points && f.polygon_points.length >= 3) {
-            // 草图多边形（弧形/任意形状）：按真实轮廓挖，不能用 length×width 的矩形
-            addHoleIfInside(createPolygonPathCW(f.polygon_points, lx / 2, ly / 2));
-            continue;
-          }
-          const hw = f.length / 2;
-          const hh = f.width / 2;
-          const rc = Math.min(f.corner_radius ?? 0, hw * 0.99, hh * 0.99);
-          const hp = new THREE.Path();
-          if (f.type === 'slot' && rc > 0.15) {
-            hp.moveTo(fx - hw + rc, fy - hh);
-            hp.lineTo(fx + hw - rc, fy - hh);
-            hp.absarc(fx + hw - rc, fy - hh + rc, rc, -Math.PI / 2, 0, false);
-            hp.lineTo(fx + hw, fy + hh - rc);
-            hp.absarc(fx + hw - rc, fy + hh - rc, rc, 0, Math.PI / 2, false);
-            hp.lineTo(fx - hw + rc, fy + hh);
-            hp.absarc(fx - hw + rc, fy + hh - rc, rc, Math.PI / 2, Math.PI, false);
-            hp.lineTo(fx - hw, fy - hh + rc);
-            hp.absarc(fx - hw + rc, fy - hh + rc, rc, Math.PI, Math.PI * 3 / 2, false);
-          } else {
-            hp.moveTo(fx - hw, fy - hh);
-            hp.lineTo(fx + hw, fy - hh);
-            hp.lineTo(fx + hw, fy + hh);
-            hp.lineTo(fx - hw, fy + hh);
-          }
-          hp.closePath();
-          addHoleIfInside(hp);
-        }
-      }
-      return new THREE.ShapeGeometry(shape, 24);
-    };
+    // 顶面拾取板：把孔/槽/型腔挖掉（ShapeGeometry holes），这样射线穿过孔口时不会误击顶面大板，而是真正命中孔壁。
+    // 重叠/交叉的 holes 由 facePlateGeometry 统一做冲突防御（与已接受洞冲突的跳过，earcut 输入永远合法）。
+    const makeFacePlateGeo = (sw: number, sh: number, throughOnly = false): THREE.BufferGeometry =>
+      makeFacePlateGeometry(part, sw, sh, throughOnly);
 
     // 可拾取高亮特征
     const registerPickable = (
@@ -3172,12 +3100,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       if (feat.type === 'top_face') {
         const topGeo = makeFacePlateGeo(lx - 1, ly - 1);
         topGeo.rotateX(-Math.PI / 2);
-        const topMat = new THREE.MeshBasicMaterial({
+        // 同 faceDefs 顶面拾取板：负 polygonOffset 防 0.12mm 间距在高倍率缩放下 z-fight → 三角网白线。
+        const topMat = makeFacePlateHighlightMaterial({
           color: accent || '#93c5fd',
-          transparent: true,
           opacity: isSelected ? 0.34 : isOpHighlight ? 0.28 : 0.01,
-          side: THREE.DoubleSide,
-          depthWrite: false,
         });
         const topMesh = new THREE.Mesh(topGeo, topMat);
         topMesh.position.set(bx, 0.12, bz);
@@ -3550,12 +3476,11 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         fd.ref.id === 'face_top' ? makeFacePlateGeo(fd.w, fd.h)
         : fd.ref.id === 'face_bottom' ? (() => { const gb = makeFacePlateGeo(fd.w, fd.h, true); gb.scale(1, -1, 1); return gb; })()  // 底面 rotX(+90°) 会镜像 localY → 镜像回来（洞的位置才对）
         : new THREE.PlaneGeometry(fd.w, fd.h);
-      const fMat = new THREE.MeshBasicMaterial({
+      // 顶/底面拾取板贴在实体表面上方 0.14mm；材质带负 polygonOffset，防止深度精度不足时
+      // 与实体顶面 z-fight → 半透明高亮出现 earcut 三角网白线。
+      const fMat = makeFacePlateHighlightMaterial({
         color: isSel ? '#2563eb' : '#06b6d4',
-        transparent: true,
         opacity: isSel ? 0.32 : pickFilter === 'face' ? 0.04 : 0.002,
-        side: THREE.DoubleSide,
-        depthWrite: false,
       });
       const fMesh = new THREE.Mesh(fGeo, fMat);
       fMesh.position.set(fd.pos[0], fd.pos[1], fd.pos[2]);

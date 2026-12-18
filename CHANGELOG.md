@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.9.116 — 2026-12-20
+
+### 20 特征后「花里胡哨」+ 顶面白线
+- 根因：改了尺寸(→600×200×20)后 _guard_rebuild_against_regression 仍把 20 个旧尺寸特征补回 → 42 特征/41 holes 重叠 → earcut 炸出 1695 三角大面积蓝黄片
+- 修：尺寸变化 >0.5mm 视作整件重做，不补旧特征（同尺寸仍保护）
+- 新 facePlateGeometry.ts：拾取板 holes 冲突检测（重叠/交叉/包含→跳过冲突）+ 跨边界裁剪
+- 白线 = 0.14mm 高亮板与顶面 depth z-fight → 材质 polygonOffset -4/-4（亮线像素 608→0）
+- 前端 116 tests，后端 204 OK
+
 ## v0.9.115 — 2026-12-20
 
 ### 「至少20个特征」只生成3个 → reasoning 吃光 token 空 content 与离线不解析数量

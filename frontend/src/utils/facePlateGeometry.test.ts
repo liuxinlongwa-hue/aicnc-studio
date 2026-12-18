@@ -1,0 +1,239 @@
+import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import type { FeatureItem, PartModel } from '../types/cnc';
+import {
+  FACE_PLATE_POLYGON_OFFSET,
+  buildFacePlateShape,
+  holesConflict,
+  makeFacePlateGeometry,
+  makeFacePlateHighlightMaterial,
+  type Point2,
+} from './facePlateGeometry';
+import { MESSY20_PART } from './facePlateGeometry.fixture';
+
+function feature(partial: Partial<FeatureItem> & Pick<FeatureItem, 'id' | 'type' | 'x' | 'y'>): FeatureItem {
+  return {
+    name: partial.id,
+    depth: 10,
+    through: true,
+    corner_radius: 0,
+    hole_strategy: 'auto',
+    wall_finish_allowance: 0,
+    floor_finish_allowance: 0,
+    chamfer: 0,
+    enabled: true,
+    notes: '',
+    ...partial,
+  } as FeatureItem;
+}
+
+function partOf(features: FeatureItem[], lx = 60, ly = 40, lz = 10): PartModel {
+  return {
+    id: 'p_test',
+    name: 'test',
+    length_x: lx,
+    width_y: ly,
+    thickness_z: lz,
+    has_body: true,
+    features,
+  } as unknown as PartModel;
+}
+
+function polygonArea(pts: Point2[]): number {
+  let area = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    area += a[0] * b[1] - b[0] * a[1];
+  }
+  return Math.abs(area) / 2;
+}
+
+function triangleAreaSum(geo: THREE.BufferGeometry): number {
+  const pos = geo.getAttribute('position');
+  const idx = geo.getIndex();
+  const triCount = idx ? idx.count / 3 : pos.count / 3;
+  let total = 0;
+  for (let t = 0; t < triCount; t++) {
+    const ia = idx ? idx.getX(3 * t) : 3 * t;
+    const ib = idx ? idx.getX(3 * t + 1) : 3 * t + 1;
+    const ic = idx ? idx.getX(3 * t + 2) : 3 * t + 2;
+    const ax = pos.getX(ia), ay = pos.getY(ia);
+    const bx = pos.getX(ib), by = pos.getY(ib);
+    const cx = pos.getX(ic), cy = pos.getY(ic);
+    total += Math.abs((bx - ax) * (cy - ay) - (cx - ax) * (by - ay)) / 2;
+  }
+  return total;
+}
+
+function pointInPoly(p: Point2, poly: Point2[]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < ((b[0] - a[0]) * (p[1] - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
+  }
+  return inside;
+}
+
+describe('holesConflict 几何冲突检测', () => {
+  const circle = (cx: number, cy: number, r: number): Point2[] => {
+    const out: Point2[] = [];
+    for (let i = 0; i < 24; i++) out.push([cx + Math.cos((i / 24) * Math.PI * 2) * r, cy + Math.sin((i / 24) * Math.PI * 2) * r]);
+    return out;
+  };
+
+  it('分离 / 相交 / 包含 / 贴边 的判定', () => {
+    expect(holesConflict(circle(0, 0, 5), circle(20, 0, 5))).toBe(false);
+    expect(holesConflict(circle(0, 0, 5), circle(8, 0, 5))).toBe(true);
+    expect(holesConflict(circle(0, 0, 10), circle(0, 0, 3))).toBe(true);
+    expect(holesConflict(circle(0, 0, 5), circle(10, 0, 5))).toBe(true); // 边界相切也算冲突
+    expect(holesConflict([[0, 0], [10, 0], [10, 10], [0, 10]], [[4, 4], [14, 4], [14, 6], [4, 6]])).toBe(true);
+  });
+});
+
+describe('buildFacePlateShape 对重叠 holes 的防御（v0.9.115 花乱三角回归）', () => {
+  it('相互重叠的孔：保留首个，冲突孔跳过，剖分面积=板面积-已接受孔面积', () => {
+    const part = partOf([
+      feature({ id: 'h1', name: '孔1', type: 'hole', x: 20, y: 20, diameter: 16 }),
+      feature({ id: 'h2', name: '孔2（重叠）', type: 'hole', x: 24, y: 20, diameter: 16 }),
+      feature({ id: 'h3', name: '孔3', type: 'hole', x: 45, y: 20, diameter: 6 }),
+    ]);
+    const sw = 59, sh = 39;
+    const built = buildFacePlateShape(part, sw, sh);
+    expect(built.usedFeatureIds).toEqual(['h1', 'h3']);
+    expect(built.skipped.map((s) => s.featureId)).toEqual(['h2']);
+    expect(built.skipped[0].conflictWith).toBe('h1');
+
+    // 冲突防御后应有合法面积：板面积 - 接受孔洞面积（误差 < 1%，来自 24 段圆弧采样）
+    const acceptedArea = built.shape.holes.reduce((sum, hp) => {
+      const pts = hp.getPoints(24).map((q): Point2 => [q.x, q.y]);
+      return sum + polygonArea(pts);
+    }, 0);
+    const geo = makeFacePlateGeometry(part, sw, sh);
+    const triArea = triangleAreaSum(geo);
+    expect(triArea).toBeLessThanOrEqual(sw * sh);
+    expect(Math.abs(triArea - (sw * sh - acceptedArea))).toBeLessThan(3);
+  });
+
+  it('孔嵌在型腔里（阶梯腔）→ 只挖型腔，内孔跳过（不会两个 holes 相互吞）', () => {
+    const part = partOf([
+      feature({ id: 'pk', name: '型腔', type: 'pocket', x: 30, y: 20, length: 24, width: 20, depth: 3, through: false }),
+      feature({ id: 'hh', name: '腔底通孔', type: 'hole', x: 30, y: 20, diameter: 10, depth: 10 }),
+    ], 60, 40, 10);
+    const built = buildFacePlateShape(part, 59, 39);
+    expect(built.usedFeatureIds).toEqual(['pk']);
+    expect(built.skipped).toHaveLength(1);
+    expect(built.skipped[0].featureId).toBe('hh');
+    expect(built.skipped[0].conflictWith).toBe('pk');
+    const geo = makeFacePlateGeometry(part, 59, 39);
+    const tri = triangleAreaSum(geo);
+    expect(Math.abs(tri - (59 * 39 - 24 * 20))).toBeLessThan(1);
+  });
+
+  it('长槽交叉 + 穿边槽：后冲突者跳过，穿边槽仍裁剪到板内', () => {
+    const part = partOf([
+      feature({ id: 'sx', name: 'X向贯通槽', type: 'slot', x: 30, y: 12, length: 60, width: 8, depth: 4, span_axis: 'x',
+        polygon_points: [[60, 8], [60, 16], [0, 16], [0, 8]] }),
+      feature({ id: 'sy', name: 'Y向槽（与X槽交叉）', type: 'slot', x: 20, y: 20, length: 8, width: 30, depth: 4 }),
+      feature({ id: 'cy', name: '穿边圆孔', type: 'hole', x: 1, y: 30, diameter: 10 }),
+    ]);
+    const built = buildFacePlateShape(part, 59, 39);
+    expect(built.usedFeatureIds).toContain('sx');
+    expect(built.skipped.map((s) => s.featureId)).toContain('sy');
+    expect(built.usedFeatureIds).toContain('cy');
+    // 裁剪后的孔必须完全落在板内
+    for (const hp of built.shape.holes) {
+      for (const q of hp.getPoints(24)) {
+        expect(Math.abs(q.x)).toBeLessThanOrEqual(29.5 + 1e-6);
+        expect(Math.abs(q.y)).toBeLessThanOrEqual(19.5 + 1e-6);
+      }
+    }
+  });
+
+  it('没有冲突时全部正常挖洞（不能误杀合法几何）', () => {
+    const part = partOf([
+      feature({ id: 'h1', type: 'hole', x: 15, y: 20, diameter: 8 }),
+      feature({ id: 'h2', type: 'hole', x: 45, y: 20, diameter: 8 }),
+    ]);
+    const built = buildFacePlateShape(part, 59, 39);
+    expect(built.skipped).toHaveLength(0);
+    expect(built.usedFeatureIds).toEqual(['h1', 'h2']);
+  });
+
+  it('throughOnly=true 只挖通孔/到厚度的孔', () => {
+    const part = partOf([
+      feature({ id: 'th', type: 'hole', x: 15, y: 20, diameter: 8, depth: 10, through: true }),
+      feature({ id: 'bl', type: 'hole', x: 45, y: 20, diameter: 8, depth: 3, through: false }),
+    ], 60, 40, 10);
+    expect(buildFacePlateShape(part, 59, 39, true).usedFeatureIds).toEqual(['th']);
+    expect(buildFacePlateShape(part, 59, 39, false).usedFeatureIds).toEqual(['th', 'bl']);
+  });
+});
+describe('真实 600×200×20 花乱状态回归（42 特征：22 新 + 20 旧重叠）', () => {
+  it('冲突 holes 防御后：33 个洞被接受、8 个跳过，三角剖分面积闭合且无三角穿洞', () => {
+    const sw = 599, sh = 199;
+    const built = buildFacePlateShape(MESSY20_PART, sw, sh);
+    expect(built.usedFeatureIds).toHaveLength(33);
+    expect(built.skipped).toHaveLength(8);
+    expect(built.skipped.map((s) => s.featureId).sort()).toEqual([
+      'f_op10_1', 'f_op12_4', 'f_op12_6', 'f_op13_1', 'f_op16_aslot_1', 'f_op17_aslot_1', 'f_op7_1', 'f_op9_1',
+    ]);
+
+    const acceptedArea = built.shape.holes.reduce((sum, hp) => {
+      return sum + polygonArea(hp.getPoints(24).map((q): Point2 => [q.x, q.y]));
+    }, 0);
+    const geo = makeFacePlateGeometry(MESSY20_PART, sw, sh);
+    const triArea = triangleAreaSum(geo);
+    expect(triArea).toBeLessThanOrEqual(sw * sh);
+    expect(Math.abs(triArea - (sw * sh - acceptedArea))).toBeLessThan(1);
+
+    // 三角片质心不能落在已接受 hole 里（earcut 在重叠 holes 时会产生这种跨洞大三角）
+    const pos = geo.getAttribute('position');
+    const idx = geo.getIndex();
+    const holes = built.shape.holes.map((hp) => hp.getPoints(24).map((q): Point2 => [q.x, q.y]));
+    const triCount = idx ? idx.count / 3 : pos.count / 3;
+    let bad = 0;
+    let maxTri = 0;
+    for (let t = 0; t < triCount; t++) {
+      const ia = idx ? idx.getX(3 * t) : 3 * t;
+      const ib = idx ? idx.getX(3 * t + 1) : 3 * t + 1;
+      const ic = idx ? idx.getX(3 * t + 2) : 3 * t + 2;
+      const ax = pos.getX(ia), ay = pos.getY(ia);
+      const bx = pos.getX(ib), by = pos.getY(ib);
+      const cx = pos.getX(ic), cy = pos.getY(ic);
+      const area = Math.abs((bx - ax) * (cy - ay) - (cx - ax) * (by - ay)) / 2;
+      maxTri = Math.max(maxTri, area);
+      const gx = (ax + bx + cx) / 3, gy = (ay + by + cy) / 3;
+      // 忽略 earcut 在圆弧边界附近吐出的零面积退化三角形（无面积、无害）
+      if (area > 0.01 && holes.some((h) => pointInPoly([gx, gy], h))) bad += 1;
+    }
+    expect(bad).toBe(0);
+    expect(maxTri).toBeLessThan(10000); // 修复前最大三角 38384（1/3 块板）
+  });
+});
+describe('顶面高亮 z-fight 白线回归（polygonOffset）', () => {
+  it('高亮材质带负 polygonOffset、不写深度、双面', () => {
+    const mat = makeFacePlateHighlightMaterial({ color: '#2563eb', opacity: 0.32 });
+    expect(mat.transparent).toBe(true);
+    expect(mat.depthWrite).toBe(false);
+    expect(mat.side).toBe(THREE.DoubleSide);
+    expect(mat.polygonOffset).toBe(true);
+    expect(mat.polygonOffsetFactor).toBeLessThan(0);
+    expect(mat.polygonOffsetUnits).toBeLessThan(0);
+    expect(FACE_PLATE_POLYGON_OFFSET.polygonOffset).toBe(true);
+    mat.dispose();
+  });
+
+  it('hover/selected 切换颜色与透明度后 polygonOffset 仍在（白线不会回来）', () => {
+    const mat = makeFacePlateHighlightMaterial({ color: '#93c5fd', opacity: 0.01 });
+    mat.color.set('#f59e0b'); // 悬停染琥珀色
+    mat.opacity = 0.22; // 悬停提亮
+    expect(mat.polygonOffset).toBe(true);
+    expect(mat.polygonOffsetFactor).toBeLessThan(0);
+    mat.color.set('#2563eb'); // 选中蓝色
+    mat.opacity = 0.32;
+    expect(mat.polygonOffset).toBe(true);
+    expect(mat.polygonOffsetUnits).toBeLessThan(0);
+    mat.dispose();
+  });
+});
