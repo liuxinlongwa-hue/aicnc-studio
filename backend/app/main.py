@@ -120,6 +120,13 @@ _PLAN_CACHE_MAX = 6
 @app.post("/api/plan", response_model=PlanResponse)
 def build_plan(req: PlanRequest):
     _cache_key = hashlib.sha256(req.model_dump_json().encode("utf-8")).hexdigest()
+    # 临时诊断：打印 through 特征的 depth/through/thickness 与刀路最深 z（排查「通孔没打穿」）
+    try:
+        _tg = [(f.name, f.type, f.diameter, f.depth, f.through) for f in req.part.features if f.through]
+        print('[PLANDBG] req', _cache_key[:8], 'part', req.part.length_x, req.part.width_y, req.part.thickness_z, 'has_stock', getattr(req.part, 'has_stock', None), 'stock_top', getattr(req.part, 'stock_top_allowance', None), 'stock_z', getattr(req.part, 'stock_z', None), 'through', _tg, flush=True)
+        print('[PLANDBG] PARTJSON=' + json.dumps(req.part.model_dump(), ensure_ascii=False), flush=True)
+    except Exception as _e:
+        print('[PLANDBG] logerr', _e, flush=True)
     with _PLAN_CACHE_LOCK:
         _cached_plan = _PLAN_CACHE.get(_cache_key)
         if _cached_plan is not None:
@@ -152,6 +159,19 @@ def build_plan(req: PlanRequest):
         feed_scale=feed_scale,
         global_cut=req.global_cut,
     )
+    try:
+        _opf = {o.id: o.feature_id for o in operations}
+        _mz = {}
+        for _s in segments:
+            _fid = _opf.get(_s.op_id)
+            if not _fid:
+                continue
+            _z = min(_s.z1, _s.z2)
+            if _z < _mz.get(_fid, 1e9):
+                _mz[_fid] = _z
+        print('[PLANDBG] minz', [(f.name, f.type, f.depth, f.through, round(_mz.get(f.id, 0), 2)) for f in req.part.features if f.through], flush=True)
+    except Exception as _e:
+        print('[PLANDBG] minzerr', _e, flush=True)
     warning_paths = build_skipped_warning_paths(req.part, operations)
     gcode_files = generate_gcode_files(
         part=req.part,

@@ -4636,7 +4636,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             const mz = _featMinZ.get(f.featureId);
             return `${f.name}: 刀路最深Z=${mz === undefined ? '无' : mz.toFixed(2)} / 仿真zTop=${f.sampleMaxZ.toFixed(2)}`;
           }).join('；');
-          rec.message += '｜诊断：' + diag;
+          rec.message += `｜诊断：${diag}｜段数=${toolpathSegments.length} 操作=${plan?.operations?.length ?? 0}`;
         }
         setSimReconcile((prev) => (prev && prev.message === rec.message ? prev : rec));
       } else {
