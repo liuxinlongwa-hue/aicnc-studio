@@ -3066,7 +3066,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       const addHoleIfInside = (hp: THREE.Path) => {
         const hpPts = hp.getPoints(8);
         if (hpPts.every((q) => Math.abs(q.x) < sw / 2 - 0.01 && Math.abs(q.y) < sh / 2 - 0.01)) {
-          addHoleIfInside(hp);
+          shape.holes.push(hp);
         }
       };
       for (const f of part.features) {

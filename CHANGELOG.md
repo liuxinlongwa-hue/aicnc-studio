@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.9.96 — 2026-12-19
+
+### 热修 v0.9.95 白屏：addHoleIfInside 无限递归
+- v0.9.95 全局替换 shape.holes.push(hp) 时把 addHoleIfInside 函数内部那句也换成了自调用 → 栈溢出 → 整个页面白屏
+- 已把函数内部改回 shape.holes.push(hp)
+
 ## v0.9.95 — 2026-12-19
 
 ### 顶面选中出现三角翼/破面 → 跨边界的孔洞不塞进 ShapeGeometry.holes
