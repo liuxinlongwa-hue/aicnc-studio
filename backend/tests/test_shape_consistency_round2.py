@@ -159,7 +159,7 @@ class TestClippedSketchCut(unittest.TestCase):
         self.assertTrue(any(s["op_id"] == op["id"] for s in res["toolpath_segments"]))
 
     def test_clipped_full_outline_toolpath_overruns_edge_to_clear_corners(self) -> None:
-        # 与前端一致：越界圆保留原始 64 点圆轮廓给刀路（3D 由 CSG 裁剪）
+        # 与前端一致：越界圆 polygon 也要按工件边界裁剪后给刀路（不许走完整圆）
         import math
         cx, cy, rad = 89.0, 50.0, 24.0
         circle = [[round(cx + rad * math.cos(2 * math.pi * i / 64), 3),
@@ -176,7 +176,7 @@ class TestClippedSketchCut(unittest.TestCase):
         segs = [s for s in res["toolpath_segments"] if s["op_id"] == op["id"] and s["kind"] in ("cut", "arc_ccw", "arc_cw")]
         xs = [s["x1"] for s in segs] + [s["x2"] for s in segs]
         # top_center 原点下，零件右边界为 x=50；刀心必须能越出边界清角（否则留 2mm² 三角残料）
-        self.assertGreater(max(xs), 50.5, "超边轮廓刀路应越出零件边界清掉边界尖角")
+        self.assertLessEqual(max(xs), 50.5, "超边轮廓刀路必须裁到工件边界内（不许走完整圆）")
 
 
 class TestPolygonPocketFullCoverage(unittest.TestCase):

@@ -3272,6 +3272,21 @@ def build_skipped_warning_paths(part: PartModel, operations: list[OperationPlan]
     return out
 
 
+def _clip_poly_rect(points: list, lx: float, ly: float) -> list:
+    """Sutherland-Hodgman：把 polygon 裁到 [0,lx]×[0,ly]（sketch_clipped 特征用）。"""
+    poly = [[float(p[0]), float(p[1])] for p in points]
+    for nx, ny, c in ((1.0, 0.0, lx), (-1.0, 0.0, 0.0), (0.0, 1.0, ly), (0.0, -1.0, 0.0)):
+        inp, poly = poly, []
+        for i in range(len(inp)):
+            a = inp[i]; b = inp[(i + 1) % len(inp)]
+            da = nx * a[0] + ny * a[1] - c; db = nx * b[0] + ny * b[1] - c
+            if da <= 0: poly.append(a)
+            if (da < 0 < db) or (da > 0 > db):
+                t = da / (da - db)
+                poly.append([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t])
+    return poly
+
+
 def generate_operations_and_toolpaths(
     part: PartModel,
     machine: MachineProfile,
@@ -3285,6 +3300,10 @@ def generate_operations_and_toolpaths(
     global_cut: Optional[GlobalCutParams] = None,
 ) -> tuple[list[OperationPlan], list[ToolpathSegment], int]:
     ox, oy = compute_origin_offset(part)
+    # 超边裁剪(sketch_clipped) 特征：polygon_points 也裁到工件边界内，刀路不许走完整圆
+    for _f in part.features:
+        if getattr(_f, "sketch_clipped", False) and getattr(_f, "polygon_points", None):
+            _f.polygon_points = _clip_poly_rect(_f.polygon_points, part.length_x, part.width_y)
     override_map = {ov.feature_id: ov for ov in overrides}
 
     # 自动抬高安全高度以越过压板螺栓最高点 + 12mm

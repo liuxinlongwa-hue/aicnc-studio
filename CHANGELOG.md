@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.104 — 2026-12-19
+
+### sketch_clipped 超边特征：刀路不再走完整圆，裁到工件边界
+- 之前为「越界清角」故意保留原始完整圆轮廓 → 工件只有半圆，刀路却走整圆（用户明确：不行）
+- 现在 cam_engine 生成刀路前用 Sutherland-Hodgman 把 sketch_clipped 的 polygon_points 裁到 [0,lx]×[0,ly]
+- 更新测试：超边轮廓刀路必须 ≤ 工件边界
+
 ## v0.9.103 — 2026-12-19
 
 ### sketch_clipped 的弧形缺口：高亮/拾取显示整个圆 → 按裁剪后轮廓
