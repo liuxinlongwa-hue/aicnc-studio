@@ -1324,13 +1324,18 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             });
       const hits = raycaster.intersectObjects(candidates, false);
       if (hits.length === 0) return null;
-      hits.sort((a, b) => {
+      // 遮挡/距离优先：只有离最近命中 ≤0.8mm 的候选才有资格用 pickPriority 排先后
+      // （顶面拾取板已经按孔/槽挖洞，点顶面不会再命中更远的孔内壁/型腔侧壁）
+      hits.sort((a, b) => a.distance - b.distance);
+      const _nearD = hits[0].distance;
+      const _nearHits = hits.filter((h) => h.distance <= _nearD + 0.8);
+      _nearHits.sort((a, b) => {
         const pa = (a.object.userData?.pickPriority as number) ?? 50;
         const pb = (b.object.userData?.pickPriority as number) ?? 50;
         if (pa !== pb) return pa - pb;
         return a.distance - b.distance;
       });
-      return hits[0];
+      return _nearHits[0];
     };
 
     // 从一次命中里解析出「哪个面」：双击该面 → 直接进入这个面的 2D 草图
@@ -3045,6 +3050,50 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
     const [bx, , bz] = toThree(lx / 2, ly / 2, 0);
 
+    // 顶面拾取板：把孔/槽/型腔挖掉（ShapeGeometry holes），这样射线穿过孔口时不会误击顶面大板，而是真正命中孔壁
+    const makeFacePlateGeo = (sw: number, sh: number): THREE.BufferGeometry => {
+      const shape = new THREE.Shape();
+      shape.moveTo(-sw / 2, -sh / 2);
+      shape.lineTo(sw / 2, -sh / 2);
+      shape.lineTo(sw / 2, sh / 2);
+      shape.lineTo(-sw / 2, sh / 2);
+      shape.closePath();
+      for (const f of part.features) {
+        if (!f.enabled || f.sketch_plane_is_side) continue;
+        const fx = f.x - lx / 2;
+        const fy = f.y - ly / 2;
+        if (f.type === 'hole' && f.diameter) {
+          const hp = new THREE.Path();
+          hp.absarc(fx, fy, f.diameter / 2, 0, Math.PI * 2, true);
+          shape.holes.push(hp);
+        } else if ((f.type === 'pocket' || f.type === 'slot') && f.length && f.width) {
+          const hw = f.length / 2;
+          const hh = f.width / 2;
+          const rc = Math.min(f.corner_radius ?? 0, hw * 0.99, hh * 0.99);
+          const hp = new THREE.Path();
+          if (f.type === 'slot' && rc > 0.15) {
+            hp.moveTo(fx - hw + rc, fy - hh);
+            hp.lineTo(fx + hw - rc, fy - hh);
+            hp.absarc(fx + hw - rc, fy - hh + rc, rc, -Math.PI / 2, 0, false);
+            hp.lineTo(fx + hw, fy + hh - rc);
+            hp.absarc(fx + hw - rc, fy + hh - rc, rc, 0, Math.PI / 2, false);
+            hp.lineTo(fx - hw + rc, fy + hh);
+            hp.absarc(fx - hw + rc, fy + hh - rc, rc, Math.PI / 2, Math.PI, false);
+            hp.lineTo(fx - hw, fy - hh + rc);
+            hp.absarc(fx - hw + rc, fy - hh + rc, rc, Math.PI, Math.PI * 3 / 2, false);
+          } else {
+            hp.moveTo(fx - hw, fy - hh);
+            hp.lineTo(fx + hw, fy - hh);
+            hp.lineTo(fx + hw, fy + hh);
+            hp.lineTo(fx - hw, fy + hh);
+          }
+          hp.closePath();
+          shape.holes.push(hp);
+        }
+      }
+      return new THREE.ShapeGeometry(shape, 24);
+    };
+
     // 可拾取高亮特征
     const registerPickable = (
       mesh: THREE.Object3D,
@@ -3070,7 +3119,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       const accent = isSelected ? '#2563eb' : isOpHighlight ? '#d97706' : null;
 
       if (feat.type === 'top_face') {
-        const topGeo = new THREE.PlaneGeometry(lx - 1, ly - 1);
+        const topGeo = makeFacePlateGeo(lx - 1, ly - 1);
         topGeo.rotateX(-Math.PI / 2);
         const topMat = new THREE.MeshBasicMaterial({
           color: accent || '#93c5fd',
@@ -3446,7 +3495,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
     for (const fd of faceDefs) {
       const isSel = selectedGeomIds.has(fd.ref.id);
-      const fGeo = new THREE.PlaneGeometry(fd.w, fd.h);
+      const fGeo = fd.ref.id === 'face_top' ? makeFacePlateGeo(fd.w, fd.h) : new THREE.PlaneGeometry(fd.w, fd.h);
       const fMat = new THREE.MeshBasicMaterial({
         color: isSel ? '#2563eb' : '#06b6d4',
         transparent: true,
@@ -3630,7 +3679,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           { key: 'right', label: '右内壁', w: Math.round(Math.max(2, feat.width - 0.6) * 100) / 100, pos: [px + hw - 0.08, -dep / 2, pz], rotY: -Math.PI / 2, normal: [-1, 0, 0] },
         ];
         for (const iw of innerWalls) {
-          const wRefId = `face_pocket_wall_${feat.id}_${iw.key}`;
+          const wRefId = `face_pocket_wall_${feat.id}`;  // 整圈侧壁：4 面共用同一个 geomRef（点击任意一面 = 选中整圈侧壁）
           const wSel = selectedGeomIds.has(wRefId);
           const wGeo = new THREE.PlaneGeometry(iw.w, Math.max(1, dep - 0.2));
           const wMesh = new THREE.Mesh(
@@ -3649,14 +3698,14 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             geomRef: {
               id: wRefId,
               kind: 'face',
-              label: `${feat.name} ${iw.label}`,
+              label: `${feat.name} 型腔整圈侧壁`,
               position: [feat.x, feat.y, -dep / 2],
               normal: iw.normal,
               size_hint: `壁宽 ${iw.w} × 深 ${dep}mm`,
               linked_feature_id: feat.id,
             } as SelectedGeomRef,
             pickPriority: 16,
-            hoverTitle: `型腔侧壁：${feat.name} ${iw.label}`,
+            hoverTitle: `型腔侧壁（整圈）：${feat.name} ${iw.label}`,
             hoverSubtitle: `壁宽 ${iw.w} × 深 ${dep}mm · 单击让 AI 改型腔尺寸或精修余量`,
           };
           pickablesOverlayRef.current.push(wMesh);
@@ -4028,7 +4077,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           { key: 'right', label: '顶口右边', a: [feat.x + hw, feat.y - hh + rIn], b: [feat.x + hw, feat.y + hh - rIn] },
         ];
         for (const pe of pkEdges) {
-          const eRefId = `edge_pocket_${feat.id}_${pe.key}`;
+          const eRefId = `edge_pocket_rim_${feat.id}`;  // 顶口整圈边：4 直边 + 4 圆角弧边共用一个 geomRef
           const eSel = selectedGeomIds.has(eRefId);
           const [ax, , az] = toThree(pe.a[0], pe.a[1], 0);
           const [bxp, , bzp] = toThree(pe.b[0], pe.b[1], 0);
@@ -4049,14 +4098,14 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             geomRef: {
               id: eRefId,
               kind: 'edge',
-              label: `${feat.name} ${pe.label}`,
+              label: `${feat.name} 顶口整圈边`,
               position: [(pe.a[0] + pe.b[0]) / 2, (pe.a[1] + pe.b[1]) / 2, 0],
               size_hint: `长 ${Math.round(slen * 10) / 10}mm · 当前倒角 C${feat.chamfer ?? 0}`,
               current_chamfer: feat.chamfer ?? 0,
               linked_feature_id: feat.id,
             } as SelectedGeomRef,
             pickPriority: 11,
-            hoverTitle: `型腔顶边：${feat.name} ${pe.label}`,
+            hoverTitle: `型腔顶边（整圈）：${feat.name} ${pe.label}`,
             hoverSubtitle: `当前倒角 C${feat.chamfer ?? 0} · 单击/多选可让 AI 倒斜角或修改`,
           };
           pickablesOverlayRef.current.push(eHit);
@@ -4083,7 +4132,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
               { key: 'br', label: '后右圆边', cx: feat.x + hw - rc, cy: feat.y + hh - rc, a0: 0 },
             ];
             for (const ad of arcDefs) {
-              const aRefId = `edge_slot_arc_${feat.id}_${ad.key}`;
+              const aRefId = `edge_pocket_rim_${feat.id}`;
               const aSel = selectedGeomIds.has(aRefId);
               const pts: THREE.Vector3[] = [];
               for (let i = 0; i <= 14; i++) {
@@ -4104,18 +4153,52 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                 geomRef: {
                   id: aRefId,
                   kind: 'edge',
-                  label: `${feat.name} ${ad.label}`,
+                  label: `${feat.name} 顶口整圈边`,
                   position: [ad.cx, ad.cy, 0],
                   size_hint: `圆角弧边 R${rc} · 当前倒角 C${feat.chamfer ?? 0}`,
                   current_chamfer: feat.chamfer ?? 0,
                   linked_feature_id: feat.id,
                 } as SelectedGeomRef,
                 pickPriority: 11,
-                hoverTitle: `型腔顶边：${feat.name} ${ad.label}`,
+                hoverTitle: `型腔顶边（整圈）：${feat.name} ${ad.label}`,
                 hoverSubtitle: `圆角 R${rc} · 单击/多选可让 AI 倒斜角或修改`,
               };
               pickablesOverlayRef.current.push(arcMesh);
               group.add(arcMesh);
+            }
+          }
+
+          // 槽两端半圆内壁：也归入同一个「型腔整圈侧壁」geomRef → 整圈侧壁连成一体、点击任何一处=选中整圈
+          if (rc > 0.15) {
+            const wArcRef = `face_pocket_wall_${feat.id}`;
+            const wArcSel = selectedGeomIds.has(wArcRef);
+            for (const ea of [0, Math.PI]) {
+              const [eax, , eaz] = toThree(feat.x + (ea === 0 ? hw - rc : -(hw - rc)), feat.y, 0);
+              const arcWallGeo = new THREE.CylinderGeometry(rc - 0.06, rc - 0.06, Math.max(1, dep - 0.2), 20, 1, true, ea, Math.PI);
+              const arcWallMesh = new THREE.Mesh(arcWallGeo, new THREE.MeshBasicMaterial({
+                color: wArcSel ? '#2563eb' : '#06b6d4',
+                transparent: true,
+                opacity: wArcSel ? 0.42 : pickFilter === 'face' ? 0.08 : 0.002,
+                side: THREE.DoubleSide,
+                depthWrite: false,
+              }));
+              arcWallMesh.position.set(eax, -dep / 2, eaz);
+              arcWallMesh.userData = {
+                geomRef: {
+                  id: wArcRef,
+                  kind: 'face',
+                  label: `${feat.name} 型腔整圈侧壁`,
+                  position: [feat.x, feat.y, -dep / 2],
+                  normal: [0, 0, 1],
+                  size_hint: `弧壁 R${rc} × 深 ${dep}mm`,
+                  linked_feature_id: feat.id,
+                } as SelectedGeomRef,
+                pickPriority: 16,
+                hoverTitle: `型腔侧壁（整圈）：${feat.name} 圆弧端壁`,
+                hoverSubtitle: `弧壁 R${rc} × 深 ${dep}mm · 单击选中整圈侧壁`,
+              };
+              pickablesOverlayRef.current.push(arcWallMesh);
+              group.add(arcWallMesh);
             }
           }
         }
