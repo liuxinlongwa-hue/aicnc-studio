@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.9.105 — 2026-12-19
+
+### 统一几何内核第一步：_clip_poly_rect 改用 Shapely
+- 手写 Sutherland-Hodgman → shapely Polygon.intersection(工件矩形)（后端已有 2.2.0）
+
 ## v0.9.104 — 2026-12-19
 
 ### sketch_clipped 超边特征：刀路不再走完整圆，裁到工件边界

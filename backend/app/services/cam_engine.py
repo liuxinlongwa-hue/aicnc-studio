@@ -3273,18 +3273,15 @@ def build_skipped_warning_paths(part: PartModel, operations: list[OperationPlan]
 
 
 def _clip_poly_rect(points: list, lx: float, ly: float) -> list:
-    """Sutherland-Hodgman：把 polygon 裁到 [0,lx]×[0,ly]（sketch_clipped 特征用）。"""
-    poly = [[float(p[0]), float(p[1])] for p in points]
-    for nx, ny, c in ((1.0, 0.0, lx), (-1.0, 0.0, 0.0), (0.0, 1.0, ly), (0.0, -1.0, 0.0)):
-        inp, poly = poly, []
-        for i in range(len(inp)):
-            a = inp[i]; b = inp[(i + 1) % len(inp)]
-            da = nx * a[0] + ny * a[1] - c; db = nx * b[0] + ny * b[1] - c
-            if da <= 0: poly.append(a)
-            if (da < 0 < db) or (da > 0 > db):
-                t = da / (da - db)
-                poly.append([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t])
-    return poly
+    """用 Shapely 把 polygon 裁到工件矩形 [0,lx]×[0,ly]（统一几何内核第一步）。"""
+    try:
+        from shapely.geometry import Polygon as _SP, box as _sbox
+        g = _SP([(float(p[0]), float(p[1])) for p in points]).intersection(_sbox(0.0, 0.0, lx, ly))
+        if g.geom_type == "Polygon" and not g.is_empty:
+            return [[float(x), float(y)] for x, y in list(g.exterior.coords)[:-1]]
+        return []
+    except Exception:
+        return points
 
 
 def generate_operations_and_toolpaths(
