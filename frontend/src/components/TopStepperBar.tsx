@@ -1,3 +1,4 @@
+import appPkg from '../../package.json';
 import React, { useRef } from 'react';
 import {
   Bot,
@@ -111,6 +112,7 @@ export const TopStepperBar: React.FC<TopStepperBarProps> = React.memo(({
           <span className="text-[13px] font-semibold text-white tracking-tight hidden xl:inline">
             智铣工坊
           </span>
+          <span className="text-[9.5px] text-slate-500 font-mono hidden xl:inline" title="前端构建版本（硬刷新后应变化）">v{appPkg.version}</span>
         </div>
 
         <div className="h-4 w-px bg-[#2f3540]" />
