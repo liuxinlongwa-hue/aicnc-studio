@@ -35,6 +35,7 @@ import { RichTooltip } from './RichTooltip';
 import { ContextMenu, type ContextMenuState } from './ContextMenu';
 import { buildRealisticToolAssembly, disposeObject3D } from '../utils/tool3d';
 import { StockSimulator, type DeviationAuditResult } from '../utils/materialRemoval';
+import { reconcileThroughFeatures, type SimReconcileResult } from '../utils/simReconcile';
 import { useSimProgress } from '../utils/simClock';
 import { SimSpeedSelect } from './SimSpeedSelect';
 import {
@@ -573,6 +574,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const [simPathMode, setSimPathMode] = useState<'tail' | 'remaining' | 'all' | 'hidden'>('tail');
   const [simAuditMode, setSimAuditMode] = useState(false);
   const [simAuditResult, setSimAuditResult] = useState<DeviationAuditResult | null>(null);
+  const [simReconcile, setSimReconcile] = useState<SimReconcileResult | null>(null);
   const [showKernelMesh, setShowKernelMesh] = useState(false);
   const [aiFxLabel, setAiFxLabel] = useState<string | null>(null);
   const aiFxTimerRef = useRef<number | null>(null);
@@ -4109,6 +4111,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     const [ox, oy] = getOriginOffset(part);
     const simulator = new StockSimulator(part, { ox, oy });
     stockSimRef.current = simulator;
+    setSimReconcile(null);
 
     const mat = new THREE.MeshStandardMaterial({
       vertexColors: true,
@@ -4606,6 +4609,17 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
     if (useDexelStock && stockSimRef.current) {
       stockSimRef.current.syncToCursor(toolpathSegments, segIdx, simCursor.frac, toolByNumber);
+      const _atEnd = segIdx >= toolpathSegments.length - 1 && simCursor.frac >= 0.999;
+      if (_atEnd) {
+        const _s: any = stockSimRef.current;
+        const [_rox, _roy] = getOriginOffset(part);
+        const rec = reconcileThroughFeatures(part, {
+          zTop: _s.zTop, cols: _s.cols, rows: _s.rows, xMin: _s.xMin, yMin: _s.yMin, dx: _s.dx, dy: _s.dy, zPunch: _s.zPunch,
+        }, _rox, _roy);
+        setSimReconcile((prev) => (prev && prev.message === rec.message ? prev : rec));
+      } else {
+        setSimReconcile((prev) => (prev ? null : prev));
+      }
       if (simAuditMode) {
         setSimAuditResult(stockSimRef.current.applyDeviationHeatmap(part, true));
       }
@@ -5306,6 +5320,17 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
               过切 {simAuditResult.overcutCount > 0 ? `最大-${simAuditResult.maxOvercutMm}mm` : '0 处'}
             </span>
           </span>
+        </div>
+      )}
+
+      {/* 仿真 100% 对账浮条：模型 vs 仿真结果 */}
+      {isSimMode && simReconcile && (
+        <div className={`absolute top-12 left-1/2 -translate-x-1/2 z-20 px-3 py-1.5 rounded-lg shadow-lg border text-[11px] font-medium pointer-events-none ${
+          simReconcile.ok
+            ? 'bg-emerald-50/95 border-emerald-300 text-emerald-900'
+            : 'bg-amber-50/95 border-amber-400 text-amber-950'
+        }`}>
+          {simReconcile.message}
         </div>
       )}
 

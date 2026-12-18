@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.9.46 — 2026-12-18
+
+### 所见即所得：仿真 100% 自动对账
+- 新增 `frontend/src/utils/simReconcile.ts`：把模型里所有「通」的孔/槽/型腔逐个采样（孔：中心 + 8 个 0.55r 环点；槽/腔：中心 + 四向），
+  检查仿真实测 zTop 是否都 ≤ zPunch → 有一个没打穿就点名报出
+- Viewport3D 在仿真到 100% 时自动对账：
+  - ✅ 仿真对账通过：6 个通孔/通槽都已打穿，与 3D 模型一致
+  - ⚠ 仿真对账：中心孔 Ø22 没打穿（3/9 采样点，最高 z=…) → 直接指名道姓
+  - 进度没到 100% / 重建毛坯 → 对账浮条自动消失
+- 新增 simReconcile.test.ts（通过 / 没打穿）
+
+### through 归一：标了「通」就一定按板厚切穿
+- cam_engine：`through=true` 时 z_bottom 取 max(depth, thickness_z)+1.2（之前直接用 depth+1.2）
+  —— 改过板厚/直径后 depth 还是旧值时 hole 只会切半截（through 说是通的却没透）
+- peck_drill 的 drill_depth 同步归一
+- 新增 test_through_depth_semantics.py；后端 136 测试 / 前端 57 测试通过
+
 ## v0.9.45 — 2026-12-18
 
 ### 多层 dexel · 倒扣体检（第一步）

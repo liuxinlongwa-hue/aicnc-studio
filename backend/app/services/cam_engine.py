@@ -1130,7 +1130,13 @@ def _build_operation_toolpath(
     segs: list[ToolpathSegment] = []
     safe_z = op.safe_z
     z_top = part.stock_top_allowance if feature.type == "top_face" else 0.0
-    z_bottom = 0.0 if feature.type == "top_face" else -(feature.depth + (1.2 if feature.through else 0.0))
+    if feature.type == "top_face":
+        z_bottom = 0.0
+    elif feature.through:
+        # through 归一：既然标了「通」，深度就按板厚算（改过板厚/直径后 depth 还是旧值也不会切一半）
+        z_bottom = -(max(feature.depth or 0.0, part.thickness_z) + 1.2)
+    else:
+        z_bottom = -(feature.depth or 0.0)
     d = max(op.tool_diameter, 1.0)
     r = d / 2.0
     ap = max(op.step_down, 0.2)
@@ -3646,7 +3652,7 @@ def generate_operations_and_toolpaths(
 
         drill_mode, peck_q = "", 0.0
         if is_drill:
-            drill_depth = (feat.depth or 0.0) + (1.2 if feat.through else 0.0)
+            drill_depth = (max(feat.depth or 0.0, part.thickness_z) if feat.through else (feat.depth or 0.0)) + (1.2 if feat.through else 0.0)
             drill_mode, peck_q = _drill_cycle(tool.diameter, drill_depth, material.id)
         if cool_notes:
             msgs = list(msgs) + cool_notes
