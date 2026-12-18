@@ -314,6 +314,7 @@ export interface GlobalCutParams {
   step_down?: number | null;
   step_over?: number | null;
   through_allowance?: number | null;
+  slot_overshoot_mm?: number | null;
   corner_decel_pct?: number | null;
   coolant?: boolean | null;
 }

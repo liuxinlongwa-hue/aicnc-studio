@@ -375,6 +375,8 @@ class GlobalCutParams(BaseModel):
     step_over: Optional[float] = None
     # 通孔/通槽穿通余量：板底以下再多切多少 mm（None → 0 = 板厚多少切多少；建议 0.2~0.5 保证破边）
     through_allowance: Optional[float] = None
+    # 贯通槽（span_axis=x/y）两端的端部越界：None → 默认刀半径（标准做法：刀具中心越界半个刀径）
+    slot_overshoot_mm: Optional[float] = None
     corner_decel_pct: Optional[int] = None
     coolant: Optional[bool] = None
 

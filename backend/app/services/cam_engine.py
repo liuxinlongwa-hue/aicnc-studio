@@ -1589,7 +1589,7 @@ def _build_operation_toolpath(
         if math.hypot(fx - start_xy[0], fy - start_xy[1]) > 0.1:
             add_seg("rapid", (start_xy[0], start_xy[1], safe_z), (fx, fy, safe_z))
         add_seg("rapid", (fx, fy, safe_z), (fx, fy, rapid_approach_z))
-        add_seg("plunge", (fx, fy, rapid_approach_z), (fx, fy, ramp_start_z), feed=max(op.feed_z * 2, 240))
+        add_seg("plunge", (fx, fy, rapid_approach_z), (fx, fy, ramp_start_z), feed=op.feed_z)
 
         # 大孔防中心残料孤岛：当孔径 > 1.85 × 刀具直径（例如 Ø30 大孔配 Ø10 立铣刀）时，
         # 自动采用【分层中心螺旋下刀 + 同心圆由内向外逐圈扩铣】，彻底清空孔心圆柱残料！
@@ -1856,7 +1856,8 @@ def _build_operation_toolpath(
                 _dx, _dy = _pe[0] - _ps[0], _pe[1] - _ps[1]
                 _plen = math.hypot(_dx, _dy)
                 if _plen > 1e-6:
-                    _over = max(3.0, d / 2.0 + 2.0) if op.overshoot_mm is None else max(0.0, min(50.0, op.overshoot_mm))
+                    # 标准做法：贯通槽端部越界 = 刀半径（刀具中心走过端面，刀刃刚好清到端）
+                    _over = d / 2.0 if op.overshoot_mm is None else max(0.0, min(50.0, op.overshoot_mm))
                     _ux, _uy = _dx / _plen, _dy / _plen
                     raw_curve = (
                         [(_ps[0] - _ux * _over, _ps[1] - _uy * _over)]
@@ -3811,7 +3812,7 @@ def generate_operations_and_toolpaths(
             safe_z=effective_safe_z,
             coolant=coolant,
             coolant_mode=eff_coolant_mode,  # type: ignore[arg-type]
-            overshoot_mm=(ov.overshoot_mm if ov and ov.overshoot_mm is not None else None),
+            overshoot_mm=(ov.overshoot_mm if ov and ov.overshoot_mm is not None else (global_cut.slot_overshoot_mm if global_cut is not None and global_cut.slot_overshoot_mm is not None else None)),
             load_percent=load_pct,
             vc_m_min=vc_val,
             fz_mm=fz_val,

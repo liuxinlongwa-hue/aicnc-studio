@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.59 — 2026-12-18
+
+### 对照其他 CAM 标准，修正两处硬编码默认
+- 贯通槽端部越界：旧 `max(3.0, d/2+2.0)` 拍脑袋 → **标准 = 刀半径 d/2**（刀具中心过端面，刃口刚好扫清端部）
+  - 新增 `GlobalCutParams.slot_overshoot_mm`（全局工艺参数·高级「贯通槽端部越界」），不填=刀半径
+- 空程下刀进给 `max(feed_z*2, 240)` → `feed_z`
+- 研究参照：Fusion 360「Drill Tip Through Bottom」/ Bottom Height Offset；钻头厂商通孔钻深 20–30%×D；常规开粗 stepover 40–60%×D
+
 ## v0.9.58 — 2026-12-18
 
 ### 审计第一批：把「被静默钳大的步距」改回按用户/系统算出的真实值
