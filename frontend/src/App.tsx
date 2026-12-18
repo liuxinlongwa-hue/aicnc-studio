@@ -616,6 +616,36 @@ export default function App() {
     applyCopyResult(buildDuplicateCopies(src, cur), '复制一份');
   }, [selectedFeatureIds, applyCopyResult]);
 
+  const handleSetThreadSpec = useCallback(
+    (spec: string | null) => {
+      const cur = partRef.current;
+      if (!cur) return;
+      const THREAD_DRILL: Record<string, number> = { M3: 2.5, M4: 3.3, M5: 4.2, M6: 5.0, M8: 6.8, M10: 8.5, M12: 10.2 };
+      const holeIds = new Set(
+        cur.features.filter((f) => f.type === 'hole' && selectedFeatureIds.includes(f.id)).map((f) => f.id),
+      );
+      if (holeIds.size === 0) {
+        showGlobalToast('请先选中要设置螺纹的孔特征');
+        return;
+      }
+      const next = {
+        ...cur,
+        features: cur.features.map((f) => {
+          if (!holeIds.has(f.id)) return f;
+          if (!spec) return { ...f, thread_spec: null };
+          return { ...f, thread_spec: spec, diameter: THREAD_DRILL[spec] ?? f.diameter };
+        }),
+      };
+      updatePartWithHistory(next, spec ? `设 ${spec} 螺纹（底孔 Ø${THREAD_DRILL[spec]}）` : '取消孔螺纹');
+      showGlobalToast(
+        spec
+          ? `已设 ${spec} 螺纹：底孔 Ø${THREAD_DRILL[spec]}，Step3 会自动加一道攻丝/螺纹铣工序`
+          : '已取消螺纹',
+      );
+    },
+    [selectedFeatureIds, updatePartWithHistory, showGlobalToast],
+  );
+
   const handleOpenSketchOnPlane = useCallback((plane: SketchPlaneContext | null) => {
     setActiveSketchPlane(plane);
     setSelectedFeatureIds([]);
@@ -2047,6 +2077,7 @@ export default function App() {
               onArrayFeatures={handleArraySelected}
               onMirrorFeatures={handleMirrorSelected}
               onDuplicateFeatures={handleDuplicateSelected}
+              onSetThreadSpec={handleSetThreadSpec}
               onReviewOrModify={handleReviewOrModify}
               reviewResult={aiReviewResult}
               applied={aiReviewApplied}

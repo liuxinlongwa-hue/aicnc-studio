@@ -28,6 +28,7 @@ interface SelectionAIBarProps {
   onArrayFeatures?: (opts: { axis: 'x' | 'y'; count: number; spacing: number }) => void;
   onMirrorFeatures?: (axis: 'x' | 'y') => void;
   onDuplicateFeatures?: () => void;
+  onSetThreadSpec?: (spec: string | null) => void;
   onReviewOrModify: (prompt: string, mode: 'review' | 'modify') => Promise<void>;
   reviewResult: FeatureReviewResponse | null;
   applied?: boolean;
@@ -81,6 +82,7 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
   onArrayFeatures,
   onMirrorFeatures,
   onDuplicateFeatures,
+  onSetThreadSpec,
   onReviewOrModify,
   reviewResult,
   applied = false,
@@ -302,7 +304,7 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
           ))}
         </div>
 
-        {(onArrayFeatures || onMirrorFeatures || onDuplicateFeatures) &&
+        {(onArrayFeatures || onMirrorFeatures || onDuplicateFeatures || onSetThreadSpec) &&
           selectedFeatures.some((f) => f.type !== 'top_face') && (
             <div className="rounded-md border border-slate-200 bg-slate-50/70 px-2 py-1.5 space-y-1.5">
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -403,6 +405,27 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
                     生成阵列
                   </button>
                   <span className="text-[10px] text-slate-400">（数量含原特征）</span>
+                </div>
+              )}
+              {hasHole && onSetThreadSpec && (
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+                  <span className="text-[10.5px] text-slate-500 font-medium">螺纹（选中孔）：</span>
+                  <select
+                    aria-label="孔螺纹规格"
+                    value={selectedFeatures.find((f) => f.type === 'hole' && f.thread_spec)?.thread_spec || ''}
+                    onChange={(e) => onSetThreadSpec(e.target.value || null)}
+                    className="h-6 rounded border border-slate-300 bg-white text-[10.5px] px-1 text-slate-700"
+                  >
+                    <option value="">无螺纹</option>
+                    <option value="M3">M3（底孔 Ø2.5）</option>
+                    <option value="M4">M4（底孔 Ø3.3）</option>
+                    <option value="M5">M5（底孔 Ø4.2）</option>
+                    <option value="M6">M6（底孔 Ø5.0）</option>
+                    <option value="M8">M8（底孔 Ø6.8）</option>
+                    <option value="M10">M10（底孔 Ø8.5）</option>
+                    <option value="M12">M12（底孔 Ø10.2）</option>
+                  </select>
+                  <span className="text-[10px] text-slate-400">设完 Step3 自动生成攻丝/螺纹铣工序（会同步改底孔直径）</span>
                 </div>
               )}
             </div>
