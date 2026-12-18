@@ -47,6 +47,19 @@ class TestSolidKernel(unittest.TestCase):
         expect = 100 * 50 * 20 - 5 * (30 * 20 - (4 - math.pi) * 16)
         self.assertAlmostEqual(st['volume_mm3'], expect, delta=expect * 0.002)
         self.assertTrue(st['valid'])
+    def test_loft_add_valid_and_changes_volume(self) -> None:
+        secs = [[[20, 20], [50, 20], [50, 40], [20, 40]], [[25, 25], [45, 25], [45, 35], [25, 35]]]
+        feat = {'id': 'lf1', 'name': '放样凸台', 'type': 'loft', 'x': 35, 'y': 30, 'depth': 0,
+                'through': False, 'corner_radius': 0, 'hole_strategy': 'auto', 'enabled': True,
+                'loft_op': 'add', 'loft_height': 10, 'loft_sections': secs}
+        st = sk.solid_stats(_box_part([feat]))
+        self.assertTrue(st['available'])
+        self.assertTrue(st['valid'])
+        self.assertGreater(st['volume_mm3'], 100000.0)
+        feat_cut = dict(feat, id='lf2', loft_op='cut')
+        st2 = sk.solid_stats(_box_part([feat_cut]))
+        self.assertTrue(st2['valid'])
+        self.assertLess(st2['volume_mm3'], 100000.0)
     def test_sweep_add_valid_and_changes_volume(self) -> None:
         feat = {'id': 'swp1', 'name': '扫掠凸台', 'type': 'sweep', 'x': 45, 'y': 25, 'depth': 0,
                 'through': False, 'corner_radius': 0, 'hole_strategy': 'auto', 'enabled': True,

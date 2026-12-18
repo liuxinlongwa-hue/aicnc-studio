@@ -159,6 +159,39 @@ def build_solid(part: PartModel):
                 ax = gp_Ax2(gp_Pnt(f.x, f.y, -dep), gp_Dir(0.0, 0.0, 1.0))
                 cyl = BRepPrimAPI_MakeCylinder(ax, f.diameter / 2.0, dep + 1.0).Shape()
                 solid = BRepAlgoAPI_Cut(solid, cyl).Shape()
+            elif f.type == "loft" and f.loft_sections and len(f.loft_sections) >= 2:
+                # 放样特征：多个闭合轮廓按 loft_height 等间距上下排布，BRepOffsetAPI_ThruSections 做放样实体
+                try:
+                    from OCP.BRepOffsetAPI import BRepOffsetAPI_ThruSections
+
+                    _lsecs = f.loft_sections
+                    _lh = float(f.loft_height or 10.0)
+                    _ln = len(_lsecs)
+                    _lts = BRepOffsetAPI_ThruSections(True, False, 1e-3)
+                    _ldir = 1.0 if f.loft_op != "cut" else -1.0
+                    for _li, _lpoly in enumerate(_lsecs):
+                        _lz = _ldir * _lh * (_li / max(1, _ln - 1))
+                        _lpts = [(float(q[0]), float(q[1])) for q in _lpoly]
+                        # 统一按逆时针（正面积）方向，避免各截面绕向相反导致放样失败
+                        _la = 0.0
+                        for _lk in range(len(_lpts)):
+                            _la += _lpts[_lk][0] * _lpts[(_lk + 1) % len(_lpts)][1] - _lpts[(_lk + 1) % len(_lpts)][0] * _lpts[_lk][1]
+                        if _la < 0:
+                            _lpts = list(reversed(_lpts))
+                        _lmp = BRepBuilderAPI_MakePolygon()
+                        for _lx, _ly in _lpts:
+                            _lmp.Add(gp_Pnt(_lx, _ly, _lz))
+                        _lmp.Close()
+                        _lts.AddWire(_lmp.Wire())
+                    _lts.Build()
+                    if _lts.IsDone():
+                        _lshape = _lts.Shape()
+                        if f.loft_op == "cut":
+                            solid = BRepAlgoAPI_Cut(solid, _lshape).Shape()
+                        else:
+                            solid = BRepAlgoAPI_Fuse(solid, _lshape).Shape()
+                except Exception:
+                    pass
             elif f.type == "sweep" and f.sweep_path and len(f.sweep_path) >= 2 and f.sweep_diameter:
                 # 扫掠圆管：沿路径逐段造圆柱 + 节点补球（capsule 拼法）；OCC MakePipeShell 在折角/直线时易产生无效实体
                 try:

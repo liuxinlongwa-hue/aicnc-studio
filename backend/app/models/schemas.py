@@ -21,6 +21,7 @@ FeatureType = Literal[
     "shell",
     "revolve",
     "sweep",
+    "loft",
 ]
 SketchEntityKind = Literal["centerline", "line", "arc", "rect", "circle", "slot", "polygon"]
 HoleStrategy = Literal["auto", "peck_drill", "helical_bore"]
@@ -94,6 +95,10 @@ class FeatureItem(BaseModel):
     sweep_op: Optional[Literal["add", "cut"]] = None
     sweep_diameter: Optional[float] = None
     sweep_path: list[list[float]] = Field(default_factory=list)
+    # 放样特征（loft）：多个闭合轮廓 loft_sections 按 loft_height 上下渐变（add 并 / cut 差）
+    loft_op: Optional[Literal["add", "cut"]] = None
+    loft_height: Optional[float] = None
+    loft_sections: list[list[list[float]]] = Field(default_factory=list)
     # 降低接刀纹工艺开关：全刃侧铣精修 + 圆弧切入切出 + 弹簧光刀
     anti_witness_mark: bool = True
     spring_pass: bool = False

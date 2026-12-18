@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.9.40 — 2026-12-18
+
+### 第 3 步收尾：3D 放样特征（Loft）
+- 新增 FeatureType `loft`（loft_op add/cut、loft_height、loft_sections 多截面点列）
+- 草图里多选 2 个闭合轮廓 → 多选面板出现「放样（Loft）· 两个闭合轮廓渐变」→ 填放样高度 → 放样切除 / 放样凸台
+- solid_kernel：BRepOffsetAPI_ThruSections 放样多截面（截面统一逆时针绕向）→ Fuse / Cut
+  - 凸台向上（z=0 → +h）、切除向下（z=0 → -h）
+- cam_engine：loft 为建模特征，过滤掉不生成 3 轴工序
+- 实测：矩形 + 圆两截面 → 放样凸台 高10 → f_loft_20035；内核 valid，体积 89005.67 → 91187.46
+- 后端 127 测试通过
+
 ## v0.9.39 — 2026-12-18
 
 ### 第 3 步续：3D 扫掠特征（Sweep 圆管）

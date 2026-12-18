@@ -16,7 +16,8 @@ export type FeatureType =
   | 'surface_rough'
   | 'shell'
   | 'revolve'
-  | 'sweep';
+  | 'sweep'
+  | 'loft';
 export type SketchEntityKind = 'centerline' | 'line' | 'arc' | 'rect' | 'circle' | 'slot' | 'polygon';
 export type HoleStrategy = 'auto' | 'peck_drill' | 'helical_bore';
 export type CutDirection = 'auto' | 'climb' | 'conventional';
@@ -75,6 +76,9 @@ export interface FeatureItem {
   sweep_op?: 'add' | 'cut' | null;
   sweep_diameter?: number | null;
   sweep_path?: number[][] | null;
+  loft_op?: 'add' | 'cut' | null;
+  loft_height?: number | null;
+  loft_sections?: number[][][] | null;
   anti_witness_mark?: boolean;
   spring_pass?: boolean;
   use_cutter_comp?: boolean;

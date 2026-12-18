@@ -243,6 +243,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
   const [extrudeDepth, setExtrudeDepth] = useState<number>(8);
   const [revolveAxisX, setRevolveAxisX] = useState<number>(() => Math.round(part.length_x / 2));
   const [sweepDiameter, setSweepDiameter] = useState<number>(8);
+  const [loftHeight, setLoftHeight] = useState<number>(10);
   const [extrudeThrough, setExtrudeThrough] = useState<boolean>(false);
   const [extrudeBossHeight, setExtrudeBossHeight] = useState<number>(5);
   const [extrudeBodyThickness, setExtrudeBodyThickness] = useState<number>(() => part.thickness_z || 20);
@@ -1445,6 +1446,64 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
     }
   };
 
+
+  // 闭合轮廓 → 点列（圆/矩形/多边形；供放样等用）
+  const closedEntityPoints = (ent: SketchEntity): number[][] | null => {
+    if (ent.kind === 'polygon' && ent.points && ent.points.length >= 3) return ent.points.map((q) => [q[0], q[1]]);
+    if (ent.kind === 'rect' && ent.cx != null && ent.cy != null && ent.width && ent.height)
+      return rectToPolygonPoints(ent.cx, ent.cy, ent.width, ent.height);
+    if (ent.kind === 'circle' && ent.cx != null && ent.cy != null && ent.diameter) {
+      const rr = ent.diameter / 2;
+      return Array.from({ length: 48 }, (_, i) => {
+        const a = (2 * Math.PI * i) / 48;
+        return [ent.cx! + rr * Math.cos(a), ent.cy! + rr * Math.sin(a)];
+      });
+    }
+    return null;
+  };
+
+  // 放样（Loft）：多选 2 个闭合轮廓 → 上下渐变放样实体（凸台向上 / 切除向下）
+  const handleLoftSelected = (mode: 'add' | 'cut') => {
+    const ents = selectedExtrudable.slice(0, 2);
+    if (ents.length !== 2) {
+      showToast('请先用「多选」选中 2 个闭合轮廓再放样');
+      return;
+    }
+    const pa = closedEntityPoints(ents[0]);
+    const pb = closedEntityPoints(ents[1]);
+    if (!pa || !pb) {
+      showToast('放样需要两个闭合轮廓（圆 / 矩形 / 多边形）');
+      return;
+    }
+    const h = Math.max(1, Math.min(part.thickness_z * 2, Number(loftHeight) || 10));
+    const allx = [...pa, ...pb].map((q) => q[0]);
+    const ally = [...pa, ...pb].map((q) => q[1]);
+    const feat: FeatureItem = {
+      id: `f_loft_${Date.now().toString().slice(-5)}`,
+      name: `放样${mode === 'add' ? '凸台' : '切除'} 高${h}`,
+      type: 'loft',
+      x: round2((Math.min(...allx) + Math.max(...allx)) / 2),
+      y: round2((Math.min(...ally) + Math.max(...ally)) / 2),
+      depth: 0,
+      through: false,
+      corner_radius: 0,
+      hole_strategy: 'auto',
+      wall_finish_allowance: 0,
+      floor_finish_allowance: 0,
+      chamfer: 0,
+      enabled: true,
+      loft_op: mode,
+      loft_height: h,
+      loft_sections: [
+        pa.map((q) => [round2(q[0]), round2(q[1])]),
+        pb.map((q) => [round2(q[0]), round2(q[1])]),
+      ],
+      notes: '两个草图闭合轮廓放样（建模特征，3 轴刀路不生成）',
+    };
+    onChangePart({ ...part, has_body: true, features: [...part.features, feat] });
+    showToast(`已生成放样${mode === 'add' ? '凸台' : '切除'} 高${h}`);
+    if (autoExitOnExtrude) onExitSketch();
+  };
   const handleDuplicateEntity = (ent: SketchEntity) => {
     const nid = `sk_dup_${Date.now().toString().slice(-5)}`;
     const copy: SketchEntity = {
@@ -4107,6 +4166,40 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                   </button>
                   )}
                 </div>
+              </div>
+            )}
+            {selectedExtrudable.length === 2 && (
+              <div className="pt-1.5 border-t border-slate-200 space-y-1">
+                <div className="text-[10.5px] font-semibold text-slate-700">放样（Loft）· 两个闭合轮廓渐变</div>
+                <div className="flex items-center gap-1 text-[10.5px] text-slate-600">
+                  <span>放样高度</span>
+                  <input
+                    type="number"
+                    step={0.5}
+                    min={1}
+                    value={loftHeight}
+                    onChange={(e) => setLoftHeight(Number(e.target.value) || 10)}
+                    className="w-16 h-6 px-1.5 rounded border border-slate-300 num-mono text-[11px]"
+                  />
+                  <span>mm（凸台向上 / 切除向下）</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleLoftSelected('cut')}
+                    className="h-7 rounded bg-[#0f766e] hover:bg-[#115e59] text-white text-[11px] font-medium"
+                  >
+                    放样切除
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleLoftSelected('add')}
+                    className="h-7 rounded bg-[#b45309] hover:bg-[#92400e] text-white text-[11px] font-medium"
+                  >
+                    放样凸台
+                  </button>
+                </div>
+                <div className="text-[10px] text-slate-400">先选的轮廓在 z=0，后选的在上/下方 h 处</div>
               </div>
             )}
           </div>
