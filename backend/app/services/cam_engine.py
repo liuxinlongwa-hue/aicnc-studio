@@ -1154,8 +1154,9 @@ def _build_operation_toolpath(
         z_bottom = -(feature.depth or 0.0)
     d = max(op.tool_diameter, 1.0)
     r = d / 2.0
-    ap = max(op.step_down, 0.2)
-    ae = max(op.step_over, 0.3)
+    # 尊重用户/系统算出的真实值：旧版把 ap/ae 悄悄钳到 0.2/0.3（用户设 0.1 也被改大）
+    ap = max(op.step_down, 0.01)
+    ae = max(op.step_over, 0.01)
     is_climb = op.cut_direction_used != "conventional"
     is_m03 = op.spindle_direction == "M03"
     # 物理顺逆铣 × 主轴正反转（M03 右旋 vs M04 左旋）精确走刀旋向映射：
@@ -1577,7 +1578,7 @@ def _build_operation_toolpath(
     if op.op_type == "helical_bore":
         hole_d = feature.diameter or 12.0
         max_r = max(0.3, (hole_d - d) / 2.0)
-        pitch = max(0.35, min(ap, 1.2))
+        pitch = max(0.01, ap)
         total_depth = abs(z_bottom)
         # 紧贴材料顶面 +0.3mm 起旋（不再从 Z+2.0mm 高空慢转 5~6 圈空气！）
         has_top_face_op = any(f.enabled and f.type == "top_face" and f.depth > 0.05 for f in part.features)
@@ -1596,7 +1597,7 @@ def _build_operation_toolpath(
             _zs = _depth_layer_zs(z_bottom, ap)   # 统一 Z 分层：最后一层一定 = z_bottom
             layers = len(_zs)
             inner_r = min(max_r, max(0.4, d * 0.38))
-            radial_step = max(0.5, min(ae, d * 0.55))
+            radial_step = max(0.05, min(ae, d * 0.55))
             radii: list[float] = []
             cur_r = inner_r
             while cur_r < max_r - 0.05:
@@ -1686,7 +1687,7 @@ def _build_operation_toolpath(
         x_start = fx - (slot_len - d) / 2.0 + troch_r
         x_end = fx + (slot_len - d) / 2.0 - troch_r
         layers = max(1, math.ceil(abs(z_bottom) / ap))
-        step_advance = max(0.4, min(ae, 1.2))
+        step_advance = max(0.05, min(ae, 1.2))
         loops = max(3, int(math.ceil(max(1.0, x_end - x_start) / step_advance)))
 
         add_seg("rapid", (x_start, fy, safe_z), (x_start, fy, 2.0))
@@ -1912,7 +1913,7 @@ def _build_operation_toolpath(
                 if side_off >= 0.12:
                     # 槽宽 > 刀径：只在中心线 + 两侧壁各走一刀会在槽中间留两道未削带（实机仿真会看到）。
                     # 必须按步距在整槽宽度上排满平行偏置交线（含 ±side_off 壁），蛇形往返逐条扫过去。
-                    cover_step = max(0.2, min(ae, d * 0.80))
+                    cover_step = max(0.02, min(ae, d * 0.80))
                     n_pass = max(1, int(math.ceil((2.0 * side_off) / cover_step)))
                     off_seq = [-side_off + (2.0 * side_off) * i / n_pass for i in range(n_pass + 1)]
                     off_seq = [o for o in off_seq if abs(o) > max(0.05, d * 0.10)]  # 中心线已走
@@ -3759,7 +3760,7 @@ def generate_operations_and_toolpaths(
                 "straight": f"浅孔一次钻到底（深径比 ≤ {_drill_straight_limit(material.id):g}），不啄钻省时间{sp_txt}",
                 "chipbreak": f"中深孔 G73 高速啄钻：每啄 {peck_q:.1f}mm 小退刀断屑{sp_txt}",
             }.get(drill_mode, f"深孔 G83 啄钻：每啄 {peck_q:.1f}mm 全退刀到孔口排屑，防缠屑断钻{sp_txt}"),
-            "helical_bore": f"原生 G03/G02 螺旋进刀（每圈 {min(step_down, 1.2):.2f}mm）+ 孔底整圆精修{sp_txt}",
+            "helical_bore": f"原生 G03/G02 螺旋进刀（每圈 {step_down:.2f}mm）+ 孔底整圆精修{sp_txt}",
             "pocket_adaptive": (
                 f"{dir_cn}【自适应摆线开粗】小切宽摆线环 + 螺旋下刀 + 留余量 {feat.wall_finish_allowance}mm{wm_txt}{corner_txt}{comp_txt}{sp_txt}"
                 if getattr(feat, "pocket_strategy", "ring") == "adaptive"

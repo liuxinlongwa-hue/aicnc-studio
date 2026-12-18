@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.9.58 — 2026-12-18
+
+### 审计第一批：把「被静默钳大的步距」改回按用户/系统算出的真实值
+- cam_engine `ap = max(op.step_down, 0.2)` → 下限 0.01；`ae = max(op.step_over, 0.3)` → 0.01
+  （FluidNC step_down 0.17 之前被悄悄变成 0.2；用户设 0.1 也会被改成 0.2）
+- helical pitch `max(0.35, min(ap,1.2))` → 直接用 ap；大孔 radial_step 下限 0.5 → 0.05
+- slot trochoidal step_advance 下限 0.4 → 0.05；cover_step 下限 0.2 → 0.02
+- 螺旋说明里的 `min(step_down,1.2)` 同步改回 step_down
+- 复核：FluidNC 750W（0.17）→ 2881 段，中心孔最深 −5.0，自检通过
+
 ## v0.9.57 — 2026-12-18
 
 ### 穿通余量改成用户可设参数（默认 0 = 板厚多少切多少）
