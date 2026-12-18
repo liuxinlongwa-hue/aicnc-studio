@@ -3256,7 +3256,7 @@ def generate_operations_and_toolpaths(
     raw_active = [
         f
         for f in part.features
-        if f.enabled and not (f.sketch_plane_is_side and f.type == "boss") and f.type != "shell" and f.type != "revolve"
+        if f.enabled and not (f.sketch_plane_is_side and f.type == "boss") and f.type != "shell" and f.type != "revolve" and f.type != "sweep"
     ]  # shell 是建模特征（不产生 3 轴切削工序）
     # 只要“毛坯外形”比“成品外形”多出材料，就必须自动补一道外轮廓铣削工序：
     # - 圆形/ L 型 / 抱箍 / 自由异形：矩形毛坯的边角一定是余料，要铣掉；

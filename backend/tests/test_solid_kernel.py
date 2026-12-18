@@ -47,6 +47,15 @@ class TestSolidKernel(unittest.TestCase):
         expect = 100 * 50 * 20 - 5 * (30 * 20 - (4 - math.pi) * 16)
         self.assertAlmostEqual(st['volume_mm3'], expect, delta=expect * 0.002)
         self.assertTrue(st['valid'])
+    def test_sweep_add_valid_and_changes_volume(self) -> None:
+        feat = {'id': 'swp1', 'name': '扫掠凸台', 'type': 'sweep', 'x': 45, 'y': 25, 'depth': 0,
+                'through': False, 'corner_radius': 0, 'hole_strategy': 'auto', 'enabled': True,
+                'sweep_op': 'add', 'sweep_diameter': 8,
+                'sweep_path': [[30, 20], [50, 20], [60, 30]]}
+        st = sk.solid_stats(_box_part([feat]))
+        self.assertTrue(st['available'])
+        self.assertTrue(st['valid'])
+        self.assertGreater(st['volume_mm3'], 100000.0)
     def test_revolve_add_valid_and_changes_volume(self) -> None:
         feat = {'id': 'rev1', 'name': '旋转凸台', 'type': 'revolve', 'x': 35, 'y': 25, 'depth': 0,
                 'through': False, 'corner_radius': 0, 'hole_strategy': 'auto', 'enabled': True,

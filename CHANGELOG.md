@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.9.39 — 2026-12-18
+
+### 第 3 步续：3D 扫掠特征（Sweep 圆管）
+- 新增 FeatureType `sweep`（sweep_op add/cut、sweep_diameter、sweep_path）
+- 草图里选 直线 / 圆弧 / 中心线 作为路径 → 单选面板「沿路径扫掠圆管（Sweep）」→ 管径 Ø + 扫掠切除 / 扫掠凸台
+- solid_kernel：沿路径逐段造 OCC 圆柱 + 节点补球（capsule 拼法）→ Fuse/Cut
+  - 试过 BRepOffsetAPI_MakePipeShell：在直线/折角路径会产出无效实体（BRepCheck False、布尔无效），改用稳定的圆柱+球拼法
+- cam_engine：sweep 建模特征跳过
+- 实测：基准面草图 直线(30,20)-(60,20) → 扫掠凸台 Ø8 → f_swp_* 生成；p2 件体积 89005.67 → 90566.74，valid
+- 后端 126 测试通过
+
 ## v0.9.38 — 2026-12-18
 
 ### 第 3 步续：3D 旋转特征（Revolve 360°）

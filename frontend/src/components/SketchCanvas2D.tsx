@@ -242,6 +242,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
   // 拉伸参数
   const [extrudeDepth, setExtrudeDepth] = useState<number>(8);
   const [revolveAxisX, setRevolveAxisX] = useState<number>(() => Math.round(part.length_x / 2));
+  const [sweepDiameter, setSweepDiameter] = useState<number>(8);
   const [extrudeThrough, setExtrudeThrough] = useState<boolean>(false);
   const [extrudeBossHeight, setExtrudeBossHeight] = useState<number>(5);
   const [extrudeBodyThickness, setExtrudeBodyThickness] = useState<number>(() => part.thickness_z || 20);
@@ -1232,7 +1233,54 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
     showToast(`已生成旋转${mode === 'add' ? '凸台' : '切除'}（轴 X=${axis}）`);
     if (autoExitOnExtrude) onExitSketch();
   };
-  // 将闭合草图（矩形 / 圆 / 槽 / 多边形 / 圆弧或线弧闭环）直接「拉伸为零件 3D 实体 + CNC 毛坯」
+
+
+  // 沿路径扫掠圆管（Sweep）：选中 直线/圆弧/中心线 作为路径 → sweep 特征
+  const handleSweepSelected = (ent: SketchEntity, mode: 'add' | 'cut') => {
+    let pts: number[][] = [];
+    if (ent.kind === 'line' || ent.kind === 'centerline') {
+      if (ent.x1 != null && ent.y1 != null && ent.x2 != null && ent.y2 != null) {
+        pts = [[ent.x1, ent.y1], [ent.x2, ent.y2]];
+      }
+    } else if (ent.kind === 'arc') {
+      pts = sampleArcPoints(ent, 48);
+    }
+    if (pts.length < 2) {
+      showToast('请选中一条直线 / 圆弧 / 中心线作为扫掠路径');
+      return;
+    }
+    let plen = 0;
+    for (let i = 1; i < pts.length; i++) plen += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    if (plen < 1) {
+      showToast('扫掠路径太短');
+      return;
+    }
+    const d = Math.max(0.5, Math.min(60, Number(sweepDiameter) || 8));
+    const xs = pts.map((q) => q[0]);
+    const ys = pts.map((q) => q[1]);
+    const feat: FeatureItem = {
+      id: `f_swp_${Date.now().toString().slice(-5)}`,
+      name: `扫掠${mode === 'add' ? '凸台' : '切除'} Ø${d}`,
+      type: 'sweep',
+      x: round2((Math.min(...xs) + Math.max(...xs)) / 2),
+      y: round2((Math.min(...ys) + Math.max(...ys)) / 2),
+      depth: 0,
+      through: false,
+      corner_radius: 0,
+      hole_strategy: 'auto',
+      wall_finish_allowance: 0,
+      floor_finish_allowance: 0,
+      chamfer: 0,
+      enabled: true,
+      sweep_op: mode,
+      sweep_diameter: d,
+      sweep_path: pts.map((q) => [round2(q[0]), round2(q[1])]),
+      notes: '沿草图路径扫掠圆管（建模特征，3 轴刀路不生成）',
+    };
+    onChangePart({ ...part, has_body: true, features: [...part.features, feat] });
+    showToast(`已生成扫掠${mode === 'add' ? '凸台' : '切除'} Ø${d}`);
+    if (autoExitOnExtrude) onExitSketch();
+  };  // 将闭合草图（矩形 / 圆 / 槽 / 多边形 / 圆弧或线弧闭环）直接「拉伸为零件 3D 实体 + CNC 毛坯」
   const handleExtrudeBaseBody = (entityOverride?: SketchEntity) => {
     const target = entityOverride ?? selectedEntity;
     if (!target || target.kind === 'centerline') return;
@@ -4198,6 +4246,41 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
               </div>
             )}
 
+            {(selectedEntity.kind === 'line' || selectedEntity.kind === 'arc' || selectedEntity.kind === 'centerline') && (
+              <div className="pt-1.5 border-t border-slate-200 space-y-1">
+                <div className="text-[10.5px] font-semibold text-slate-700">沿路径扫掠圆管（Sweep）</div>
+                <div className="flex items-center gap-1 text-[10.5px] text-slate-600">
+                  <span>管径 Ø</span>
+                  <input
+                    type="number"
+                    step={0.5}
+                    min={0.5}
+                    max={60}
+                    value={sweepDiameter}
+                    onChange={(e) => setSweepDiameter(Number(e.target.value) || 8)}
+                    className="w-16 h-6 px-1.5 rounded border border-slate-300 num-mono text-[11px]"
+                  />
+                  <span>mm · 沿所选直线/圆弧路径扫一圈</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleSweepSelected(selectedEntity, 'cut')}
+                    className="h-7 rounded bg-[#0f766e] hover:bg-[#115e59] text-white text-[11px] font-medium"
+                  >
+                    扫掠切除
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSweepSelected(selectedEntity, 'add')}
+                    className="h-7 rounded bg-[#b45309] hover:bg-[#92400e] text-white text-[11px] font-medium"
+                  >
+                    扫掠凸台
+                  </button>
+                </div>
+                <div className="text-[10px] text-slate-400">建模特征，3 轴刀路不生成</div>
+              </div>
+            )}
             {selectedEntity.kind !== 'centerline' &&
               (selectedEntity.kind !== 'line' || Boolean(selectedClosedLoop)) && (
               <div className="pt-1.5 border-t border-slate-200 space-y-2">

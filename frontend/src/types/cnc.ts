@@ -15,7 +15,8 @@ export type FeatureType =
   | 'surface_waterline'
   | 'surface_rough'
   | 'shell'
-  | 'revolve';
+  | 'revolve'
+  | 'sweep';
 export type SketchEntityKind = 'centerline' | 'line' | 'arc' | 'rect' | 'circle' | 'slot' | 'polygon';
 export type HoleStrategy = 'auto' | 'peck_drill' | 'helical_bore';
 export type CutDirection = 'auto' | 'climb' | 'conventional';
@@ -71,6 +72,9 @@ export interface FeatureItem {
   revolve_axis?: 'x' | 'y' | null;
   revolve_axis_pos?: number | null;
   revolve_angle?: number | null;
+  sweep_op?: 'add' | 'cut' | null;
+  sweep_diameter?: number | null;
+  sweep_path?: number[][] | null;
   anti_witness_mark?: boolean;
   spring_pass?: boolean;
   use_cutter_comp?: boolean;

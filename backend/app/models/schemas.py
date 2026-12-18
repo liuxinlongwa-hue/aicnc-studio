@@ -20,6 +20,7 @@ FeatureType = Literal[
     "surface_rough",
     "shell",
     "revolve",
+    "sweep",
 ]
 SketchEntityKind = Literal["centerline", "line", "arc", "rect", "circle", "slot", "polygon"]
 HoleStrategy = Literal["auto", "peck_drill", "helical_bore"]
@@ -89,6 +90,10 @@ class FeatureItem(BaseModel):
     revolve_axis: Optional[Literal["x", "y"]] = None
     revolve_axis_pos: Optional[float] = None
     revolve_angle: Optional[float] = None
+    # 扫掠特征（sweep）：沿 sweep_path 折线扫掠直径 sweep_diameter 的圆管（add 并 / cut 差）
+    sweep_op: Optional[Literal["add", "cut"]] = None
+    sweep_diameter: Optional[float] = None
+    sweep_path: list[list[float]] = Field(default_factory=list)
     # 降低接刀纹工艺开关：全刃侧铣精修 + 圆弧切入切出 + 弹簧光刀
     anti_witness_mark: bool = True
     spring_pass: bool = False

@@ -159,6 +159,30 @@ def build_solid(part: PartModel):
                 ax = gp_Ax2(gp_Pnt(f.x, f.y, -dep), gp_Dir(0.0, 0.0, 1.0))
                 cyl = BRepPrimAPI_MakeCylinder(ax, f.diameter / 2.0, dep + 1.0).Shape()
                 solid = BRepAlgoAPI_Cut(solid, cyl).Shape()
+            elif f.type == "sweep" and f.sweep_path and len(f.sweep_path) >= 2 and f.sweep_diameter:
+                # 扫掠圆管：沿路径逐段造圆柱 + 节点补球（capsule 拼法）；OCC MakePipeShell 在折角/直线时易产生无效实体
+                try:
+                    from OCP.BRepPrimAPI import BRepPrimAPI_MakeSphere
+
+                    _spts = [(float(q[0]), float(q[1])) for q in f.sweep_path]
+                    _sr = float(f.sweep_diameter) / 2.0
+                    _sop = BRepAlgoAPI_Cut if f.sweep_op == "cut" else BRepAlgoAPI_Fuse
+                    for _si in range(len(_spts) - 1):
+                        _sx1, _sy1 = _spts[_si]
+                        _sx2, _sy2 = _spts[_si + 1]
+                        _sdx, _sdy = _sx2 - _sx1, _sy2 - _sy1
+                        _sl = math.hypot(_sdx, _sdy)
+                        if _sl < 1e-6:
+                            continue
+                        _scyl = BRepPrimAPI_MakeCylinder(
+                            gp_Ax2(gp_Pnt(_sx1, _sy1, 0.0), gp_Dir(_sdx, _sdy, 0.0)), _sr, _sl
+                        ).Shape()
+                        solid = _sop(solid, _scyl).Shape()
+                    for _sx, _sy in _spts:
+                        _ssph = BRepPrimAPI_MakeSphere(gp_Pnt(_sx, _sy, 0.0), _sr).Shape()
+                        solid = _sop(solid, _ssph).Shape()
+                except Exception:
+                    pass
             elif f.type == "revolve" and f.polygon_points and len(f.polygon_points) >= 3:
                 # 旋转特征：2D 剖面 polygon_points（XY 平面）绕一条在 XY 平面里的轴旋转 360°
                 try:
