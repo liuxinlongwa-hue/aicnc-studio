@@ -3067,6 +3067,27 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         const hpPts = hp.getPoints(8);
         if (hpPts.every((q) => Math.abs(q.x) < sw / 2 - 0.01 && Math.abs(q.y) < sh / 2 - 0.01)) {
           shape.holes.push(hp);
+          return;
+        }
+        // 跨边界孔洞：Sutherland-Hodgman 裁剪到矩形内再当 hole 加进去（不能直接加 → earcut 会炸三角翼）
+        let poly: Array<[number, number]> = hpPts.map((q) => [q.x, q.y]);
+        const HX = sw / 2 - 0.01, HY = sh / 2 - 0.01;
+        const planes: Array<[number, number, number]> = [[1, 0, HX], [-1, 0, HX], [0, 1, HY], [0, -1, HY]];
+        for (const [nx, ny, c] of planes) {
+          const inp = poly; poly = [];
+          for (let i = 0; i < inp.length; i++) {
+            const a = inp[i], b = inp[(i + 1) % inp.length];
+            const da = nx * a[0] + ny * a[1] - c, db = nx * b[0] + ny * b[1] - c;
+            if (da <= 0) poly.push(a);
+            if ((da < 0 && db > 0) || (da > 0 && db < 0)) { const t = da / (da - db); poly.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
+          }
+        }
+        poly = poly.filter((q, i) => { const pv = poly[(i + poly.length - 1) % poly.length]; return Math.hypot(q[0] - pv[0], q[1] - pv[1]) > 1e-6; });
+        if (poly.length >= 3) {
+          const chp = new THREE.Path();
+          chp.setFromPoints(poly.map(([x, y]) => new THREE.Vector2(x, y)));
+          chp.closePath();
+          shape.holes.push(chp);
         }
       };
       for (const f of part.features) {
