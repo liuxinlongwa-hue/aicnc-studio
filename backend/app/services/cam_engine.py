@@ -3674,9 +3674,15 @@ def generate_operations_and_toolpaths(
         if global_cut is not None and getattr(global_cut, "through_allowance", None) is not None:
             _through_allow = max(0.0, min(5.0, float(global_cut.through_allowance)))
 
+        # 钻头有 118° 锥尖：只切到板底 = 锥尖刚碰底 → 孔口一圈还没破（仿真 zTop 还停 -4.5）。
+        # 标准（Fusion「Drill Tip Through Bottom」）：钻尖要穿过板底 → 多加「钻尖长度」= (d/2)/tan(59°)
+        _through_allow_eff = _through_allow
+        if feat.through and op_type == "peck_drill":
+            _through_allow_eff = _through_allow + (tool.diameter / 2.0) / math.tan(math.radians(59.0))
+
         drill_mode, peck_q = "", 0.0
         if is_drill:
-            drill_depth = (max(feat.depth or 0.0, part.thickness_z) if feat.through else (feat.depth or 0.0)) + (_through_allow if feat.through else 0.0)
+            drill_depth = (max(feat.depth or 0.0, part.thickness_z) if feat.through else (feat.depth or 0.0)) + _through_allow_eff
             drill_mode, peck_q = _drill_cycle(tool.diameter, drill_depth, material.id)
         if cool_notes:
             msgs = list(msgs) + cool_notes
@@ -3853,7 +3859,7 @@ def generate_operations_and_toolpaths(
             operations.append(op)
             continue
 
-        segs = _build_operation_toolpath(op, feat, part, ox, oy, use_arcs=use_arcs, start_xy=cur_tool_xy, through_allowance=_through_allow)
+        segs = _build_operation_toolpath(op, feat, part, ox, oy, use_arcs=use_arcs, start_xy=cur_tool_xy, through_allowance=_through_allow_eff)
         if not part.fixtures and effective_safe_z > clear_plane_z + 0.5:
             _lower_intra_op_retracts(segs, effective_safe_z, clear_plane_z)
         if segs:
