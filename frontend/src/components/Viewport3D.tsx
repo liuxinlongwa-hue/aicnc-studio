@@ -578,6 +578,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const [simAuditResult, setSimAuditResult] = useState<DeviationAuditResult | null>(null);
   const [simReconcile, setSimReconcile] = useState<SimReconcileResult | null>(null);
   const [replanBusy, setReplanBusy] = useState(false);
+  const [replanTimeout, setReplanTimeout] = useState(false);
   const [showKernelMesh, setShowKernelMesh] = useState(false);
   const [aiFxLabel, setAiFxLabel] = useState<string | null>(null);
   const aiFxTimerRef = useRef<number | null>(null);
@@ -4767,8 +4768,19 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   // 「重新算刀路」点击后给反馈：新 plan 到了就结束 busy（按钮变「重算中…」→ 恢复）
   useEffect(() => {
     if (replanBusy) setReplanBusy(false);
+    setReplanTimeout(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plan]);
+
+  // 重算超时保护：8 秒还没新 plan → 解锁按钮并提示刷新
+  useEffect(() => {
+    if (!replanBusy) return;
+    const t = window.setTimeout(() => {
+      setReplanBusy(false);
+      setReplanTimeout(true);
+    }, 8000);
+    return () => window.clearTimeout(t);
+  }, [replanBusy]);
 
   const faceStyle =
     'absolute inset-0 flex items-center justify-center text-[10px] font-semibold tracking-wider text-slate-700 bg-[#f8fafc]/95 border border-slate-400/70 hover:bg-[#2563eb] hover:text-white hover:border-[#1d4ed8] transition-colors cursor-pointer select-none shadow-inner';
@@ -5340,10 +5352,13 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             : 'bg-amber-50/95 border-amber-400 text-amber-950'
         }`}>
           {simReconcile.message}
+          {!simReconcile.ok && replanTimeout && (
+            <div className="text-[10.5px] text-amber-800 mt-0.5">重算超时（8s 没等到新刀路）→ 请 Ctrl/⌘⇧R 硬刷新页面</div>
+          )}
           {!simReconcile.ok && onReplan && (
             <button
               type="button"
-              onClick={() => { setReplanBusy(true); onReplan(); }}
+              onClick={() => { setReplanBusy(true); setReplanTimeout(false); onReplan(); }}
               disabled={replanBusy}
               className="ml-2 underline font-semibold hover:text-amber-700 disabled:opacity-50"
               title="刀路可能是旧版本算的 / 改了参数没重算 → 点此重新生成刀路"
