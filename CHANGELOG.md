@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.9.98 — 2026-12-19
+
+### 顶面挖洞按 polygon_points 真实弧形轮廓（之前用 length×width 矩形）
+- 草图多边形（弧形缺口/任意形状）的 pocket/slot：makeFacePlateGeo 之前只用 length×width 的矩形 → 挖出来的是矩形
+- 现在有 polygon_points 时用 createPolygonPathCW 的真实轮廓 → 裁剪/挖洞都是弧形
+
 ## v0.9.97 — 2026-12-19
 
 ### 跨边界缺口终于被正确挖掉（裁剪 hole，不再被顶面高亮盖住）

@@ -3101,6 +3101,11 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           hp.absarc(fx, fy, f.diameter / 2, 0, Math.PI * 2, true);
           addHoleIfInside(hp);
         } else if ((f.type === 'pocket' || f.type === 'slot') && f.length && f.width) {
+          if (f.polygon_points && f.polygon_points.length >= 3) {
+            // 草图多边形（弧形/任意形状）：按真实轮廓挖，不能用 length×width 的矩形
+            addHoleIfInside(createPolygonPathCW(f.polygon_points, lx / 2, ly / 2));
+            continue;
+          }
           const hw = f.length / 2;
           const hh = f.width / 2;
           const rc = Math.min(f.corner_radius ?? 0, hw * 0.99, hh * 0.99);
