@@ -35,6 +35,25 @@ class TestVCarve(unittest.TestCase):
         self.assertGreaterEqual(len(strokes), 2)
         self.assertTrue(all(len(pt) == 3 and pt[2] < 0 for st in strokes for pt in st))
 
+    def test_vcarve_api_endpoint(self) -> None:
+        from fastapi.testclient import TestClient
+        from app.main import app
+
+        client = TestClient(app)
+        resp = client.post(
+            "/api/engrave/vcarve",
+            json={
+                "outer_contour": [[0, 0], [12, 0], [12, 4], [0, 4]],
+                "angle_deg": 60.0,
+                "max_depth_mm": 2.0,
+                "step_mm": 0.5,
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertGreaterEqual(data["stroke_count"], 2)
+        self.assertEqual(len(data["strokes"]), data["stroke_count"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1181,6 +1181,7 @@ async def build_part_from_prompt(
             "     • 父子联动：feature 可设 \"parent_id\":\"<父特征id>\" + \"link_position\":true（父移动时跟随位移）/ \"link_diameter\":true（跟随父孔直径）；父特征变化后子特征自动同步。\n"
             "     • `add_sketch_constraint`: 给 2D 草图加几何约束 → {\"op\":\"add_sketch_constraint\",\"kind\":\"horizontal|vertical|parallel|perpendicular|equal_length|concentric|coincident|tangent\",\"a\":\"草图图元id\",\"b\":\"第二个图元id(双图元)\"}；系统自动求解。\n"
             "   - 草图几何约束：part.sketch_constraints 数组，每项 {\"id\":\"sc1\",\"kind\":\"horizontal|vertical|parallel|perpendicular|equal_length|concentric|coincident|tangent\",\"a\":\"草图图元id\",\"b\":\"第二个图元id(可选)\"}。也可用 operations add_sketch_constraint。\n"
+            "   - 【极简增量 DSL（首选省 token 模式）】：若是常规新建板料/加孔阵列/型腔/槽/改尺寸/删特征/改工艺参数，可直接返回 `\"dsl_ops\": [...]`（无需吐完整 `part` JSON，显著降低截断与漏特征风险）：支持 `create_plate`、`add_hole_pattern`（pattern: single|rectangular|circular）、`add_pocket`、`add_slot`、`modify_feature`、`delete_feature`、`set_cam_override`。\n"
             "   - 若为全新建件（无 current_part 或用户明确重做整块毛坯），除常规 `part.features` 外，也可在 `part.parametric_specs` 放入上述 `spec` 数组，系统内核会自动编译为精确几何。\n"
             "【扩展能力（可直接使用）】：\n"
             "   • 型腔开粗：在 pocket feature 上加 \"pocket_strategy\": \"adaptive\"（自适应摆线小切宽）或 \"ring\"（默认常规环切）。\n"

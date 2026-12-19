@@ -60,6 +60,7 @@ from app.services.cam_engine import (
 from app.services.cadquery_export import build_cadquery_script
 from app.services.engraving import (
     generate_text_engrave_strokes,
+    generate_vcarve_engrave_strokes,
     process_image_to_engrave_strokes,
 )
 from app.services.gcode_linter import lint_gcode_and_plan
@@ -72,7 +73,7 @@ from app.services.step_parser import (
 
 app = FastAPI(
     title="智铣工坊 · AI CNC 新手编程引擎",
-    version="0.9.122",
+    version="0.9.123",
     description="面向新手的三轴 CNC（三菱 M60/M70 无刀库 & FluidNC 桌面机）工艺规划、AI 部位审查与安全 G 代码生成后端。",
 )
 
@@ -583,6 +584,31 @@ def preview_text_engrave(req: TextEngravePreviewRequest):
         "height_mm": h_mm,
         "stroke_count": len(strokes),
     }
+
+
+class VCarveEngraveRequest(BaseModel):
+    outer_contour: list[list[float]]
+    holes: list[list[list[float]]] = []
+    angle_deg: float = 60.0
+    max_depth_mm: float = 2.0
+    step_mm: float = 0.25
+
+
+@app.post("/api/engrave/vcarve")
+def preview_vcarve_engrave(req: VCarveEngraveRequest):
+    """基于轮廓内缩距离场生成 V 型刀变深中轴雕刻 3D 笔画（尖角自动收尖、宽处压深）。"""
+    if len(req.outer_contour) < 3:
+        raise HTTPException(status_code=400, detail="outer_contour 至少需要 3 个顶点")
+    outer = [(float(p[0]), float(p[1])) for p in req.outer_contour if len(p) >= 2]
+    holes = [[(float(q[0]), float(q[1])) for q in h if len(q) >= 2] for h in req.holes if len(h) >= 3]
+    strokes = generate_vcarve_engrave_strokes(
+        outer_contour=outer,
+        angle_deg=req.angle_deg,
+        max_depth_mm=req.max_depth_mm,
+        step_mm=req.step_mm,
+        holes=holes or None,
+    )
+    return {"strokes": strokes, "stroke_count": len(strokes)}
 
 
 @app.post("/api/export/step")

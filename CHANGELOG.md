@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.123 — 2026-12-20
+
+### V-Carve API、AI DSL 提示词启用与仿真 Worker 客户端封装
+- **后端 `POST /api/engrave/vcarve`（`main.py`）**：暴露 V 型刀变深中轴雕刻 3D 笔画接口（含输入轮廓校验），新增端点单测。
+- **AI 建模提示词（`ai_service.py`）**：明确引导模型在常规新建板料/加孔阵列/型腔/槽/改尺寸/删特征/改工艺参数时优先输出极简增量 `dsl_ops`。
+- **前端 `stockSimClient.ts`**：为 `stockSim.worker.ts` 增加轻量客户端封装（`available` 探测、请求-响应 `snapshot` Promise、`onProgress` 回调与安全 `dispose`），新增 `stockSimClient.test.ts`。
+- 验证：后端 `212/212 OK`（`8.267s`），前端 `tsc` + `30 files / 121 passed` + `vite build` 全通过。
+
 ## v0.9.122 — 2026-12-20
 
 ### 新架构底座接入主链路
