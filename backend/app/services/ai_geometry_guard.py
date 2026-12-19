@@ -7,11 +7,17 @@ from typing import Optional
 
 from app.data.presets import MATERIALS
 from app.models.schemas import (
+    ClarificationOption,
+    ClarificationPrompt,
     FeatureItem,
     PartModel,
     SketchEntity,
 )
-from app.services.cad_compiler import compile_parametric_spec
+from app.services.cad_compiler import (
+    _clip_polygon_to_rect,
+    build_rotated_slot_polygon,
+    compile_parametric_spec,
+)
 
 def _infer_regular_polygon_sides(text: str) -> Optional[int]:
     """从特征名称、备注或用户描述中识别正多边形边数（防止 LLM 只写“六角盲腔”却漏掉 polygon_points）。"""

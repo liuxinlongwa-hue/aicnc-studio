@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.120 — 2026-12-20
+
+### 第二轮模块拆分与 AST 静态检查加固
+- **后端 `cam_tooling.py`**（从 `cam_engine.py` 抽离 807 行）：集中刀具选择、工步校验与切削参数计算；`cam_engine.py` 降至 3,248 行（较最初 4,220 行减重 23%）。
+- **后端 `ai_sketch_ops.py`**（从 `ai_service.py` 抽离 710 行）：集中 2D 草图 AI 操作执行引擎与几何变换辅助。
+- **后端 `ai_rules_fallback.py`**（从 `ai_service.py` 抽离 591 行）：集中无 Key / 离线模式下的规则式特征审查与修改兜底；`ai_service.py` 降至 2,456 行（较最初 4,472 行减重 45%）。
+- 对全部 5 个新抽离模块完成 Python AST 静态符号检查（`missing=[]` 清零，补齐 `HAS_SHAPELY`/`ShapelyPolygon`/`time`/`ClarificationOption`/`ClarificationPrompt`/`_clip_polygon_to_rect`/`build_rotated_slot_polygon` 等隐藏分支导入），后端 204 条测试全通过。
+
 ## v0.9.119 — 2026-12-20
 
 ### 大文件模块化拆分与性能优化
