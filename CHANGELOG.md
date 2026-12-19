@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.119 — 2026-12-20
+
+### 大文件模块化拆分与性能优化
+- **前端 `viewportGeometry.ts`**（从 `Viewport3D.tsx` 抽离 384 行）：集中侧面/顶面 CSG 体积构建、工件原点偏置、圆角矩形/多边形路径与外轮廓 Shape，`Viewport3D.tsx` 降至 5,438 行。
+- **后端 `surface_toolpath.py`**（从 `cam_engine.py` 抽离 206 行）：集中曲面三角网格、高度场投影、marching squares 等高线、统一 Z 分层与 `_clip_poly_rect`；等高线前插改为 `collections.deque`（O(1)），消除长轮廓 O(n²) 开销；`cam_engine.py` 降至 4,023 行。
+- **后端 `ai_geometry_guard.py`**（从 `ai_service.py` 抽离 789 行）：集中正多边形推断、几何清洗 `_sanitize_ai_part`、草图同步、防复原守卫、`has_body` 自愈、特征数量解析/补齐与 prompt 自检；`ai_service.py` 降至 3,699 行。
+- 所有旧导入路径保持 100% 兼容，后端 204 条（~9.1s）、前端 `tsc` + 119 条单测 + `vite build` 全通过。
+
 ## v0.9.118 — 2026-12-20
 
 ### 接手体检与综合修复
