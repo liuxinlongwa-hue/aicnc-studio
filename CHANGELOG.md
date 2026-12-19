@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.125 — 2026-12-20
+
+### AI DSL 原语全覆盖 + 真实 DeepSeek 冒烟通过
+- **`ai_dsl.py`**：补齐 `clear_document`、`add_boss`（圆/矩形）、`add_engrave_text`（对齐 `engrave_text`/`engrave_font_size` schema）、`set_part_edges`、`add_shell` 原语，同步更新 `ai_service.py` `system_prompt` 与 `test_ai_dsl.py`。
+- **真实 DeepSeek 冒烟实测**：`deepseek-flash` 对“120×80×12 铝板 + 四角 Ø6 阵列 + 圆角型腔 + 刻字 AICNC”**单次 2.09s 命中 `（DSL）`**，6 个特征全部生成、`self_check=[]`。
+- 核查确认 `gcode_linter.py` 已具备空刀路/断连检查、通孔切到底自检、逐行状态机与夹具三维碰撞拦截。
+- 验证：后端 `214/214 OK`（`8.308s`），前端 `tsc` + `30 files / 121 passed` + `vite build` 全通过。
+
 ## v0.9.124 — 2026-12-20
 
 ### AI DSL 示例切换、去重冗余几何 helper 与集成测试

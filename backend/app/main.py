@@ -73,7 +73,7 @@ from app.services.step_parser import (
 
 app = FastAPI(
     title="智铣工坊 · AI CNC 新手编程引擎",
-    version="0.9.124",
+    version="0.9.125",
     description="面向新手的三轴 CNC（三菱 M60/M70 无刀库 & FluidNC 桌面机）工艺规划、AI 部位审查与安全 G 代码生成后端。",
 )
 

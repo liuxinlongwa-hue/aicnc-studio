@@ -52,6 +52,32 @@ class TestAIDsl(unittest.TestCase):
         self.assertTrue(any("未找到特征" in e for e in errors2))
         self.assertTrue(notes2)
 
+    def test_extended_primitives_boss_engrave_edges_shell_clear(self) -> None:
+        part, _, errors, _ = apply_ai_dsl_ops(
+            None,
+            [
+                {"op": "create_plate", "length_x": 100, "width_y": 80, "thickness_z": 15},
+                {"op": "add_boss", "boss_shape": "circle", "diameter": 24, "depth": 6},
+                {"op": "add_boss", "boss_shape": "rect", "length": 20, "width": 14, "depth": 4, "x": 25, "y": 25},
+                {"op": "add_engrave_text", "text": "AICNC", "font_size": 8, "depth": 0.3},
+                {"op": "set_part_edges", "edge_fillet": 3, "top_fillet": 1, "edge_chamfer": 0.5},
+                {"op": "add_shell", "wall_thickness": 2.5},
+            ],
+        )
+        self.assertEqual(errors, [])
+        self.assertEqual(len(part.features), 4)
+        self.assertEqual(part.edge_fillet, 3.0)
+        self.assertEqual(part.top_fillet, 1.0)
+        engrave = next(f for f in part.features if f.type == "engrave_text")
+        self.assertEqual(engrave.engrave_text, "AICNC")
+        self.assertEqual(engrave.engrave_font_size, 8.0)
+
+        cleared, _, err_c, _ = apply_ai_dsl_ops(part, [{"op": "clear_document"}])
+        self.assertEqual(err_c, [])
+        self.assertFalse(cleared.has_body)
+        self.assertFalse(cleared.has_stock)
+        self.assertEqual(cleared.features, [])
+
 
 if __name__ == "__main__":
     unittest.main()

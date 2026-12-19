@@ -259,6 +259,116 @@ def apply_ai_dsl_ops(
                 cam_overrides.append(dict(raw))
                 notes.append(f"已记录工艺覆盖参数（{fid}）")
 
+            elif op == "clear_document":
+                part.features = []
+                part.sketch_entities = []
+                part.datum_planes = []
+                part.has_body = False
+                part.has_stock = False
+                used_ids.clear()
+                notes.append("已清空全部特征与草图（保留空白坐标系）")
+
+            elif op == "add_boss":
+                shape = str(raw.get("boss_shape") or "circle").lower()
+                h = float(raw.get("depth", raw.get("height", 5.0)))
+                cx = float(raw.get("x", part.length_x / 2.0))
+                cy = float(raw.get("y", part.width_y / 2.0))
+                if h <= 0.1:
+                    errors.append(f"op[{i}] add_boss: 凸台高度非法 {h}")
+                    continue
+                fid = _unique_id("f_dsl_bs", used_ids)
+                if shape == "rect":
+                    w = float(raw.get("length", 20.0))
+                    wd = float(raw.get("width", 16.0))
+                    part.features.append(
+                        FeatureItem(
+                            id=fid,
+                            name=str(raw.get("name") or f"矩形凸台 {w:g}×{wd:g}"),
+                            type="boss",
+                            boss_shape="rect",
+                            x=round(cx, 3),
+                            y=round(cy, 3),
+                            length=w,
+                            width=wd,
+                            depth=h,
+                            corner_radius=max(0.0, float(raw.get("corner_radius", 0.0) or 0.0)),
+                            enabled=True,
+                        )
+                    )
+                else:
+                    diam = float(raw.get("diameter", 20.0))
+                    part.features.append(
+                        FeatureItem(
+                            id=fid,
+                            name=str(raw.get("name") or f"圆形凸台 Ø{diam:g}"),
+                            type="boss",
+                            boss_shape="circle",
+                            x=round(cx, 3),
+                            y=round(cy, 3),
+                            diameter=diam,
+                            depth=h,
+                            enabled=True,
+                        )
+                    )
+                part.has_body = True
+                notes.append(f"已添加凸台（高 {h:g}mm）")
+
+            elif op == "add_engrave_text":
+                text = str(raw.get("text") or "").strip()
+                if not text:
+                    errors.append(f"op[{i}] add_engrave_text: 缺少 text")
+                    continue
+                cx = float(raw.get("x", part.length_x / 2.0))
+                cy = float(raw.get("y", part.width_y / 2.0))
+                dep = max(0.05, min(3.0, float(raw.get("depth", 0.3))))
+                fsize = max(2.0, float(raw.get("font_size", 10.0)))
+                fid = _unique_id("f_dsl_eg", used_ids)
+                part.features.append(
+                    FeatureItem(
+                        id=fid,
+                        name=str(raw.get("name") or f"雕刻文字「{text[:8]}」"),
+                        type="engrave_text",
+                        x=round(cx, 3),
+                        y=round(cy, 3),
+                        depth=dep,
+                        engrave_text=text,
+                        engrave_font_size=fsize,
+                        enabled=True,
+                    )
+                )
+                part.has_body = True
+                notes.append(f"已添加雕刻文字「{text}」（深 {dep:g}mm）")
+
+            elif op == "set_part_edges":
+                for field in ("edge_fillet", "top_fillet", "edge_chamfer"):
+                    if field in raw and raw[field] is not None:
+                        setattr(part, field, max(0.0, float(raw[field])))
+                if isinstance(raw.get("corner_fillets"), dict):
+                    part.corner_fillets = {str(k): max(0.0, float(v)) for k, v in raw["corner_fillets"].items()}
+                if isinstance(raw.get("top_edge_fillets"), dict):
+                    part.top_edge_fillets = {str(k): max(0.0, float(v)) for k, v in raw["top_edge_fillets"].items()}
+                notes.append("已更新零件外边圆角/倒角参数")
+
+            elif op == "add_shell":
+                wall = float(raw.get("wall_thickness", raw.get("depth", 2.0)))
+                if wall < 0.4:
+                    errors.append(f"op[{i}] add_shell: 壁厚过小 {wall}")
+                    continue
+                fid = _unique_id("f_dsl_sh", used_ids)
+                part.features.append(
+                    FeatureItem(
+                        id=fid,
+                        name=str(raw.get("name") or f"抽壳 壁厚{wall:g}mm"),
+                        type="shell",
+                        x=part.length_x / 2.0,
+                        y=part.width_y / 2.0,
+                        depth=wall,
+                        enabled=True,
+                    )
+                )
+                part.has_body = True
+                notes.append(f"已添加抽壳（壁厚 {wall:g}mm）")
+
             else:
                 errors.append(f"op[{i}]: 未知操作类型 {op!r}")
         except (TypeError, ValueError) as exc:
