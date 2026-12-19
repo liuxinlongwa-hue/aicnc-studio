@@ -1730,6 +1730,7 @@ def _build_operation_toolpath(
             # 槽端留残料或过切、liner 与切削面之间露锯齿。r_path = 设计圆角半径 − 刀半径 = 刀心圆弧半径。
             r_path = max(0.0, min(fin_half_w, fin_half_l, float(feature.corner_radius or 0.0) - r))
             use_round = bool(use_arcs and r_path >= 0.25)
+            use_poly_round = bool((not use_arcs) and r_path >= 0.25)
             passes = 2 if op.spring_pass else 1
             comp_on = comp_dir_code if op.use_cutter_comp else None
             comp_off = "G40" if op.use_cutter_comp else None
@@ -1741,7 +1742,37 @@ def _build_operation_toolpath(
                 add_seg("plunge", (fx, fy, 2.0), (fx, fy, z_bottom))
                 add_seg("cut", (fx, fy, z_bottom), (fx, fy - fin_half_w, z_bottom), comp=comp_on, feed=feed_lead_in, pass_role="lead_in")
                 prev = (fx, fy - fin_half_w, z_bottom)
-                if use_round:
+                if use_poly_round:
+                    # 控制器禁用 G02/G03（use_arcs=False）时，仍按弦高自适应离散圆角，绝不退回直角方头槽
+                    n_q = max(4, arc_segment_count(r_path, math.pi / 2.0))
+                    if ccw_inner:
+                        corners = [
+                            (fx + fin_half_l - r_path, fy - fin_half_w + r_path, -math.pi / 2.0, math.pi / 2.0),
+                            (fx + fin_half_l - r_path, fy + fin_half_w - r_path, 0.0, math.pi / 2.0),
+                            (fx - fin_half_l + r_path, fy + fin_half_w - r_path, math.pi / 2.0, math.pi / 2.0),
+                            (fx - fin_half_l + r_path, fy - fin_half_w + r_path, math.pi, math.pi / 2.0),
+                        ]
+                        ov_pt = (fx + min(2.5, max(0.3, fin_half_l - r_path) * 0.5), fy - fin_half_w, z_bottom)
+                    else:
+                        corners = [
+                            (fx - fin_half_l + r_path, fy - fin_half_w + r_path, -math.pi / 2.0, -math.pi / 2.0),
+                            (fx - fin_half_l + r_path, fy + fin_half_w - r_path, -math.pi, -math.pi / 2.0),
+                            (fx + fin_half_l - r_path, fy + fin_half_w - r_path, -math.pi * 1.5, -math.pi / 2.0),
+                            (fx + fin_half_l - r_path, fy - fin_half_w + r_path, -math.pi * 2.0, -math.pi / 2.0),
+                        ]
+                        ov_pt = (fx - min(2.5, max(0.3, fin_half_l - r_path) * 0.5), fy - fin_half_w, z_bottom)
+                    for ccx_r, ccy_r, a0_r, sw_r in corners:
+                        c_start = (ccx_r + r_path * math.cos(a0_r), ccy_r + r_path * math.sin(a0_r), z_bottom)
+                        add_seg("cut", prev, c_start, feed=p_feed, pass_role=p_role)
+                        prev = c_start
+                        for k in range(1, n_q + 1):
+                            ang = a0_r + sw_r * (k / n_q)
+                            nxt = (ccx_r + r_path * math.cos(ang), ccy_r + r_path * math.sin(ang), z_bottom)
+                            add_seg("cut", prev, nxt, feed=p_corner_feed, pass_role="corner")
+                            prev = nxt
+                    add_seg("cut", prev, ov_pt, feed=p_feed, pass_role=p_role)
+                    prev = ov_pt
+                elif use_round:
                     if ccw_inner:
                         p1 = (fx + fin_half_l - r_path, fy - fin_half_w, z_bottom)
                         p2 = (fx + fin_half_l, fy - fin_half_w + r_path, z_bottom)
@@ -2023,11 +2054,22 @@ def _build_operation_toolpath(
                         _ad_rect = _sbox(-ox, -oy, part.length_x - ox, part.width_y - oy)
                         if _ad_poly.distance(_ad_rect.boundary) <= 1e-6:
                             _ad_keep = _ad_rect.difference(_ad_poly)
-                            _ad_edge_open = _ad_rect.difference(
+                            _ad_edge_open_fin = _ad_rect.difference(
                                 _ad_keep.buffer(_ad_tool_r, join_style="round", quad_segs=round_quad_segs(_ad_tool_r))
                             )
-                            _ad_rough = _ad_rough.union(_ad_edge_open)
-                            _ad_fin_region = _ad_fin_region.union(_ad_edge_open)
+                            _ad_edge_open_rough = (
+                                _ad_rect.difference(
+                                    _ad_keep.buffer(
+                                        _ad_tool_r + _ad_wall,
+                                        join_style="round",
+                                        quad_segs=round_quad_segs(_ad_tool_r + _ad_wall),
+                                    )
+                                )
+                                if _ad_wall > 1e-6
+                                else _ad_edge_open_fin
+                            )
+                            _ad_rough = _ad_rough.union(_ad_edge_open_rough)
+                            _ad_fin_region = _ad_fin_region.union(_ad_edge_open_fin)
                     _ad_loop_r = max(0.35, min(_ad_tool_r, 0.45 * d))
                     _ad_core = _ad_rough.buffer(-_ad_loop_r, join_style="round", quad_segs=max(8, round_quad_segs(_ad_loop_r)))
 

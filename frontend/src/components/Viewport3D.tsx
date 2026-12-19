@@ -3184,7 +3184,11 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         const dep = Math.min(lz - 0.1, feat.depth);
         const pShape =
           feat.polygon_points && feat.polygon_points.length >= 3
-            ? createPolygonShapeCCW(feat.polygon_points, feat.x, feat.y)
+            ? createPolygonShapeCCW(
+                feat.sketch_clipped ? clipPolygonToPartRect(feat.polygon_points, lx, ly) : feat.polygon_points,
+                feat.x,
+                feat.y,
+              )
             : createRoundedRectShape(feat.length, feat.width, feat.corner_radius);
         const floorGeo = new THREE.ShapeGeometry(pShape, 20);
         floorGeo.rotateX(-Math.PI / 2);
@@ -4219,15 +4223,6 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         if (_hasPolyPts) {
           const polyPts = feat.sketch_clipped ? clipPolygonToPartRect(feat.polygon_points!, lx, ly) : feat.polygon_points!;
           const dep2 = Math.min(lz - 0.1, feat.depth);
-          let ccx = 0, ccy = 0;
-          for (const [qx, qy] of polyPts) { ccx += qx; ccy += qy; }
-          ccx /= polyPts.length; ccy /= polyPts.length;
-          const shrunk = polyPts.map(([qx, qy]) => {
-            const dx = qx - ccx, dy = qy - ccy;
-            const dlen = Math.hypot(dx, dy) || 1;
-            const fct = Math.max(0.2, 1 - 0.08 / dlen);
-            return [ccx + dx * fct, ccy + dy * fct] as [number, number];
-          });
           const wPos: number[] = [];
           const wIdx: number[] = [];
           for (const [qx, qy] of polyPts) {
@@ -4239,7 +4234,13 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           wg.setAttribute('position', new THREE.Float32BufferAttribute(wPos, 3));
           wg.setIndex(wIdx); wg.computeVertexNormals();
           const pSel = selectedGeomIds.has(`face_pocket_wall_${feat.id}`);
-          const wm = new THREE.Mesh(wg, new THREE.MeshBasicMaterial({ color: pSel ? '#2563eb' : '#06b6d4', transparent: true, opacity: pSel ? 0.42 : pickFilter === 'face' ? 0.08 : 0.002, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+          const wm = new THREE.Mesh(
+            wg,
+            makeFacePlateHighlightMaterial({
+              color: pSel ? '#2563eb' : '#06b6d4',
+              opacity: pSel ? 0.42 : pickFilter === 'face' ? 0.08 : 0.002,
+            }),
+          );
           wm.userData = { geomRef: { id: `face_pocket_wall_${feat.id}`, kind: 'face', label: `${feat.name} 型腔整圈侧壁`, position: [feat.x, feat.y, -dep2 / 2], normal: [0, 0, 1], size_hint: `多边形内壁 × 深 ${dep2}mm`, linked_feature_id: feat.id } as SelectedGeomRef, pickPriority: 16, hoverTitle: `型腔侧壁（整圈）：${feat.name}`, hoverSubtitle: `多边形内壁 · 深 ${dep2}mm · 单击选中整圈侧壁` };
           pickablesOverlayRef.current.push(wm);
           group.add(wm);

@@ -33,11 +33,29 @@ def _adaptive_part(pocket_strategy: str = "adaptive", w: float = 30.0, h: float 
 
 
 def _swept_area(segs: list[dict], tool_r: float):
-    shapes = []
+    seen: set[tuple] = set()
+    buffered = []
     for s in segs:
         if s["kind"] in ("cut", "plunge", "helix"):
-            shapes.append(LineString([(s["x1"], s["y1"]), (s["x2"], s["y2"])]))
+            p1 = (round(s["x1"], 3), round(s["y1"], 3))
+            p2 = (round(s["x2"], 3), round(s["y2"], 3))
+            if p1 == p2:
+                continue
+            key = (p1, p2) if p1 <= p2 else (p2, p1)
+            if key in seen:
+                continue
+            seen.add(key)
+            buffered.append(LineString([p1, p2]).buffer(tool_r, quad_segs=12))
         elif s["kind"] in ("arc_cw", "arc_ccw"):
+            key = (
+                s["kind"],
+                round(s["x1"], 3), round(s["y1"], 3),
+                round(s["x2"], 3), round(s["y2"], 3),
+                round(s.get("i") or 0.0, 3), round(s.get("j") or 0.0, 3),
+            )
+            if key in seen:
+                continue
+            seen.add(key)
             cx = s["x1"] + (s.get("i") or 0)
             cy = s["y1"] + (s.get("j") or 0)
             rad = math.hypot(s["x1"] - cx, s["y1"] - cy)
@@ -49,11 +67,11 @@ def _swept_area(segs: list[dict], tool_r: float):
             else:
                 while a2 >= a1:
                     a2 -= 2 * math.pi
-            shapes.append(LineString([
+            buffered.append(LineString([
                 (cx + rad * math.cos(a1 + (a2 - a1) * k / 24), cy + rad * math.sin(a1 + (a2 - a1) * k / 24))
                 for k in range(25)
-            ]))
-    return unary_union(shapes).buffer(tool_r)
+            ]).buffer(tool_r, quad_segs=12))
+    return unary_union(buffered)
 
 
 class TestAdaptivePocket(unittest.TestCase):

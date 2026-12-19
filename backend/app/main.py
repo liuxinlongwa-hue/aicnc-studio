@@ -72,7 +72,7 @@ from app.services.step_parser import (
 
 app = FastAPI(
     title="智铣工坊 · AI CNC 新手编程引擎",
-    version="0.1.0",
+    version="0.9.118",
     description="面向新手的三轴 CNC（三菱 M60/M70 无刀库 & FluidNC 桌面机）工艺规划、AI 部位审查与安全 G 代码生成后端。",
 )
 
@@ -394,13 +394,19 @@ async def ai_build_from_prompt_stream(req: TextToCADRequest):
 
     async def _gen():
         task = asyncio.create_task(_run())
-        while True:
-            item = await q.get()
-            if item is None:
-                break
-            yield json.dumps(item, ensure_ascii=False) + "\n"
-
-        await task
+        try:
+            while True:
+                item = await q.get()
+                if item is None:
+                    break
+                yield json.dumps(item, ensure_ascii=False) + "\n"
+        finally:
+            if not task.done():
+                task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
 
     return StreamingResponse(_gen(), media_type="application/x-ndjson")
 

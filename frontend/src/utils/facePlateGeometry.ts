@@ -182,21 +182,21 @@ function buildHoleCandidate(f: FeatureItem, lx: number, ly: number): THREE.Path 
       const hh = f.width / 2;
       const rc = Math.min(f.corner_radius ?? 0, hw * 0.99, hh * 0.99);
       path = new THREE.Path();
-      if (f.type === 'slot' && rc > 0.15) {
+      if (rc > 0.15) {
+        // 统一生成顺时针（CW）圆角洞路径：配合外轮廓 CCW 才能稳定掏空
         path.moveTo(fx - hw + rc, fy - hh);
-        path.lineTo(fx + hw - rc, fy - hh);
-        path.absarc(fx + hw - rc, fy - hh + rc, rc, -Math.PI / 2, 0, false);
-        path.lineTo(fx + hw, fy + hh - rc);
-        path.absarc(fx + hw - rc, fy + hh - rc, rc, 0, Math.PI / 2, false);
-        path.lineTo(fx - hw + rc, fy + hh);
-        path.absarc(fx - hw + rc, fy + hh - rc, rc, Math.PI / 2, Math.PI, false);
-        path.lineTo(fx - hw, fy - hh + rc);
-        path.absarc(fx - hw + rc, fy - hh + rc, rc, Math.PI, (Math.PI * 3) / 2, false);
+        path.absarc(fx - hw + rc, fy - hh + rc, rc, -Math.PI / 2, -Math.PI, true);
+        path.lineTo(fx - hw, fy + hh - rc);
+        path.absarc(fx - hw + rc, fy + hh - rc, rc, Math.PI, Math.PI / 2, true);
+        path.lineTo(fx + hw - rc, fy + hh);
+        path.absarc(fx + hw - rc, fy + hh - rc, rc, Math.PI / 2, 0, true);
+        path.lineTo(fx + hw, fy - hh + rc);
+        path.absarc(fx + hw - rc, fy - hh + rc, rc, 0, -Math.PI / 2, true);
       } else {
         path.moveTo(fx - hw, fy - hh);
-        path.lineTo(fx + hw, fy - hh);
-        path.lineTo(fx + hw, fy + hh);
         path.lineTo(fx - hw, fy + hh);
+        path.lineTo(fx + hw, fy + hh);
+        path.lineTo(fx + hw, fy - hh);
       }
       path.closePath();
     }

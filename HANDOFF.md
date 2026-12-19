@@ -9,9 +9,9 @@
 |---|---|
 | 本地目录 | /Users/shashademac/Desktop/AICNC |
 | 远端 | https://github.com/liuxinlongwa-hue/aicnc-studio.git（main） |
-| 当前版本 | frontend/package.json **0.9.117**；tag `v0.9.117` |
+| 当前版本 | frontend/package.json & backend FastAPI **0.9.118**；tag `v0.9.118` |
 | 技术栈 | 前端 React 18 + TS + Vite + three.js；后端 FastAPI + pydantic + shapely 2.2.0（+ OCC 实体内核可选） |
-| 测试 | 前端 vitest 28 文件 / **119 条**；后端 unittest **204 条**（约 90-110s） |
+| 测试 | 前端 vitest 28 文件 / **119 条**（<1s）；后端 unittest **204 条**（实测 **~8-9s**） |
 | 本地服务 | Vite dev http://127.0.0.1:5173；uvicorn 127.0.0.1:8000（无 --reload） |
 | AI | 后端 .env 里有 DeepSeek key（deepseek-flash，AI 参数优化 / 流式建模会真调） |
 
@@ -101,4 +101,4 @@ curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/health   # 要 
 - 型腔底↔槽底交界 dexel aaRim 法线混色带仍有一点台阶（着色法线，非轮廓）
 - 尚未统一为完整 shapely 几何内核（顶面拾取板 TS ShapeGeometry，后端 shapely/Python 未共用一份轮廓）
 - 生产可用性：试制级。没有第三方 G-code 验证器、无工艺追溯、仅 3 轴、仅 FluidNC 750W + 三菱 M60/M70 验过。上生产前需黄金样件 + 外部验证 + 首件试切
-- 无 CI，仅 tag
+- CI：仓库已配置 `.github/workflows/ci.yml`（push/PR 自动跑后端 unittest 与前端 tsc/vitest/build）

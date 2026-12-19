@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.118 — 2026-12-20
+
+### 接手体检与综合修复
+- **测试性能/内存**：`test_sketch_clipped_pocket_corner.py` 与 `test_adaptive_pocket.py` 的 `_swept_cover`/`_swept_area` 改为按 XY 去重后逐段 `buffer(..., quad_segs=12)` 再 `union_all`，消除此前单文件 >40s 且 RSS 暴涨至 4.4GB 的问题（两文件合计降至 ~0.5s）。
+- **CAM 刀路**：`cam_engine.py` 的 `adaptive` 摆线 `sketch_clipped` 边界开口许可区拆分为粗切（`tool_r + wall`）与精修（`tool_r`），避免粗切啃掉精加工余量；`slot_trochoidal` 精修在 `use_arcs=False` 时改为弦高自适应折线圆角（不再退回直角方头槽）。
+- **3D 高亮与拾取**：`Viewport3D.tsx` 型腔/槽底面高亮 `floorGeo` 补上 `sketch_clipped` 裁剪；多边形侧壁拾取统一走 `makeFacePlateHighlightMaterial`（`-4/-4`）并清理遗留死代码 `shrunk`；`facePlateGeometry.ts` 允许带 `corner_radius` 的 `pocket` 按圆角挖洞并统一为顺时针（CW）绕序。
+- **AI 守卫与流式断连**：`_guard_rebuild_against_regression` 增加 `part_shape` 外形变化判定（同尺寸矩形改圆盘不再补回旧特征）；`/api/ai/build-from-prompt/stream` 增加断连 `finally` 取消后台任务；FastAPI 版本号同步至 `0.9.118`；修正 `HANDOFF.md` 中 CI 与测试耗时说明。
+
 ## v0.9.117 — 2026-12-20
 
 ### 型腔底面等共面高亮闪动（z-fight）
