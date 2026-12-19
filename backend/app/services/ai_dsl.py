@@ -400,6 +400,90 @@ def apply_ai_dsl_ops(
                 part.has_body = True
                 notes.append(f"已添加抽壳（壁厚 {wall:g}mm）")
 
+            elif op == "add_freeform":
+                pts_raw = raw.get("outline_points") or raw.get("polygon_points") or []
+                pts = [[float(p[0]), float(p[1])] for p in pts_raw if isinstance(p, (list, tuple)) and len(p) >= 2]
+                if len(pts) < 3:
+                    errors.append(f"op[{i}] add_freeform: 轮廓至少需要 3 个顶点")
+                    continue
+                part.part_shape = "freeform"
+                part.outline_points = pts
+                xs = [p[0] for p in pts]
+                ys = [p[1] for p in pts]
+                part.length_x = max(5.0, round(max(xs) - min(xs), 2))
+                part.width_y = max(5.0, round(max(ys) - min(ys), 2))
+                if raw.get("thickness_z"):
+                    part.thickness_z = max(0.5, float(raw["thickness_z"]))
+                part.has_body = True
+                part.has_stock = True
+                notes.append(f"已设定自由轮廓外形（{len(pts)} 顶点）")
+
+            elif op == "add_revolve":
+                pts_raw = raw.get("polygon_points") or []
+                pts = [[float(p[0]), float(p[1])] for p in pts_raw if isinstance(p, (list, tuple)) and len(p) >= 2]
+                if len(pts) < 3:
+                    errors.append(f"op[{i}] add_revolve: 剖面至少需要 3 个顶点")
+                    continue
+                fid = _unique_id("f_dsl_rv", used_ids)
+                part.features.append(
+                    FeatureItem(
+                        id=fid,
+                        name=str(raw.get("name") or "旋转特征"),
+                        type="revolve",
+                        x=float(raw.get("x", part.length_x / 2.0)),
+                        y=float(raw.get("y", part.width_y / 2.0)),
+                        depth=max(0.5, float(raw.get("depth", part.thickness_z))),
+                        polygon_points=pts,
+                        enabled=True,
+                    )
+                )
+                part.has_body = True
+                notes.append("已添加旋转特征")
+
+            elif op == "add_sweep":
+                path_raw = raw.get("sweep_path") or []
+                path = [[float(p[0]), float(p[1]), float(p[2]) if len(p) >= 3 else 0.0] for p in path_raw if isinstance(p, (list, tuple)) and len(p) >= 2]
+                if len(path) < 2:
+                    errors.append(f"op[{i}] add_sweep: 扫掠路径至少需要 2 个点")
+                    continue
+                diam = max(0.5, float(raw.get("sweep_diameter", raw.get("diameter", 6.0))))
+                fid = _unique_id("f_dsl_sw", used_ids)
+                part.features.append(
+                    FeatureItem(
+                        id=fid,
+                        name=str(raw.get("name") or f"扫掠特征 Ø{diam:g}"),
+                        type="sweep",
+                        x=part.length_x / 2.0,
+                        y=part.width_y / 2.0,
+                        diameter=diam,
+                        depth=diam,
+                        enabled=True,
+                    )
+                )
+                part.has_body = True
+                notes.append(f"已添加扫掠特征（Ø{diam:g}）")
+
+            elif op == "add_loft":
+                secs = raw.get("loft_sections") or []
+                if len(secs) < 2:
+                    errors.append(f"op[{i}] add_loft: 放样至少需要 2 个截面")
+                    continue
+                h = max(0.5, float(raw.get("loft_height", raw.get("depth", 10.0))))
+                fid = _unique_id("f_dsl_lf", used_ids)
+                part.features.append(
+                    FeatureItem(
+                        id=fid,
+                        name=str(raw.get("name") or f"放样特征 高{h:g}"),
+                        type="loft",
+                        x=part.length_x / 2.0,
+                        y=part.width_y / 2.0,
+                        depth=h,
+                        enabled=True,
+                    )
+                )
+                part.has_body = True
+                notes.append(f"已添加放样特征（高 {h:g}mm）")
+
             else:
                 errors.append(f"op[{i}]: 未知操作类型 {op!r}")
         except (TypeError, ValueError) as exc:

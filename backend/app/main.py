@@ -58,6 +58,7 @@ from app.services.cam_engine import (
     generate_operations_and_toolpaths,
 )
 from app.services.cadquery_export import build_cadquery_script
+from app.services.surface_toolpath import clip_poly_rect_full
 from app.services.engraving import (
     generate_text_engrave_strokes,
     generate_vcarve_engrave_strokes,
@@ -73,7 +74,7 @@ from app.services.step_parser import (
 
 app = FastAPI(
     title="智铣工坊 · AI CNC 新手编程引擎",
-    version="0.9.127",
+    version="0.9.128",
     description="面向新手的三轴 CNC（三菱 M60/M70 无刀库 & FluidNC 桌面机）工艺规划、AI 部位审查与安全 G 代码生成后端。",
 )
 
@@ -126,10 +127,15 @@ def build_plan(req: PlanRequest):
         if _cached_plan is not None:
             _PLAN_CACHE.move_to_end(_cache_key)
             return _cached_plan
+    if req.custom_machine is None and req.machine_id not in MACHINES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"未知机床 ID: {req.machine_id}，可选值：{', '.join(MACHINES.keys())}",
+        )
     base_machine = (
         req.custom_machine
         if req.custom_machine is not None
-        else MACHINES.get(req.machine_id, MACHINES["mitsubishi_m70_manual"])
+        else MACHINES[req.machine_id]
     )
     machine = apply_machine_override(base_machine, req.machine_override)
     material = MATERIALS.get(req.part.material_id, MATERIALS["a3_steel"])
@@ -493,10 +499,15 @@ def ai_status():
 @app.post("/api/ai/agent-plan", response_model=AgentPlanResponse)
 async def ai_agent_plan(req: AgentPlanRequest):
     """多步自主工艺 Agent：计划→执行→CAM 安检复核→再修，返回候选方案（需用户确认后应用）。"""
+    if req.custom_machine is None and req.machine_id not in MACHINES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"未知机床 ID: {req.machine_id}，可选值：{', '.join(MACHINES.keys())}",
+        )
     base_machine = (
         req.custom_machine
         if req.custom_machine is not None
-        else MACHINES.get(req.machine_id, MACHINES["mitsubishi_m70_manual"])
+        else MACHINES[req.machine_id]
     )
     machine = apply_machine_override(base_machine, req.machine_override)
     material = MATERIALS.get(req.part.material_id, MATERIALS["a3_steel"])
@@ -609,6 +620,50 @@ def preview_vcarve_engrave(req: VCarveEngraveRequest):
         holes=holes or None,
     )
     return {"strokes": strokes, "stroke_count": len(strokes)}
+
+
+@app.post("/api/geometry/part-profile")
+def get_unified_part_profile(part: PartModel):
+    """前后端几何单一权威源：一次性输出经过 Shapely 裁剪后的零件外轮廓与全部特征区域（保留 MultiPolygon + 内孔）。"""
+    from app.services.arc_sampling import circle_points
+
+    lx, ly = float(part.length_x), float(part.width_y)
+    outer = (
+        [[float(p[0]), float(p[1])] for p in part.outline_points]
+        if part.outline_points and len(part.outline_points) >= 3
+        else [[0.0, 0.0], [lx, 0.0], [lx, ly], [0.0, ly]]
+    )
+    feats_out: list[dict] = []
+    for f in part.features:
+        if not f.enabled:
+            continue
+        regions: list[dict] = []
+        if f.polygon_points and len(f.polygon_points) >= 3:
+            regions = clip_poly_rect_full(f.polygon_points, lx, ly)
+        elif f.type == "hole" and f.diameter:
+            pts = [[x, y] for x, y in circle_points(f.x, f.y, float(f.diameter) / 2.0)]
+            regions = clip_poly_rect_full(pts, lx, ly)
+        elif f.length and f.width:
+            hw, hh = float(f.length) / 2.0, float(f.width) / 2.0
+            pts = [[f.x - hw, f.y - hh], [f.x + hw, f.y - hh], [f.x + hw, f.y + hh], [f.x - hw, f.y + hh]]
+            regions = clip_poly_rect_full(pts, lx, ly)
+        feats_out.append({
+            "id": f.id,
+            "name": f.name,
+            "type": f.type,
+            "depth": f.depth,
+            "through": bool(f.through),
+            "sketch_clipped": bool(f.sketch_clipped),
+            "regions": regions,
+        })
+    return {
+        "part_id": part.id,
+        "length_x": lx,
+        "width_y": ly,
+        "thickness_z": float(part.thickness_z),
+        "outer": outer,
+        "features": feats_out,
+    }
 
 
 @app.post("/api/export/step")

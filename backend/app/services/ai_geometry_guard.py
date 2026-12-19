@@ -742,14 +742,13 @@ def self_check_part_against_prompt(part: PartModel, prompt: str) -> list[str]:
             if not checked and len(holes) < 4:
                 issues.append(f"要求 {sq_dx:g}×{sq_dy:g} 方阵，但只有 {len(holes)} 个孔")
 
-    # 2) 孔数量（N 个 ... 孔）
+    # 2) 孔数量（累加所有 N 个 ... 孔，避免「1个中心孔 + 6个圆周孔」误报成「说1个实际7个」）
     _cn = {"一": 1, "两": 2, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
-    mq = re.search(r"([0-9]+|[一二两三四五六七八九十])\s*个\s*[^，。；、]{0,6}?孔", txt)
-    if mq and holes:
-        tok = mq.group(1)
-        exp_n = int(tok) if tok.isdigit() else _cn.get(tok, 0)
-        if exp_n and len(holes) != exp_n:
-            issues.append(f"说 {exp_n} 个孔，实际有 {len(holes)} 个")
+    _hole_matches = re.findall(r"([0-9]+|[一二两三四五六七八九十])\s*个\s*[^，。；、]{0,8}?孔", txt)
+    if _hole_matches and holes:
+        total_exp = sum(int(t) if t.isdigit() else _cn.get(t, 0) for t in _hole_matches)
+        if total_exp > 0 and len(holes) < total_exp:
+            issues.append(f"要求 {total_exp} 个孔，实际只有 {len(holes)} 个")
 
     # 3) 直径核对（要求提到 ØX 但没有任何孔匹配）
     if holes:
@@ -762,22 +761,24 @@ def self_check_part_against_prompt(part: PartModel, prompt: str) -> list[str]:
                 issues.append(f"要求 Ø{want_d:g} 的孔，实际孔径是 {got}")
                 break
 
-    # 4) 外框尺寸（长×宽×厚）
-    mdims = re.search(r"(\d+(?:\.\d+)?)\s*[×xX*]\s*(\d+(?:\.\d+)?)\s*(?:[×xX*]\s*(\d+(?:\.\d+)?))?", txt)
-    if mdims:
+    # 4) 外框尺寸（长×宽×厚）——排除局部特征（型腔/槽/凸台/孔距）的 2D 尺寸误报
+    for mdims in re.finditer(r"(\d+(?:\.\d+)?)\s*[×xX*]\s*(\d+(?:\.\d+)?)\s*(?:[×xX*]\s*(\d+(?:\.\d+)?))?", txt):
         dl = float(mdims.group(1))
         dw = float(mdims.group(2))
         dh = float(mdims.group(3)) if mdims.group(3) else None
-        # 只在数字看起来像外形尺寸时比较（排除 31×31 孔距这类）
-        is_spacing = bool(re.search(r"孔距|方阵|孔间|间距", txt))
-        if not is_spacing and dl >= 10 and dw >= 10:
-            dims_ok = (abs(dl - part.length_x) <= 0.8 and abs(dw - part.width_y) <= 0.8) or (
-                abs(dl - part.width_y) <= 0.8 and abs(dw - part.length_x) <= 0.8
-            )
-            if not dims_ok:
-                issues.append(f"说 {dl:g}×{dw:g}，实际板子 {part.length_x:g}×{part.width_y:g}")
-            if dh is not None and dh >= 1 and abs(dh - part.thickness_z) > 0.5:
-                issues.append(f"说厚 {dh:g}，实际厚 {part.thickness_z:g}")
+        ctx_after = txt[mdims.end(): mdims.end() + 14]
+        ctx_before = txt[max(0, mdims.start() - 12): mdims.start()]
+        is_local = bool(re.search(r"孔距|方阵|孔间|间距|型腔|直槽|槽|凸台|盲腔|凹槽|内腔|再加|新增", ctx_before + ctx_after))
+        if is_local or dl < 10 or dw < 10:
+            continue
+        dims_ok = (abs(dl - part.length_x) <= 0.8 and abs(dw - part.width_y) <= 0.8) or (
+            abs(dl - part.width_y) <= 0.8 and abs(dw - part.length_x) <= 0.8
+        )
+        if not dims_ok:
+            issues.append(f"说 {dl:g}×{dw:g}，实际板子 {part.length_x:g}×{part.width_y:g}")
+        if dh is not None and dh >= 1 and abs(dh - part.thickness_z) > 0.5:
+            issues.append(f"说厚 {dh:g}，实际厚 {part.thickness_z:g}")
+        break
 
     # 5) 螺纹规格
     mt = re.search(r"\b(M(?:3|4|5|6|8|10|12))\b", txt, re.IGNORECASE)

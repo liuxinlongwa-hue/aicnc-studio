@@ -3259,4 +3259,31 @@ def generate_operations_and_toolpaths(
         safe_z=effective_safe_z,
         clear_z=min(effective_safe_z, 5.0),
     )
+    # IPW 毛坯残料追踪：对型腔工序检查未切残料面积，提醒二次开粗/小刀清角
+    if HAS_SHAPELY and any(op.op_type == "pocket_adaptive" and not op.skipped for op in operations):
+        try:
+            from app.services.cam_ipw import IPWTracker
+
+            _feat_map = {f.id: f for f in part.features}
+            _segs_by_op: dict[str, list[ToolpathSegment]] = {}
+            for _sg in all_segments:
+                _segs_by_op.setdefault(_sg.op_id, []).append(_sg)
+            for _op in operations:
+                if _op.op_type != "pocket_adaptive" or _op.skipped:
+                    continue
+                _f = _feat_map.get(_op.feature_id)
+                if not _f:
+                    continue
+                _pts = [(float(p[0]) - ox, float(p[1]) - oy) for p in _skip_outline_points(_f)]
+                if len(_pts) < 3:
+                    continue
+                _ipw = IPWTracker(-ox, -oy, part.length_x - ox, part.width_y - oy)
+                _ipw.record_segments(_segs_by_op.get(_op.id, []), _op.tool_diameter)
+                _rep = _ipw.inspect_target(_pts, min_rest_area_mm2=1.0)
+                if _rep.needs_rest_rough and _rep.clearance_ratio < 0.96:
+                    _msg = f"残料追踪：已清除 {_rep.clearance_ratio * 100:.1f}%，剩余约 {_rep.remaining_area_mm2:.1f}mm²（建议换小刀做二次清角）"
+                    if _msg not in _op.messages:
+                        _op.messages.append(_msg)
+        except Exception:
+            pass
     return operations, all_segments, tool_changes

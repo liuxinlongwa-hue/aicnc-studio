@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.9.128 — 2026-12-20
+
+### 里程碑稳定版：IPW 残料追踪、统一几何权威源、AI DSL 全原语与自检零误报
+- **AI 模块全面加固**：
+  - `ai_dsl.py` 补齐 `add_freeform` / `add_revolve` / `add_sweep` / `add_loft` 复杂 3D 原语，策略近义词自动归一化防丢特征；
+  - `self_check_part_against_prompt` 修复孔数量累加与局部特征尺寸误报。
+- **非法 `machine_id` 严格拦截**：`/api/plan` 对未知 `machine_id` 返回 HTTP 400（修复 `test_cad_compiler_eval.py` 错误预设 ID `mitsubishi_m70_vmc`）。
+- **IPW 毛坯残料追踪**：新增 `cam_ipw.py` 并接入 `cam_engine.py`，自动检查型腔清除率与剩余残料面积并提示二次清角。
+- **前后端几何单一权威源**：后端新增 `POST /api/geometry/part-profile`（保留 MultiPolygon + 内孔），前端 `client.ts` 新增 `fetchUnifiedPartProfile` 与 `previewVCarveEngrave`。
+- 清理全部旧历史 tag，仅保留本最新稳定版 tag **`v0.9.128`**。
+
 ## v0.9.127 — 2026-12-20
 
 ### 全覆盖建模与刀路矩阵端到端回归测试

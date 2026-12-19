@@ -66,7 +66,7 @@ class TestCADCompilerGoldenEval(unittest.TestCase):
         part.features = feats
         res = self.client.post(
             "/api/plan",
-            json={"part": part.model_dump(), "machine_id": "mitsubishi_m70_vmc", "origin_mode": "top_center"},
+            json={"part": part.model_dump(), "machine_id": "mitsubishi_m70_manual", "origin_mode": "top_center"},
         )
         self.assertEqual(res.status_code, 200)
         data = res.json()
@@ -117,7 +117,7 @@ class TestCADCompilerGoldenEval(unittest.TestCase):
         part.features = [af, sf]
         res = self.client.post(
             "/api/plan",
-            json={"part": part.model_dump(), "machine_id": "mitsubishi_m70_vmc", "origin_mode": "top_center"},
+            json={"part": part.model_dump(), "machine_id": "mitsubishi_m70_manual", "origin_mode": "top_center"},
         )
         self.assertEqual(res.status_code, 200)
         data = res.json()

@@ -95,6 +95,29 @@ class TestAIDsl(unittest.TestCase):
         self.assertEqual(part.features[4].slot_strategy, "linear_ramp")
         self.assertEqual(part.features[5].pocket_strategy, "adaptive")
 
+    def test_complex_3d_primitives_and_self_check_no_false_positive(self) -> None:
+        from app.services.ai_geometry_guard import self_check_part_against_prompt
+
+        part, _, errors, _ = apply_ai_dsl_ops(
+            None,
+            [
+                {"op": "add_freeform", "outline_points": [[0, 0], [80, 0], [80, 80], [0, 80]], "thickness_z": 8},
+                {"op": "add_hole_pattern", "pattern": "single", "x": 40, "y": 40, "diameter": 12, "through": True},
+                {"op": "add_hole_pattern", "pattern": "circular", "count": 6, "bcd": 50, "diameter": 4, "depth": 5},
+                {"op": "add_revolve", "polygon_points": [[0, 0], [10, 0], [10, 8]]},
+                {"op": "add_sweep", "sweep_path": [[0, 0, 0], [20, 0, 0]], "sweep_diameter": 4},
+                {"op": "add_loft", "loft_sections": [[[0, 0], [10, 0], [10, 10]], [[0, 0], [5, 0], [5, 5]]], "loft_height": 12},
+            ],
+        )
+        self.assertEqual(errors, [])
+        self.assertEqual(part.part_shape, "freeform")
+        # 「1 个中心孔 + 6 个圆周孔」以及「加 16×12 型腔」都不再误报
+        issues = self_check_part_against_prompt(
+            part,
+            "新建 80×80×8 铝板，中心 1 个 Ø12 通孔，周围圆周阵列 6 个 Ø4 盲孔，再加一个 16×12 型腔",
+        )
+        self.assertEqual(issues, [])
+
 
 if __name__ == "__main__":
     unittest.main()

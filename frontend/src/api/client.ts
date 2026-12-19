@@ -309,6 +309,54 @@ export function previewTextEngrave(payload: {
   });
 }
 
+export function previewVCarveEngrave(payload: {
+  outer_contour: number[][];
+  holes?: number[][][];
+  angle_deg?: number;
+  max_depth_mm?: number;
+  step_mm?: number;
+}): Promise<{ strokes: number[][][]; stroke_count: number }> {
+  return requestJson(`${API_BASE}/engrave/vcarve`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface UnifiedPartProfileRegion {
+  outer: number[][];
+  holes: number[][][];
+  area: number;
+}
+
+export interface UnifiedPartProfileFeature {
+  id: string;
+  name: string;
+  type: string;
+  depth: number;
+  through: boolean;
+  sketch_clipped: boolean;
+  regions: UnifiedPartProfileRegion[];
+}
+
+export interface UnifiedPartProfile {
+  part_id: string;
+  length_x: number;
+  width_y: number;
+  thickness_z: number;
+  outer: number[][];
+  features: UnifiedPartProfileFeature[];
+}
+
+/** 获取后端 Shapely 单一权威源的裁剪后零件与特征轮廓包（含 MultiPolygon 与内孔）。 */
+export function fetchUnifiedPartProfile(part: PartModel): Promise<UnifiedPartProfile> {
+  return requestJson<UnifiedPartProfile>(`${API_BASE}/geometry/part-profile`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(part),
+  });
+}
+
 export async function uploadEngraveImage(payload: {
   file: File;
   width_mm: number;
