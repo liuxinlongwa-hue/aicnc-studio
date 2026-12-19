@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.124 — 2026-12-20
+
+### AI DSL 示例切换、去重冗余几何 helper 与集成测试
+- **`ai_service.py`**：将 `system_prompt` 末尾默认输出示例从完整 `part` JSON 切换为紧凑 `dsl_ops` 示例，仅在 `freeform`/`revolve`/`sweep`/`loft`/`shell`/`engrave_text` 或清空文档时回退完整 `part`，降低输出 token 与截断/误复原概率。
+- **`facePlateGeometry.ts`**：删除重复实现的 `createPolygonPathCW`，统一复用 `viewportGeometry.ts` 导出。
+- 新增 `backend/tests/test_ai_dsl_integration.py` 验证 `build_part_from_prompt` 走 `dsl_ops` 时单次调用、零 schema 自修重试、保留既有特征。
+- 验证：后端 `213/213 OK`（`8.703s`），前端 `tsc` + `30 files / 121 passed` + `vite build` 全通过。
+
 ## v0.9.123 — 2026-12-20
 
 ### V-Carve API、AI DSL 提示词启用与仿真 Worker 客户端封装

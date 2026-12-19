@@ -1192,26 +1192,16 @@ async def build_part_from_prompt(
             "支持的 material_id: " + _material_catalog_text() + "。\n"
             "支持的 stock_shape: rectangular | cylindrical | l_shaped | irregular_cast。\n"
             "支持的 feature type: top_face | hole | pocket | slot | contour | boss | engrave_text。\n"
-            "必须严格返回合法 JSON 对象（json_object 模式）：\n"
+            "必须严格返回合法 JSON 对象（json_object 模式）。【首选极简 dsl_ops 格式，省 token 防截断、不丢旧特征】：\n"
             "{\n"
-            '  "summary": "已建 120×80×22 A3钢板，含 2 个 Ø30 盲孔",\n'
-            '  "undo_steps": 0,\n'
-            '  "redo_steps": 0,\n'
-            '  "parsed_steps": ["毛坯 120×80×22 A3钢", "顶面飞面 1.5mm", "2个 Ø30×深10 盲孔"],\n'
-            '  "part": {\n'
-            '    "name": "零件名称",\n'
-            '    "part_shape": "rectangular",\n'
-            '    "outline_points": [],\n'
-            '    "length_x": 120, "width_y": 80, "thickness_z": 20,\n'
-            '    "stock_shape": "rectangular", "stock_x": 124, "stock_y": 84, "stock_z": 21.5, "stock_top_allowance": 1.5,\n'
-            '    "origin_mode": "top_center", "material_id": "a3_steel",\n'
-            '    "features": [\n'
-            '      {"id":"f_top","name":"顶面飞面","type":"top_face","x":60,"y":40,"length":120,"width":80,"depth":1.5},\n'
-            '      {"id":"f_h1","name":"左盲孔 Ø30×深10","type":"hole","x":35,"y":40,"diameter":30,"depth":10,"through":false,"hole_strategy":"helical_bore"},\n'
-            '      {"id":"f_h2","name":"右盲孔 Ø30×深10","type":"hole","x":85,"y":40,"diameter":30,"depth":10,"through":false,"hole_strategy":"helical_bore"}\n'
-            "    ]\n"
-            "  }\n"
-            "}"
+            '  "summary": "已建 120×80×12 铝板，含 4 个 Ø6 安装孔",\n'
+            '  "parsed_steps": ["板料 120×80×12 铝", "4 个 Ø6 通孔矩形阵列"],\n'
+            '  "dsl_ops": [\n'
+            '    {"op":"create_plate","length_x":120,"width_y":80,"thickness_z":12,"material_id":"al_6061"},\n'
+            '    {"op":"add_hole_pattern","pattern":"rectangular","nx":2,"ny":2,"dx":80,"dy":40,"diameter":6,"through":true,"name":"安装孔"}\n'
+            "  ]\n"
+            "}\n"
+            "仅当需求涉及 freeform/revolve/sweep/loft/shell/engrave_text 或清空文档等 dsl_ops 未覆盖的能力时，才改为返回完整 \"part\": {...}（或 \"operations\": [...]）。"
         )
 
         _tool_catalog = [t for t in (tools or []) if t.enabled is not False]

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { FeatureItem, PartModel } from '../types/cnc';
+import { createPolygonPathCW } from './viewportGeometry';
 
 /**
  * 顶面/底面「拾取板」几何：把孔、槽、型腔从大板上挖掉（ShapeGeometry holes）。
@@ -126,22 +127,6 @@ export function holesConflict(a: Point2[], b: Point2[]): boolean {
     }
   }
   return false;
-}
-
-/** 和 Viewport3D 原实现一致：把草图多边形转成顺时针 Path（配合外轮廓 CCW 才能正确掏空）。 */
-function createPolygonPathCW(points: number[][], offsetX: number, offsetY: number): THREE.Path {
-  let area2 = 0;
-  for (let i = 0; i < points.length; i++) {
-    const a = points[i];
-    const b = points[(i + 1) % points.length];
-    area2 += a[0] * b[1] - b[0] * a[1];
-  }
-  const ordered = area2 > 0 ? [...points].reverse() : points;
-  const path = new THREE.Path();
-  path.moveTo(ordered[0][0] - offsetX, ordered[0][1] - offsetY);
-  for (let i = 1; i < ordered.length; i++) path.lineTo(ordered[i][0] - offsetX, ordered[i][1] - offsetY);
-  path.closePath();
-  return path;
 }
 
 /** 把路径/多边形裁剪到 [-hw, hw] × [-hh, hh]（Sutherland-Hodgman）。 */
