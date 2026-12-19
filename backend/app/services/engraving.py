@@ -709,3 +709,23 @@ def _binary_array_to_scan_strokes(
             else:
                 strokes.append([[x1, y, round(z_cut, 3)], [x2, y, round(z_cut, 3)]])
     return strokes
+
+
+def generate_vcarve_engrave_strokes(
+    outer_contour: list[tuple[float, float]],
+    angle_deg: float = 60.0,
+    max_depth_mm: float = 2.0,
+    step_mm: float = 0.25,
+    holes: list[list[tuple[float, float]]] | None = None,
+) -> list[list[list[float]]]:
+    """基于 vcarve 变深中轴核心，把闭合轮廓转为带精确 Z 值的 3D V-Carve 雕刻笔画。"""
+    from app.services.vcarve import generate_vcarve_medial_passes
+
+    passes = generate_vcarve_medial_passes(
+        outer=outer_contour,
+        angle_deg=angle_deg,
+        max_depth_mm=max_depth_mm,
+        step_mm=step_mm,
+        holes=holes,
+    )
+    return [[[p.x, p.y, p.z] for p in path] for path in passes if len(path) >= 2]

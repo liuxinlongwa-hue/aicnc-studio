@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.122 — 2026-12-20
+
+### 新架构底座接入主链路
+- **CAM 出口**：`cam_engine.py` 的 `generate_operations_and_toolpaths` 出口接入 `run_linking_pipeline`（自动清理零长度冗余段并把同工序内安全抬刀降至 `clear_z`）。
+- **AI 建模主链路**：`ai_service.py` 支持 LLM 返回 `dsl_ops` 时直接走 `apply_ai_dsl_ops`（跳过整份 JSON `part` 校验、保留既有特征、结构化错误写入 `self_check`），同时 100% 兼容原有 `part` / `operations` 路径。
+- **雕刻模块**：`engraving.py` 新增 `generate_vcarve_engrave_strokes`，调用 `vcarve.generate_vcarve_medial_passes` 输出标准 3D `[x, y, z]` 变深 V-Carve 雕刻笔画。
+- 后端全量测试增至 `211/211 OK`（`8.279s`）。
+
 ## v0.9.121 — 2026-12-20
 
 ### 面向 Fusion 360 / UG 的五大架构底座升级

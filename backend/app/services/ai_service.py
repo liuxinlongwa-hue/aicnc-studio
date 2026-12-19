@@ -15,6 +15,7 @@ import httpx
 from dotenv import load_dotenv
 
 from app.data.presets import DEFAULT_BLANK_PART, MATERIALS
+from app.services.ai_dsl import apply_ai_dsl_ops
 from app.services.sketch_solver import solve_sketch_constraints
 from app.services.feature_links import propagate_feature_links
 from app.models.schemas import (
@@ -1321,6 +1322,19 @@ async def build_part_from_prompt(
                         data = _retry_data
                         actual_model = _retry_data.get("model", actual_model)
                 parsed = _extract_json_block(content_str)
+                if isinstance(parsed.get("dsl_ops"), list) and parsed["dsl_ops"]:
+                    _dsl_part, _dsl_notes, _dsl_errs, _dsl_ovs = apply_ai_dsl_ops(current_part, parsed["dsl_ops"])
+                    _dsl_part, _san_notes = _sanitize_ai_part(_dsl_part)
+                    _dsl_part = _infer_has_body(_dsl_part)
+                    _dsl_check = list(_dsl_errs) + self_check_part_against_prompt(_dsl_part, prompt)
+                    return TextToCADResponse(
+                        used_live_ai=True,
+                        provider_label=f"{provider.upper()} · {actual_model}（DSL）",
+                        part=_dsl_part,
+                        summary=str(parsed.get("summary") or "、".join(_dsl_notes[:3]) or "已按增量 DSL 更新模型"),
+                        parsed_steps=(_dsl_notes + _san_notes)[:6],
+                        self_check=_dsl_check,
+                    )
                 _schema_probs = _ai_model_schema_problems(parsed)
                 if _schema_probs:
                     # 结构校验没过 → 按官方多轮对话规范：把「模型原回复 + 校验报错」追加到 messages，让模型一键自修（1 轮）

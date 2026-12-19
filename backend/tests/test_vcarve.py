@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import unittest
 
+from app.services.engraving import generate_vcarve_engrave_strokes
 from app.services.vcarve import generate_vcarve_medial_passes, vcarve_depth_for_clearance
 
 
@@ -27,6 +28,12 @@ class TestVCarve(unittest.TestCase):
         inner_max_depth = max(-p.z for p in passes[-1])
         self.assertGreater(inner_max_depth, outer_max_depth)
         self.assertLessEqual(inner_max_depth, 3.001)
+
+    def test_engraving_vcarve_strokes_format(self) -> None:
+        rect = [(0.0, 0.0), (12.0, 0.0), (12.0, 4.0), (0.0, 4.0)]
+        strokes = generate_vcarve_engrave_strokes(rect, angle_deg=60.0, max_depth_mm=2.0, step_mm=0.5)
+        self.assertGreaterEqual(len(strokes), 2)
+        self.assertTrue(all(len(pt) == 3 and pt[2] < 0 for st in strokes for pt in st))
 
 
 if __name__ == "__main__":

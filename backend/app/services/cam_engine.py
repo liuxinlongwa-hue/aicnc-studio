@@ -35,6 +35,7 @@ from app.services.arc_sampling import (
     round_quad_segs,
     smooth_arc_polygon,
 )
+from app.services.cam_linking import run_linking_pipeline
 
 
 def apply_machine_override(
@@ -3253,4 +3254,9 @@ def generate_operations_and_toolpaths(
                 op.tool_change_note = f"需手动换刀：卸下 T{prev_tool_num:02d}，换装 T{op.tool_number:02d}（{op.tool_name}）并重新对 Z0"
         prev_tool_num = op.tool_number
 
+    all_segments, _linking_stats = run_linking_pipeline(
+        all_segments,
+        safe_z=effective_safe_z,
+        clear_z=min(effective_safe_z, 5.0),
+    )
     return operations, all_segments, tool_changes
