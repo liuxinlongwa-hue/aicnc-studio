@@ -9,9 +9,9 @@
 |---|---|
 | 本地目录 | /Users/shashademac/Desktop/AICNC |
 | 远端 | https://github.com/liuxinlongwa-hue/aicnc-studio.git（main） |
-| 当前版本 | frontend/package.json & backend FastAPI **0.9.126**；tag `v0.9.126` |
+| 当前版本 | frontend/package.json & backend FastAPI **0.9.127**；tag `v0.9.127` |
 | 技术栈 | 前端 React 18 + TS + Vite + three.js；后端 FastAPI + pydantic + shapely 2.2.0（+ OCC 实体内核可选） |
-| 测试 | 前端 vitest 30 文件 / **121 条**（~1s）；后端 unittest **215 条**（实测 **~8-9s**） |
+| 测试 | 前端 vitest 30 文件 / **121 条**（~1s）；后端 unittest **218 条**（实测 **~8-9s**） |
 | 本地服务 | Vite dev http://127.0.0.1:5173；uvicorn 127.0.0.1:8000（无 --reload） |
 | AI | 后端 .env 里有 DeepSeek key（deepseek-flash，AI 参数优化 / 流式建模会真调） |
 

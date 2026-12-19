@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.9.127 — 2026-12-20
+
+### 全覆盖建模与刀路矩阵端到端回归测试
+- 新增 `backend/tests/test_full_machining_matrix.py`，真实跑通 `/api/plan` 全链路：
+  - 普通建模：飞面铣刀盘(`face_mill`) + 钻头(`peck_drill`) + 螺旋镗(`helical_bore`) + 倒角(`chamfer_mill`) + 外轮廓清边(`contour_finish`) + 去刀痕/弹簧光刀(`finish`/`spring`)；
+  - 复杂零件：常规/摆线型腔(`pocket_adaptive`) + 摆线直槽(`slot_trochoidal`) + 凸台(`boss_mill`) + 刻字(`engrave_text`)；
+  - 螺纹加工：工业机三菱 M70 `M6`/`M8` 攻丝 vs 桌面机 `fluidnc_servo_750w` 自动转螺纹铣刀（严禁 `G84`）。
+- 全部场景零 NaN/Inf、G 代码非空；后端 `218/218 OK`（`8.542s`），前端 `tsc` + `30 files / 121 passed` 全通过。
+
 ## v0.9.126 — 2026-12-20
 
 ### 真实 DeepSeek 多场景回归修复策略别名丢特征 + 新手大白话术语
