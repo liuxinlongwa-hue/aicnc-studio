@@ -178,31 +178,57 @@ def _depth_layer_zs(z_bottom: float, ap: float, z_top: float = 0.0) -> list[floa
 
 
 
-def _clip_poly_rect(points: list, lx: float, ly: float) -> list:
-    """用 Shapely 把 polygon 裁到工件矩形 [0,lx]×[0,ly]（统一几何内核第一步）。
+def clip_poly_rect_full(
+    points: list,
+    lx: float,
+    ly: float,
+    holes: list[list] | None = None,
+) -> list[dict]:
+    """完整版矩形裁剪：保留 MultiPolygon 所有分块与所有内孔（interiors）。
 
-    裁剪后对仍然「像圆弧」的边界段做圆拟合 + 弦高 ≤0.01mm 的自适应重采样：
-    64 点低分辨率圆被裁后单弦弦高约 0.03mm（半径越大越夸张）→ 仿真边界锯齿；
-    只平滑弧段（含弧与裁剪直边的桥接点），工件边界直边与尖角保持原样。
+    返回：[{"outer": [[x,y],...], "holes": [[[x,y],...], ...], "area": float}, ...]
+    供几何内核统一输出与支持带岛/多块裁剪的刀路/拾取板使用。
     """
     try:
         from shapely.geometry import Polygon as _SP, box as _sbox
-        g = _SP([(float(p[0]), float(p[1])) for p in points]).intersection(_sbox(0.0, 0.0, lx, ly))
-        if g.geom_type == "MultiPolygon" and not g.is_empty:
-            g = max(g.geoms, key=lambda q: q.area)
-        if g.geom_type == "Polygon" and not g.is_empty:
-            coords = [[float(x), float(y)] for x, y in list(g.exterior.coords)[:-1]]
+
+        shell = [(float(p[0]), float(p[1])) for p in points]
+        hole_rings = [[(float(q[0]), float(q[1])) for q in h] for h in (holes or []) if len(h) >= 3]
+        poly = _SP(shell, holes=hole_rings or None)
+        if not poly.is_valid:
+            poly = poly.buffer(0)
+        g = poly.intersection(_sbox(0.0, 0.0, float(lx), float(ly)))
+        if g.is_empty:
+            return []
+        polys = [q for q in (list(g.geoms) if hasattr(g, "geoms") else [g]) if q.geom_type == "Polygon" and not q.is_empty]
+        polys.sort(key=lambda q: q.area, reverse=True)
+        out: list[dict] = []
+        for q in polys:
+            outer = [[float(x), float(y)] for x, y in list(q.exterior.coords)[:-1]]
             try:
-                _sm = smooth_arc_polygon(coords, (0.0, 0.0, float(lx), float(ly)))
+                _sm = smooth_arc_polygon(outer, (0.0, 0.0, float(lx), float(ly)))
                 if _sm and len(_sm) >= 3:
-                    _sg = _SP([(float(q[0]), float(q[1])) for q in _sm])
-                    # 平滑只允许小幅改变面积（防止误拟合成别的形状）
-                    if _sg.is_valid and g.area > 1e-9 and 0.97 * g.area <= _sg.area <= 1.03 * g.area:
-                        coords = _sm
+                    _sg = _SP([(float(a), float(b)) for a, b in _sm])
+                    if _sg.is_valid and q.area > 1e-9 and 0.97 * q.area <= _sg.area <= 1.03 * q.area:
+                        outer = _sm
             except Exception:
                 pass
-            return coords
-        return []
+            interiors = [
+                [[float(x), float(y)] for x, y in list(ring.coords)[:-1]]
+                for ring in q.interiors
+                if len(ring.coords) >= 4
+            ]
+            out.append({"outer": outer, "holes": interiors, "area": float(q.area)})
+        return out
     except Exception:
-        return points
+        return []
+
+
+def _clip_poly_rect(points: list, lx: float, ly: float) -> list:
+    """用 Shapely 把 polygon 裁到工件矩形 [0,lx]×[0,ly]（兼容旧接口：取最大外轮廓）。
+
+    如需保留 MultiPolygon 全部分块与内孔，请使用 `clip_poly_rect_full`。
+    """
+    parts = clip_poly_rect_full(points, lx, ly)
+    return parts[0]["outer"] if parts else []
 

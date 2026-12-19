@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.9.121 — 2026-12-20
+
+### 面向 Fusion 360 / UG 的五大架构底座升级
+- **AI 增量操作 DSL（`backend/app/services/ai_dsl.py`）**：新增 `apply_ai_dsl_ops`，支持 `create_plate` / `add_hole_pattern` / `add_pocket` / `add_slot` / `modify_feature` / `delete_feature` / `set_cam_override` 增量操作与结构化错误返回，替代整份 JSON 重吐。
+- **几何内核 MultiPolygon + 内孔全支持（`surface_toolpath.py`）**：新增 `clip_poly_rect_full`，完整保留所有分块与 `interiors` 内孔（旧 `_clip_poly_rect` 保持兼容，关闭 `HANDOFF.md` §6 遗留）。
+- **CAM 统一 Leads & Linking 管道（`backend/app/services/cam_linking.py`）**：收口零长度段清理（保留整圆圆弧）、同工序最小避让高度 `clear_z` 降低与快移/切削行程统计。
+- **雕刻 V-Carve 变深核心（`backend/app/services/vcarve.py`）**：基于 Shapely 多级等距内缩距离场估算 V 型刀变深中轴路径（尖角自动收尖、宽处自动压深）。
+- **仿真 Web Worker 底座（`frontend/src/workers/stockSim.worker.ts` + `stockSimProtocol.ts`）**：建立主线程/Worker 解耦消息协议与网格有界计算。
+- 新增单测：后端 +6（`210/210 OK`，`8.416s`），前端 +1（`29 files / 120 passed`），`tsc` 与 `vite build` 全通过。
+
 ## v0.9.120 — 2026-12-20
 
 ### 第二轮模块拆分与 AST 静态检查加固

@@ -1,0 +1,268 @@
+"""AI 建模增量操作 DSL（替代「整份 JSON part 重吐」的核心原语）。
+
+设计目标：
+- LLM 只输出简短、确定性的增量操作（operations），不再重吐几百行完整 PartModel JSON：
+  token 消耗显著降低，不易因 reasoning 耗尽 max_tokens 而截断，也天然杜绝「漏旧特征/误复原」。
+- 几何合法性校验、ID 分配、边界检查与 has_body 维护全部由确定性内核负责，
+  并返回结构化执行结果与错误信息（errors），供后续自主修正。
+
+支持的操作原语（op）：
+- create_plate: 设置板料尺寸/材质/外形（可选择 clear_existing）
+- add_hole_pattern: 新增单孔 / 矩形阵列 / 圆周阵列孔
+- add_pocket: 新增矩形或圆角型腔
+- add_slot: 新增直槽 / 腰形槽（支持 rotation_deg）
+- modify_feature: 按 feature_id 修改已有特征参数（支持 dx/dy 相对偏移）
+- delete_feature: 按 feature_id 删除指定特征
+- set_cam_override: 设置单工序 CAM 覆盖参数（进给/转速/切深/策略/刀具）
+"""
+from __future__ import annotations
+
+import math
+from typing import Any, Optional
+
+from app.models.schemas import FeatureItem, PartModel
+from app.services.ai_geometry_guard import _infer_has_body
+
+
+def _unique_id(prefix: str, used: set[str]) -> str:
+    idx = 1
+    while f"{prefix}_{idx}" in used:
+        idx += 1
+    fid = f"{prefix}_{idx}"
+    used.add(fid)
+    return fid
+
+
+def apply_ai_dsl_ops(
+    base_part: Optional[PartModel],
+    ops: list[dict[str, Any]],
+) -> tuple[PartModel, list[str], list[str], list[dict[str, Any]]]:
+    """顺序执行 AI 增量操作 DSL。
+
+    返回：(updated_part, applied_notes, errors, cam_overrides)
+    - errors 非空时仍保留所有成功执行的操作，方便调用方把结构化错误回喂给 AI 修正。
+    """
+    if base_part is None:
+        part = PartModel(
+            id="p_dsl",
+            name="AI 参数化零件",
+            source="image_ai",
+            length_x=100.0,
+            width_y=80.0,
+            thickness_z=20.0,
+            stock_x=104.0,
+            stock_y=84.0,
+            stock_z=21.5,
+            stock_top_allowance=1.0,
+            origin_mode="top_center",
+            material_id="a3_steel",
+            has_body=True,
+            has_stock=True,
+            features=[],
+        )
+    else:
+        part = base_part.model_copy(deep=True)
+
+    used_ids = {f.id for f in part.features}
+    notes: list[str] = []
+    errors: list[str] = []
+    cam_overrides: list[dict[str, Any]] = []
+
+    for i, raw in enumerate(ops or []):
+        if not isinstance(raw, dict):
+            errors.append(f"op[{i}]: 非法对象（必须是 dict）")
+            continue
+        op = str(raw.get("op") or "").strip().lower()
+        try:
+            if op == "create_plate":
+                lx = float(raw.get("length_x", part.length_x))
+                ly = float(raw.get("width_y", part.width_y))
+                lz = float(raw.get("thickness_z", part.thickness_z))
+                if lx < 5 or ly < 5 or lz < 0.5:
+                    errors.append(f"op[{i}] create_plate: 尺寸过小 ({lx}×{ly}×{lz})")
+                    continue
+                part.length_x = lx
+                part.width_y = ly
+                part.thickness_z = lz
+                part.stock_x = max(lx + 4.0, float(raw.get("stock_x", lx + 4.0)))
+                part.stock_y = max(ly + 4.0, float(raw.get("stock_y", ly + 4.0)))
+                part.stock_z = max(lz, float(raw.get("stock_z", lz + float(part.stock_top_allowance or 0.0))))
+                if raw.get("material_id"):
+                    part.material_id = str(raw["material_id"])
+                if raw.get("part_shape"):
+                    part.part_shape = str(raw["part_shape"])
+                if raw.get("name"):
+                    part.name = str(raw["name"])
+                if raw.get("clear_existing"):
+                    part.features = []
+                    used_ids.clear()
+                part.has_body = True
+                part.has_stock = True
+                notes.append(f"已设定板料 {lx:g}×{ly:g}×{lz:g}mm（{part.material_id}）")
+
+            elif op == "add_hole_pattern":
+                diam = float(raw.get("diameter", 8.0))
+                if diam <= 0.2:
+                    errors.append(f"op[{i}] add_hole_pattern: 孔径非法 {diam}")
+                    continue
+                through = bool(raw.get("through", False))
+                dep = float(raw.get("depth", part.thickness_z if through else min(10.0, part.thickness_z * 0.5)))
+                cx = float(raw.get("cx", raw.get("x", part.length_x / 2.0)))
+                cy = float(raw.get("cy", raw.get("y", part.width_y / 2.0)))
+                pattern = str(raw.get("pattern") or "single").lower()
+                pts: list[tuple[float, float]] = []
+                if pattern == "circular":
+                    count = max(1, int(raw.get("count", 4)))
+                    bcd = float(raw.get("bcd", min(part.length_x, part.width_y) * 0.5))
+                    start_deg = float(raw.get("start_deg", 0.0))
+                    r = bcd / 2.0
+                    for k in range(count):
+                        a = math.radians(start_deg + 360.0 * k / count)
+                        pts.append((round(cx + r * math.cos(a), 3), round(cy + r * math.sin(a), 3)))
+                elif pattern == "rectangular":
+                    nx = max(1, int(raw.get("nx", 2)))
+                    ny = max(1, int(raw.get("ny", 2)))
+                    dx = float(raw.get("dx", 20.0))
+                    dy = float(raw.get("dy", 20.0))
+                    x0 = cx - (nx - 1) * dx / 2.0
+                    y0 = cy - (ny - 1) * dy / 2.0
+                    for iy in range(ny):
+                        for ix in range(nx):
+                            pts.append((round(x0 + ix * dx, 3), round(y0 + iy * dy, 3)))
+                else:
+                    pts.append((round(cx, 3), round(cy, 3)))
+
+                added = 0
+                base_name = str(raw.get("name") or f"Ø{diam:g} 孔")
+                for k, (hx, hy) in enumerate(pts):
+                    hr = diam / 2.0
+                    if hx - hr < -0.01 or hx + hr > part.length_x + 0.01 or hy - hr < -0.01 or hy + hr > part.width_y + 0.01:
+                        errors.append(f"op[{i}] add_hole_pattern: 孔 ({hx}, {hy}) Ø{diam:g} 超出板料边界")
+                        continue
+                    fid = _unique_id("f_dsl_h", used_ids)
+                    part.features.append(
+                        FeatureItem(
+                            id=fid,
+                            name=f"{base_name}" if len(pts) == 1 else f"{base_name} #{k + 1}",
+                            type="hole",
+                            x=hx,
+                            y=hy,
+                            diameter=diam,
+                            depth=part.thickness_z if through else min(dep, part.thickness_z),
+                            through=through,
+                            thread_spec=raw.get("thread_spec"),
+                            chamfer=float(raw.get("chamfer", 0.0) or 0.0),
+                            hole_strategy=str(raw.get("hole_strategy") or "auto"),
+                            enabled=True,
+                        )
+                    )
+                    added += 1
+                if added:
+                    part.has_body = True
+                    notes.append(f"已添加 {added} 个 {base_name}（{pattern}）")
+
+            elif op == "add_pocket":
+                w = float(raw.get("length", 20.0))
+                h = float(raw.get("width", 15.0))
+                dep = float(raw.get("depth", min(5.0, part.thickness_z * 0.4)))
+                cx = float(raw.get("x", part.length_x / 2.0))
+                cy = float(raw.get("y", part.width_y / 2.0))
+                if w <= 0.5 or h <= 0.5 or dep <= 0.1:
+                    errors.append(f"op[{i}] add_pocket: 尺寸非法 ({w}×{h}×{dep})")
+                    continue
+                fid = _unique_id("f_dsl_pk", used_ids)
+                part.features.append(
+                    FeatureItem(
+                        id=fid,
+                        name=str(raw.get("name") or f"型腔 {w:g}×{h:g}"),
+                        type="pocket",
+                        x=round(cx, 3),
+                        y=round(cy, 3),
+                        length=w,
+                        width=h,
+                        depth=min(dep, part.thickness_z),
+                        through=bool(raw.get("through", False)),
+                        corner_radius=max(0.0, float(raw.get("corner_radius", 2.0) or 0.0)),
+                        pocket_strategy=str(raw.get("pocket_strategy") or "ring"),
+                        enabled=True,
+                    )
+                )
+                part.has_body = True
+                notes.append(f"已添加型腔 {w:g}×{h:g} 深{dep:g}mm")
+
+            elif op == "add_slot":
+                w = float(raw.get("length", 24.0))
+                h = float(raw.get("width", 6.0))
+                dep = float(raw.get("depth", min(5.0, part.thickness_z * 0.4)))
+                cx = float(raw.get("x", part.length_x / 2.0))
+                cy = float(raw.get("y", part.width_y / 2.0))
+                if w <= 0.5 or h <= 0.5 or dep <= 0.1:
+                    errors.append(f"op[{i}] add_slot: 尺寸非法 ({w}×{h}×{dep})")
+                    continue
+                rc = float(raw.get("corner_radius", h / 2.0) or 0.0)
+                fid = _unique_id("f_dsl_sl", used_ids)
+                part.features.append(
+                    FeatureItem(
+                        id=fid,
+                        name=str(raw.get("name") or f"直槽 {w:g}×{h:g}"),
+                        type="slot",
+                        x=round(cx, 3),
+                        y=round(cy, 3),
+                        length=w,
+                        width=h,
+                        depth=min(dep, part.thickness_z),
+                        through=bool(raw.get("through", False)),
+                        corner_radius=max(0.0, min(rc, min(w, h) / 2.0)),
+                        slot_strategy=str(raw.get("slot_strategy") or "auto"),
+                        enabled=True,
+                    )
+                )
+                part.has_body = True
+                notes.append(f"已添加直槽 {w:g}×{h:g} 深{dep:g}mm")
+
+            elif op == "modify_feature":
+                fid = str(raw.get("feature_id") or "")
+                target = next((f for f in part.features if f.id == fid), None)
+                if target is None:
+                    errors.append(f"op[{i}] modify_feature: 未找到特征 {fid}")
+                    continue
+                if "dx" in raw:
+                    target.x = round(target.x + float(raw["dx"]), 3)
+                if "dy" in raw:
+                    target.y = round(target.y + float(raw["dy"]), 3)
+                for field in ("x", "y", "diameter", "length", "width", "depth", "corner_radius", "chamfer", "top_fillet"):
+                    if field in raw and raw[field] is not None:
+                        setattr(target, field, float(raw[field]))
+                for field in ("through", "enabled"):
+                    if field in raw and raw[field] is not None:
+                        setattr(target, field, bool(raw[field]))
+                for field in ("name", "thread_spec", "hole_strategy", "slot_strategy", "pocket_strategy", "preferred_tool_id"):
+                    if field in raw and raw[field] is not None:
+                        setattr(target, field, str(raw[field]))
+                notes.append(f"已修改特征 {target.name}（{fid}）")
+
+            elif op == "delete_feature":
+                fid = str(raw.get("feature_id") or "")
+                before = len(part.features)
+                part.features = [f for f in part.features if f.id != fid]
+                if len(part.features) == before:
+                    errors.append(f"op[{i}] delete_feature: 未找到特征 {fid}")
+                else:
+                    used_ids.discard(fid)
+                    notes.append(f"已删除特征 {fid}")
+
+            elif op == "set_cam_override":
+                fid = str(raw.get("feature_id") or "")
+                if not fid:
+                    errors.append(f"op[{i}] set_cam_override: 缺少 feature_id")
+                    continue
+                cam_overrides.append(dict(raw))
+                notes.append(f"已记录工艺覆盖参数（{fid}）")
+
+            else:
+                errors.append(f"op[{i}]: 未知操作类型 {op!r}")
+        except (TypeError, ValueError) as exc:
+            errors.append(f"op[{i}] {op}: 参数解析失败 ({exc})")
+
+    part = _infer_has_body(part)
+    return part, notes, errors, cam_overrides
