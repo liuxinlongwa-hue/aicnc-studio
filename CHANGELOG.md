@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.126 — 2026-12-20
+
+### 真实 DeepSeek 多场景回归修复策略别名丢特征 + 新手大白话术语
+- **真实冒烟抓出并修复线上面向 bug（`ai_dsl.py`）**：`deepseek-flash` 返回 `hole_strategy='drill'` 曾触发 Pydantic `literal_error`，导致整组 4 个安装孔被丢弃；现新增 `_norm_hole_strategy` / `_norm_slot_strategy` / `_norm_pocket_strategy` 安全归一化近义词，复测「100×60×10 铝板 + 4 孔 + 槽」**1.21s** 完整生成 5 特征、`self_check=[]`。
+- **新手术语白话化（`frontend/src/data/glossary.ts`）**：新增 `vcarve_engrave`「尖角立体雕刻（自动收尖）」，用大白话解释窄处抬浅、宽处扎深的 V 型刀雕刻原理。
+- 验证：后端 `215/215 OK`（`8.411s`），前端 `tsc` + `30 files / 121 passed` + `vite build` 全通过。
+
 ## v0.9.125 — 2026-12-20
 
 ### AI DSL 原语全覆盖 + 真实 DeepSeek 冒烟通过

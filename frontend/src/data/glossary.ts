@@ -109,6 +109,13 @@ export const GLOSSARY: Record<string, GlossaryEntry> = {
     plain: '攻丝前先在螺纹孔口倒一个小斜角，丝锥进去时不容易崩牙。',
     recommend: '系统已对带螺纹的孔自动倒 C 角，不用手动设置。',
   },
+  vcarve_engrave: {
+    key: 'vcarve_engrave',
+    title: '尖角立体雕刻（自动收尖）',
+    plain: '普通刻字全程一样深，转角是圆钝的；尖角立体雕刻用带尖头的 V 型刀（常见 60°/90°），笔画窄处和尖角自动抬浅收出锐利尖角，宽处自动扎深，刻出来更有立体感（专业里常叫 V-Carve）。',
+    effectUp: 'V 刀顶角越大（如 90°）同样宽度下刻得越浅越圆润；顶角越小（如 60°）刻得越深越锋利。',
+    recommend: '做铭牌、编号、奖牌字标时优先选 60° V 型尖刀；只在金属表面轻划细线时用普通等深雕刻即可。',
+  },
   overshoot: {
     key: 'overshoot',
     title: '贯通槽两端延伸（超程）',

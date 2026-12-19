@@ -78,6 +78,23 @@ class TestAIDsl(unittest.TestCase):
         self.assertFalse(cleared.has_stock)
         self.assertEqual(cleared.features, [])
 
+    def test_strategy_alias_normalization_prevents_dropped_features(self) -> None:
+        # 真实 DeepSeek 冒烟复现：model 返回 hole_strategy='drill' 曾导致整组 4 孔被 pydantic 丢弃
+        part, _, errors, _ = apply_ai_dsl_ops(
+            None,
+            [
+                {"op": "create_plate", "length_x": 100, "width_y": 60, "thickness_z": 10},
+                {"op": "add_hole_pattern", "pattern": "rectangular", "nx": 2, "ny": 2, "dx": 76, "dy": 36, "diameter": 5, "through": True, "hole_strategy": "drill"},
+                {"op": "add_slot", "length": 30, "width": 10, "depth": 4, "slot_strategy": "ramp"},
+                {"op": "add_pocket", "length": 16, "width": 12, "depth": 3, "x": 50, "y": 30, "pocket_strategy": "dynamic"},
+            ],
+        )
+        self.assertEqual(errors, [])
+        self.assertEqual(len(part.features), 6)
+        self.assertEqual(part.features[0].hole_strategy, "peck_drill")
+        self.assertEqual(part.features[4].slot_strategy, "linear_ramp")
+        self.assertEqual(part.features[5].pocket_strategy, "adaptive")
+
 
 if __name__ == "__main__":
     unittest.main()

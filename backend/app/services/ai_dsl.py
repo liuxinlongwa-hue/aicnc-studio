@@ -33,6 +33,37 @@ def _unique_id(prefix: str, used: set[str]) -> str:
     return fid
 
 
+def _norm_hole_strategy(raw_val: Any) -> str:
+    v = str(raw_val or "auto").strip().lower()
+    if v in ("auto", "peck_drill", "helical_bore"):
+        return v
+    if v in ("drill", "drilling", "peck", "g83", "spot_drill"):
+        return "peck_drill"
+    if v in ("helix", "helical", "spiral", "bore", "boring", "mill"):
+        return "helical_bore"
+    return "auto"
+
+
+def _norm_slot_strategy(raw_val: Any) -> str:
+    v = str(raw_val or "auto").strip().lower()
+    if v in ("auto", "trochoidal", "linear_ramp"):
+        return v
+    if v in ("ramp", "zigzag", "line"):
+        return "linear_ramp"
+    if v in ("adaptive", "dynamic", "cycloidal"):
+        return "trochoidal"
+    return "auto"
+
+
+def _norm_pocket_strategy(raw_val: Any) -> str:
+    v = str(raw_val or "ring").strip().lower()
+    if v in ("ring", "adaptive"):
+        return v
+    if v in ("trochoidal", "dynamic", "hsl", "hem"):
+        return "adaptive"
+    return "ring"
+
+
 def apply_ai_dsl_ops(
     base_part: Optional[PartModel],
     ops: list[dict[str, Any]],
@@ -152,7 +183,7 @@ def apply_ai_dsl_ops(
                             through=through,
                             thread_spec=raw.get("thread_spec"),
                             chamfer=float(raw.get("chamfer", 0.0) or 0.0),
-                            hole_strategy=str(raw.get("hole_strategy") or "auto"),
+                            hole_strategy=_norm_hole_strategy(raw.get("hole_strategy")),
                             enabled=True,
                         )
                     )
@@ -183,7 +214,7 @@ def apply_ai_dsl_ops(
                         depth=min(dep, part.thickness_z),
                         through=bool(raw.get("through", False)),
                         corner_radius=max(0.0, float(raw.get("corner_radius", 2.0) or 0.0)),
-                        pocket_strategy=str(raw.get("pocket_strategy") or "ring"),
+                        pocket_strategy=_norm_pocket_strategy(raw.get("pocket_strategy")),
                         enabled=True,
                     )
                 )
@@ -213,7 +244,7 @@ def apply_ai_dsl_ops(
                         depth=min(dep, part.thickness_z),
                         through=bool(raw.get("through", False)),
                         corner_radius=max(0.0, min(rc, min(w, h) / 2.0)),
-                        slot_strategy=str(raw.get("slot_strategy") or "auto"),
+                        slot_strategy=_norm_slot_strategy(raw.get("slot_strategy")),
                         enabled=True,
                     )
                 )
