@@ -258,7 +258,7 @@ export const GlobalAIDialog: React.FC<GlobalAIDialogProps> = ({
             />
             {mentionMenu && mentionOptions.length > 0 && (
               <div className="absolute left-0 right-0 bottom-full mb-1 z-40 max-h-60 overflow-y-auto rounded-lg border border-[#cbd5e1] bg-white shadow-xl p-1.5">
-                <div className="px-1.5 pb-1 text-[10px] text-slate-400">
+                <div className="px-1.5 pb-1 text-[11px] text-slate-400">
                   输入 @ 引用：刀具 / 特征 / 机床 / 材料（可重复 @ 引用多个）
                 </div>
                 {mentionOptions.map((opt, oi) => (
@@ -270,7 +270,7 @@ export const GlobalAIDialog: React.FC<GlobalAIDialogProps> = ({
                     }`}
                   >
                     <span className="text-[11.5px] font-medium truncate">{opt.label}</span>
-                    <span className="ml-auto text-[10px] text-slate-400 shrink-0">{opt.hint}</span>
+                    <span className="ml-auto text-[11px] text-slate-400 shrink-0">{opt.hint}</span>
                   </button>
                 ))}
               </div>
@@ -287,14 +287,14 @@ export const GlobalAIDialog: React.FC<GlobalAIDialogProps> = ({
                 key={ex}
                 type="button"
                 onClick={() => setGoal(ex)}
-                className="px-2 py-0.5 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[10.5px] text-slate-600"
+                className="px-2 py-0.5 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] text-slate-600"
               >
                 {ex}
               </button>
             ))}
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-[10.5px] text-slate-400">
+            <span className="text-[11px] text-slate-400">
               刀具: {tools.filter((t) => t.enabled !== false).slice(0, 5).map((t) => 'T' + t.t_number + ' Ø' + t.diameter).join(' · ')}
             </span>
             <button
@@ -319,7 +319,7 @@ export const GlobalAIDialog: React.FC<GlobalAIDialogProps> = ({
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   {result.summary}
                 </div>
-                {result.provider_label && <div className="text-[10.5px] opacity-75 mt-0.5">{result.provider_label}</div>}
+                {result.provider_label && <div className="text-[11px] opacity-75 mt-0.5">{result.provider_label}</div>}
               </div>
               {result.used_live_ai && (
                 <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-700 space-y-1">

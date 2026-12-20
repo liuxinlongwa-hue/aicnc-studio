@@ -50,7 +50,7 @@ export const SimSpeedSelect: React.FC<SimSpeedSelectProps> = ({
       title={`当前 ${speed}×：全程约 ${formatPlaybackDuration(currentFull)} 播完`}
       className={
         (dark
-          ? 'h-5 rounded bg-[#262d38] hover:bg-[#323b49] border border-[#3a4352] text-slate-200 num-mono text-[10px] px-1 cursor-pointer '
+          ? 'h-5 rounded bg-[#262d38] hover:bg-[#323b49] border border-[#3a4352] text-slate-200 num-mono text-[11px] px-1 cursor-pointer '
           : 'h-8 rounded-md border border-slate-300 bg-white text-slate-700 text-xs px-2 cursor-pointer ') + className
       }
     >

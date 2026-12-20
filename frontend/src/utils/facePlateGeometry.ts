@@ -268,6 +268,40 @@ export function makeFacePlateGeometry(
 }
 
 /**
+ * 型腔/槽底面拾取板几何：把落在腔底内且切穿腔底的孔挖掉（复用 holesConflict 防重叠）。
+ * 防止底面整块蓝板盖住内部大轴承孔/定位孔，同时避免型腔内重叠孔引起 earcut 三角翼。
+ */
+export function makePocketBottomPlateGeometry(
+  outerShape: THREE.Shape,
+  feat: FeatureItem,
+  dep: number,
+  part: PartModel,
+  pw: number,
+  ph: number,
+): THREE.BufferGeometry {
+  const accepted: Point2[][] = [];
+  for (const hf of part.features) {
+    if (!hf.enabled || hf.id === feat.id || hf.sketch_plane_is_side) continue;
+    if (hf.type !== 'hole' || !hf.diameter) continue;
+    if (!(hf.through || (hf.depth ?? 0) > dep + 0.05)) continue;
+    const dxH = hf.x - feat.x;
+    const dyH = hf.y - feat.y;
+    const hr = hf.diameter / 2;
+    if (Math.abs(dxH) + hr >= pw / 2 - 0.1 || Math.abs(dyH) + hr >= ph / 2 - 0.1) continue;
+    const hPath = new THREE.Path();
+    hPath.absarc(dxH, dyH, hr, 0, Math.PI * 2, true);
+    const sampled = dedupeRing(hPath.getPoints(24).map((q): Point2 => [q.x, q.y]));
+    if (sampled.length < 3) continue;
+    if (accepted.some((a) => holesConflict(sampled, a))) continue;
+    accepted.push(sampled);
+    outerShape.holes.push(hPath);
+  }
+  const geo = new THREE.ShapeGeometry(outerShape, 24);
+  geo.rotateX(-Math.PI / 2);
+  return geo;
+}
+
+/**
  * 所有「与实体面共面」的半透明高亮片（顶/底拾取板、top_face overlay、型腔底面、
  * 盲孔底面、凸台顶面、特征型腔底面……）共用的材质配置。
  *

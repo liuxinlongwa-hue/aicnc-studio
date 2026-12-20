@@ -46,17 +46,17 @@ import { datumPlaneSketchContext } from './utils/datumPlane';
 import { STEPS, TopStepperBar } from './components/TopStepperBar';
 import { BrowserTree } from './components/BrowserTree';
 import { Viewport3D, type ViewportMode } from './components/Viewport3D';
-import { SketchCanvas2D } from './components/SketchCanvas2D';
+const SketchCanvas2D = React.lazy(() => import('./components/SketchCanvas2D').then((m) => ({ default: m.SketchCanvas2D })));
 import { SelectionAIBar } from './components/SelectionAIBar';
 import { Step1Import } from './components/Step1Import';
 import { Step2MachineStock } from './components/Step2MachineStock';
 import { Step3ProcessTools } from './components/Step3ProcessTools';
 import { Step4SimulateCheck } from './components/Step4SimulateCheck';
 import { Step5Export } from './components/Step5Export';
-import { AISettingsDialog } from './components/AISettingsDialog';
-import { AIAgentDialog } from './components/AIAgentDialog';
-import { GlobalAIDialog } from './components/GlobalAIDialog';
-import { ToolLibraryDialog } from './components/ToolLibraryDialog';
+const AISettingsDialog = React.lazy(() => import('./components/AISettingsDialog').then((m) => ({ default: m.AISettingsDialog })));
+const AIAgentDialog = React.lazy(() => import('./components/AIAgentDialog').then((m) => ({ default: m.AIAgentDialog })));
+const GlobalAIDialog = React.lazy(() => import('./components/GlobalAIDialog').then((m) => ({ default: m.GlobalAIDialog })));
+const ToolLibraryDialog = React.lazy(() => import('./components/ToolLibraryDialog').then((m) => ({ default: m.ToolLibraryDialog })));
 import { startOnboardingTour } from './components/OnboardingTour';
 import { syncSketchesWithFeatures } from './utils/sketchGeometry';
 import { inferHasBody } from './utils/partBodyState';
@@ -2047,6 +2047,24 @@ export default function App() {
     <div className="h-full flex flex-col bg-[#dfe5ee] overflow-hidden">
       {/* 顶部深石墨精密工作站顶栏（点哪个切哪个，不再强制步骤向导） */}
       <TopStepperBar
+        stepStatus={{
+          1: part?.features.some((f) => f.enabled) ? 'ok' : undefined,
+          3: plan?.operations.some((o) => o.status === 'error' && !o.skipped)
+            ? 'error'
+            : plan?.operations.some((o) => o.status === 'warn' || o.skipped)
+              ? 'warn'
+              : plan?.operations.length
+                ? 'ok'
+                : undefined,
+          4: plan?.safety_checks.some((c) => c.status === 'error')
+            ? 'error'
+            : plan?.safety_checks.some((c) => c.status === 'warn')
+              ? 'warn'
+              : plan?.safety_checks.length
+                ? 'ok'
+                : undefined,
+          5: plan?.gcode_files.length ? 'ok' : undefined,
+        }}
         partName={part.name}
         cadKernelName={cadKernelName}
         currentStep={currentStep}
@@ -2189,6 +2207,7 @@ export default function App() {
                     : 'absolute inset-0 z-40'
               }
             >
+            <React.Suspense fallback={null}>
             <SketchCanvas2D
               part={part}
               tools={tools}
@@ -2223,6 +2242,7 @@ export default function App() {
                 }, 280);
               }}
             />
+            </React.Suspense>
             </div>
           )}
 
@@ -2722,7 +2742,8 @@ export default function App() {
         </div>
       )}
 
-      {/* 原生模态框：AI 接口配置与刀库管理 */}
+      {/* 原生模态框：AI 接口配置与刀库管理（按需懒加载降低首屏包体） */}
+      <React.Suspense fallback={null}>
       <AISettingsDialog
         open={aiDialogOpen}
         config={aiConfig}
@@ -2793,6 +2814,7 @@ export default function App() {
             : undefined
         }
       />
+      </React.Suspense>
     </div>
   );
 }

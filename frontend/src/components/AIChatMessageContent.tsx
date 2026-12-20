@@ -30,14 +30,14 @@ export const AIChatMessageContent: React.FC<AIChatMessageContentProps> = ({
       (selfCheck.length > 0 ? (
         <div
           data-testid="ai-chat-message-self-check"
-          className="rounded border border-amber-200 bg-amber-50 px-1.5 py-1 text-[10.5px] leading-snug text-amber-900 break-words whitespace-pre-wrap"
+          className="rounded border border-amber-200 bg-amber-50 px-1.5 py-1 text-[11px] leading-snug text-amber-900 break-words whitespace-pre-wrap"
         >
           ⚠ 自检：{selfCheck.join(' · ')}
         </div>
       ) : (
         <div
           data-testid="ai-chat-message-self-check"
-          className="text-[10px] leading-snug text-emerald-700 break-words"
+          className="text-[11px] leading-snug text-emerald-700 break-words"
         >
           🔍 自检通过（数量 / 孔位 / 尺寸与要求一致）
         </div>
@@ -80,7 +80,7 @@ export const AIStreamStatus: React.FC<AIStreamStatusProps> = ({ streamPreview })
       {streamPreview && (
         <div
           data-testid="ai-stream-preview"
-          className="text-[10px] leading-snug text-slate-500 break-words whitespace-pre-wrap"
+          className="text-[11px] leading-snug text-slate-500 break-words whitespace-pre-wrap"
           title={streamPreview}
         >
           {streamPreview}

@@ -364,10 +364,35 @@ class BooleanRequest(BaseModel):
 
 @app.post("/api/sketch/solve")
 def sketch_solve(req: SketchSolveRequest):
-    """按 part.sketch_constraints 求解草图几何约束（水平/垂直/平行/垂直/等长/同心/重合/相切）。"""
+    """按 part.sketch_constraints 求解草图几何约束（优先 SolveSpace 工业级联立求解器，返回 DOF 自由度）。"""
     from app.services.sketch_solver import solve_sketch_constraints
     solved, notes = solve_sketch_constraints(req.part)
     return {"part": solved.model_dump(), "notes": notes}
+
+
+@app.post("/api/sketch/export-dxf")
+def export_sketch_dxf(part: PartModel):
+    """使用工业标准 ezdxf 将当前零件的 2D 草图导出为 R2010 .dxf 文件。"""
+    from app.services.dxf_io import export_sketch_to_dxf_bytes
+
+    dxf_bytes = export_sketch_to_dxf_bytes(part)
+    return StreamingResponse(
+        io.BytesIO(dxf_bytes),
+        media_type="application/dxf",
+        headers={"Content-Disposition": f"attachment; filename={part.id}_sketch.dxf"},
+    )
+
+
+@app.post("/api/sketch/import-dxf")
+async def import_sketch_dxf(file: UploadFile = File(...)):
+    """上传 .dxf 图纸并用 ezdxf 解析为标准 SketchEntity 列表。"""
+    from app.services.dxf_io import import_dxf_bytes_to_sketch
+
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="上传的 DXF 文件为空")
+    entities, meta = import_dxf_bytes_to_sketch(data)
+    return {"entities": [e.model_dump() for e in entities], "meta": meta}
 
 
 @app.post("/api/model/boolean")

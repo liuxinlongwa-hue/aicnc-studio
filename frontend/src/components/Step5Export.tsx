@@ -94,7 +94,7 @@ export const Step5Export: React.FC<Step5ExportProps> = ({
             目标控制器：{plan.machine.short_name}
           </p>
         </div>
-        <span className="num-mono text-[10px] px-1.5 py-0.5 rounded bg-[#eef0f4] border border-[#d5dce6] text-slate-700">
+        <span className="num-mono text-[11px] px-1.5 py-0.5 rounded bg-[#eef0f4] border border-[#d5dce6] text-slate-700">
           {files.length} 个 .nc
         </span>
       </div>
@@ -253,7 +253,7 @@ export const Step5Export: React.FC<Step5ExportProps> = ({
               <RotateCw className="w-3 h-3 text-[#2563eb]" />
               工件装夹偏角补偿 (°)
             </div>
-            <div className="text-[10px] text-slate-500">
+            <div className="text-[11px] text-slate-500">
               {plan.machine.controller === 'fluidnc' || plan.machine.controller === 'grbl' || plan.machine.controller === 'siemens_840d'
                 ? 'FluidNC / GRBL / Siemens 自动预旋转全部刀路坐标'
                 : '三菱自动插入 G68 X0. Y0. R 坐标系旋转'}
@@ -323,7 +323,7 @@ export const Step5Export: React.FC<Step5ExportProps> = ({
         </div>
 
         <div className="space-y-1">
-          <div className="text-[10.5px] font-semibold text-slate-600">按顺序装刀清单</div>
+          <div className="text-[11px] font-semibold text-slate-600">按顺序装刀清单</div>
           {plan.setup_sheet.tool_sequence.map((t) => (
             <div
               key={t.step}
@@ -335,12 +335,12 @@ export const Step5Export: React.FC<Step5ExportProps> = ({
                 </span>
                 <span className="text-slate-700">{t.tool_name}</span>
               </div>
-              <span className="num-mono text-[10px] text-slate-500 shrink-0 ml-2">S{t.rpm}</span>
+              <span className="num-mono text-[11px] text-slate-500 shrink-0 ml-2">S{t.rpm}</span>
             </div>
           ))}
         </div>
 
-        <ul className="space-y-1 text-[10.5px] text-slate-600 list-disc pl-4">
+        <ul className="space-y-1 text-[11px] text-slate-600 list-disc pl-4">
           {plan.setup_sheet.operator_reminders.map((r, i) => (
             <li key={i}>{r}</li>
           ))}
@@ -351,28 +351,28 @@ export const Step5Export: React.FC<Step5ExportProps> = ({
       {onChangeCustomGcode && (
         <details className="rounded-md border border-[#d5dce6] bg-white px-2.5 py-2 text-[11px]">
           <summary className="cursor-pointer font-semibold text-slate-800">自定义后处理片段（高级）</summary>
-          <p className="mt-1 text-[10.5px] text-slate-500">
+          <p className="mt-1 text-[11px] text-slate-500">
             在程序头之后 / 程序尾之前追加你自己的 G 代码（如 M08 开切削液、M01 选择性暂停、G04 延时）。这些行会一起写进 .nc，并参与安全体检扫描。
           </p>
           <div className="mt-2 grid gap-2">
             <label className="block">
-              <span className="text-[10px] text-slate-500">程序开头追加</span>
+              <span className="text-[11px] text-slate-500">程序开头追加</span>
               <textarea
                 value={customGcode.header ?? ''}
                 onChange={(e) => onChangeCustomGcode({ ...customGcode, header: e.target.value })}
                 rows={2}
                 placeholder="例如：M08 ( 开切削液 )"
-                className="mt-0.5 w-full px-2 py-1.5 rounded border border-[#cfd7e3] bg-white num-mono text-[10.5px] text-slate-800"
+                className="mt-0.5 w-full px-2 py-1.5 rounded border border-[#cfd7e3] bg-white num-mono text-[11px] text-slate-800"
               />
             </label>
             <label className="block">
-              <span className="text-[10px] text-slate-500">程序结尾追加</span>
+              <span className="text-[11px] text-slate-500">程序结尾追加</span>
               <textarea
                 value={customGcode.footer ?? ''}
                 onChange={(e) => onChangeCustomGcode({ ...customGcode, footer: e.target.value })}
                 rows={2}
                 placeholder="例如：M09 ( 关切削液 )"
-                className="mt-0.5 w-full px-2 py-1.5 rounded border border-[#cfd7e3] bg-white num-mono text-[10.5px] text-slate-800"
+                className="mt-0.5 w-full px-2 py-1.5 rounded border border-[#cfd7e3] bg-white num-mono text-[11px] text-slate-800"
               />
             </label>
           </div>
@@ -402,7 +402,7 @@ export const Step5Export: React.FC<Step5ExportProps> = ({
                 key={gf.filename}
                 type="button"
                 onClick={() => setActiveFileIdx(idx)}
-                className={`px-2 py-0.5 rounded text-[10.5px] num-mono whitespace-nowrap transition-colors ${
+                className={`px-2 py-0.5 rounded text-[11px] num-mono whitespace-nowrap transition-colors ${
                   idx === safeIdx
                     ? 'bg-[#181b20] text-white font-medium'
                     : 'text-slate-600 hover:bg-slate-200/70'
@@ -413,7 +413,7 @@ export const Step5Export: React.FC<Step5ExportProps> = ({
             ))}
           </div>
 
-          <div className="px-2.5 py-1 bg-[#fafbfd] text-[10.5px] text-slate-500 border-b border-slate-100 flex justify-between">
+          <div className="px-2.5 py-1 bg-[#fafbfd] text-[11px] text-slate-500 border-b border-slate-100 flex justify-between">
             <span className="truncate">{activeFile.operations_summary}</span>
             <span className="num-mono shrink-0 ml-2">{activeFile.line_count} 行</span>
           </div>

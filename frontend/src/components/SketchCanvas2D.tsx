@@ -9,6 +9,7 @@ import {
   Circle,
   Copy,
   Crosshair,
+  Download,
   FlipHorizontal2,
   Grid2x2,
   Hexagon,
@@ -31,8 +32,9 @@ import {
   Square,
   Trash2,
   Undo2,
+  Upload,
 } from 'lucide-react';
-import { assistSketchWithAI, solveSketchConstraints } from '../api/client';
+import { assistSketchWithAI, exportSketchDxf, importSketchDxf, solveSketchConstraints } from '../api/client';
 import type {
   AIChatMessage,
   AIChatTurn,
@@ -213,6 +215,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
   const [spaceDown, setSpaceDown] = useState<boolean>(false);
   const panMovedRef = useRef<boolean>(false);
   const [draggingEntityId, setDraggingEntityId] = useState<string | null>(null);
+  const dxfFileRef = useRef<HTMLInputElement | null>(null);
   const [dragEntityOrigin, setDragEntityOrigin] = useState<{ startWorld: Pt; orig: SketchEntity; pushedUndo: boolean } | null>(null);
   const [panState, setPanState] = useState<{ startClientX: number; startClientY: number; origVB: typeof viewBox; clearSelOnClick?: boolean } | null>(null);
 
@@ -262,9 +265,9 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
   const [aiNotice, setAiNotice] = useState<{ text: string; actions?: string[]; provider: string } | null>(null);
 
   const applySketchConstraint = async (kind: string) => {
-    const single = kind === 'horizontal' || kind === 'vertical';
+    const single = kind === 'horizontal' || kind === 'vertical' || kind === 'fix';
     if (selectedIds.length < (single ? 1 : 2)) {
-      showToast(single ? '先选中 1 条直线（水平/垂直）' : '先选中 2 个图元（平行/垂直90°/等长/同心/重合/相切）');
+      showToast(single ? '请先选中 1 个图元（固定 / 水平 / 垂直）' : '请先开启「多选」并选中 2 个图元（平行/垂直90°/等长/同心/重合/中点重合/相切）');
       return;
     }
     const c = {
@@ -2536,18 +2539,18 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
 
   return (
     <div className="absolute inset-0 z-30 flex flex-col bg-[#f2f5fa] select-none">
-      {/* 顶部双排紧凑 CAD 工具栏（第1排绘图 + 撤销重做 + 回3D；第2排镜像/阵列/偏移/移动/倒角） */}
-      <div className="bg-[#181b20] border-b border-[#2b303a] text-slate-100 shrink-0">
+      {/* 顶部双排紧凑 CAD 工具栏（浅冷灰配色与 3D 视口自然衔接，告别从浅蹦到黑） */}
+      <div className="bg-[#eef2f7] border-b border-slate-300/80 text-slate-800 shrink-0">
         {/* 第一排：核心绘图工具 + 撤销/重做 + 完成草图 */}
         <div className="px-2 py-1 flex items-center justify-between gap-1.5">
           <div className="flex flex-wrap items-center gap-0.5 min-w-0">
-            <span className="px-1.5 py-0.5 rounded bg-blue-600/20 border border-blue-500/40 text-blue-300 text-[10px] font-semibold mr-0.5">
+            <span className="px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-700 text-[11px] font-semibold mr-0.5">
               2D 草图
             </span>
             {sketchPlane && (
               <span
                 title={`当前草图基准面：${sketchPlane.label}（Z=${sketchPlane.zOffset}mm）`}
-                className="px-1.5 py-0.5 rounded bg-cyan-600/20 border border-cyan-400/40 text-cyan-200 text-[10px] font-medium mr-0.5 max-w-[130px] truncate"
+                className="px-1.5 py-0.5 rounded bg-white border border-slate-300 text-slate-700 text-[11px] font-medium mr-0.5 max-w-[160px] truncate"
               >
                 面：{sketchPlane.label}
                 {sketchPlane.planeWidth && sketchPlane.planeHeight
@@ -2585,10 +2588,10 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                     setDimPick1(null);
                     setDimPick2(null);
                   }}
-                  className={`h-6 px-1.5 rounded text-[10.5px] font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
+                  className={`h-6 px-1.5 rounded text-[11px] font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
                     active
                       ? 'bg-[#2563eb] text-white shadow-sm'
-                      : 'text-slate-300 hover:bg-[#262b34] hover:text-white'
+                      : 'text-slate-700 hover:bg-white hover:text-slate-900'
                   }`}
                 >
                   <Icon className="w-3 h-3" />
@@ -2598,8 +2601,8 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
             })}
             <select
               aria-label="草图几何约束"
-              title="先选图元：水平/垂直选1条直线；平行/垂直90°/等长/同心/重合/相切选2个图元"
-              className="h-6 px-1 rounded bg-[#252b35] text-slate-200 text-[10.5px]"
+              title="先选图元：固定/水平/垂直选1个；其余选2个图元（SolveSpace 联立求解）"
+              className="h-6 px-1.5 rounded bg-white border border-slate-300 text-slate-700 text-[11px]"
               value=""
               onChange={(e) => {
                 const v = e.target.value;
@@ -2608,6 +2611,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
               }}
             >
               <option value="">约束…</option>
+              <option value="fix">固定</option>
               <option value="horizontal">水平</option>
               <option value="vertical">垂直</option>
               <option value="parallel">平行</option>
@@ -2615,6 +2619,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
               <option value="equal_length">等长</option>
               <option value="concentric">同心</option>
               <option value="coincident">重合</option>
+              <option value="midpoint">中点重合</option>
               <option value="tangent">相切</option>
             </select>
           </div>
@@ -2626,7 +2631,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                 disabled={undoStack.length === 0}
                 onClick={handleUndo}
                 title="撤销草图操作 (Ctrl/Cmd+Z)"
-                className="h-6 w-6 rounded bg-[#252b35] hover:bg-[#313845] disabled:opacity-30 text-slate-200 flex items-center justify-center"
+                className="h-6 w-6 rounded bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-35 text-slate-700 flex items-center justify-center"
               >
                 <Undo2 className="w-3 h-3" />
               </button>
@@ -2635,14 +2640,14 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                 disabled={redoStack.length === 0}
                 onClick={handleRedo}
                 title="重做草图操作 (Ctrl/Cmd+Shift+Z)"
-                className="h-6 w-6 rounded bg-[#252b35] hover:bg-[#313845] disabled:opacity-30 text-slate-200 flex items-center justify-center"
+                className="h-6 w-6 rounded bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-35 text-slate-700 flex items-center justify-center"
               >
                 <Redo2 className="w-3 h-3" />
               </button>
             </div>
             <label
               title="勾选后：点击「拉伸为零件本体 / 拉伸切除 / 拉伸凸台」后立即切回 3D 查看实体效果"
-              className="hidden lg:inline-flex items-center gap-1 text-[10px] text-slate-300 cursor-pointer select-none whitespace-nowrap"
+              className="hidden lg:inline-flex items-center gap-1 text-[11px] text-slate-600 cursor-pointer select-none whitespace-nowrap"
             >
               <input
                 type="checkbox"
@@ -2655,7 +2660,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
             <button
               type="button"
               onClick={onExitSketch}
-              className="h-6 px-2.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10.5px] font-semibold inline-flex items-center gap-1 shadow-sm shrink-0 whitespace-nowrap"
+              className="h-6 px-2.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold inline-flex items-center gap-1 shadow-sm shrink-0 whitespace-nowrap"
             >
               <Check className="w-3 h-3" />
               <span>完成草图 · 回 3D</span>
@@ -2663,8 +2668,8 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
           </div>
         </div>
 
-        {/* 第二排：修改与阵列工具（镜像 / 矩形阵列 / 圆形阵列 / 偏移 / 移动旋转）+ 中心线 + 多选 + 外倒角 */}
-        <div className="px-2 py-1 bg-[#1f242c] border-t border-[#2b303a] flex flex-wrap items-center justify-between gap-1.5 text-[10.5px]">
+        {/* 第二排：修改与阵列工具 */}
+        <div className="px-2 py-1 bg-[#f6f8fb] border-t border-slate-200 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
           <div className="flex flex-wrap items-center gap-1">
             {(
               [
@@ -2685,8 +2690,8 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                   onClick={() => openOpPanel(op.id)}
                   className={`h-6 px-1.5 rounded inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
                     isAct
-                      ? 'bg-cyan-600 text-white font-medium'
-                      : 'bg-[#282e38] hover:bg-[#323a46] text-slate-200'
+                      ? 'bg-[#2563eb] text-white font-medium'
+                      : 'bg-white border border-slate-200 hover:bg-slate-100 text-slate-700'
                   }`}
                 >
                   <Icon className="w-3 h-3" />
@@ -2695,10 +2700,10 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
               );
             })}
 
-            <div className="h-3.5 w-px bg-[#363e4d] mx-0.5" />
+            <div className="h-3.5 w-px bg-slate-300 mx-0.5" />
 
             {/* 草图单角/两线倒圆角 R、倒斜角 C、剪刀修剪 Trim、构造线切换 X、适应画布 */}
-            <div className="inline-flex items-center rounded bg-[#282e38] border border-[#3a4352] overflow-hidden">
+            <div className="inline-flex items-center rounded bg-white border border-slate-200 overflow-hidden">
               <button
                 type="button"
                 title="草图圆角 (F)：单击矩形/多边形单个顶点，或依次单击两条相交直线生成相切圆弧"
@@ -2710,7 +2715,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                   if (tool !== 'fillet_2d') showToast(`草图圆角 R${sketchFilletSize}：点绿色顶点，或依次点两条直线`);
                 }}
                 className={`h-6 px-1.5 inline-flex items-center gap-1 whitespace-nowrap ${
-                  tool === 'fillet_2d' ? 'bg-emerald-600 text-white font-semibold' : 'text-emerald-300 hover:bg-[#323a46]'
+                  tool === 'fillet_2d' ? 'bg-emerald-600 text-white font-semibold' : 'text-emerald-700 hover:bg-emerald-50'
                 }`}
               >
                 <Spline className="w-3 h-3" />
@@ -2724,11 +2729,11 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                 value={sketchFilletSize}
                 onChange={(e) => setSketchFilletSize(Math.max(0.5, Number(e.target.value) || 2))}
                 title="草图单角/两线圆角半径 R (mm)"
-                className="w-9 h-6 bg-[#1e232b] text-right pr-1 num-mono text-emerald-200 text-[10px] focus:outline-none border-l border-[#3a4352]"
+                className="w-9 h-6 bg-slate-50 text-right pr-1 num-mono text-emerald-700 text-[11px] focus:outline-none border-l border-slate-200"
               />
             </div>
 
-            <div className="inline-flex items-center rounded bg-[#282e38] border border-[#3a4352] overflow-hidden">
+            <div className="inline-flex items-center rounded bg-white border border-slate-200 overflow-hidden">
               <button
                 type="button"
                 title="草图倒斜角：单击矩形/多边形单个顶点，或依次单击两条相交直线生成 45° 斜角"
@@ -2740,7 +2745,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                   if (tool !== 'chamfer_2d') showToast(`草图倒斜角 C${sketchChamferSize}：点绿色顶点，或依次点两条直线`);
                 }}
                 className={`h-6 px-1.5 inline-flex items-center gap-1 whitespace-nowrap ${
-                  tool === 'chamfer_2d' ? 'bg-amber-600 text-white font-semibold' : 'text-amber-300 hover:bg-[#323a46]'
+                  tool === 'chamfer_2d' ? 'bg-amber-600 text-white font-semibold' : 'text-amber-700 hover:bg-amber-50'
                 }`}
               >
                 <span>倒斜角C</span>
@@ -2753,7 +2758,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                 value={sketchChamferSize}
                 onChange={(e) => setSketchChamferSize(Math.max(0.5, Number(e.target.value) || 1))}
                 title="草图倒斜角距离 C (mm)"
-                className="w-8 h-6 bg-[#1e232b] text-right pr-1 num-mono text-amber-200 text-[10px] focus:outline-none border-l border-[#3a4352]"
+                className="w-8 h-6 bg-slate-50 text-right pr-1 num-mono text-slate-900 text-[11px] focus:outline-none border-l border-slate-200"
               />
             </div>
 
@@ -2768,7 +2773,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
               }}
               title="剪刀修剪 (T)：单击相交线段的多余部分将其剪除"
               className={`h-6 px-1.5 rounded inline-flex items-center gap-1 whitespace-nowrap ${
-                tool === 'trim' ? 'bg-rose-600 text-white font-semibold' : 'bg-[#282e38] hover:bg-[#323a46] text-rose-300'
+                tool === 'trim' ? 'bg-rose-600 text-white font-semibold' : 'bg-white border border-rose-200 hover:bg-rose-50 text-rose-700'
               }`}
             >
               <Scissors className="w-3 h-3" />
@@ -2786,7 +2791,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                 showToast(!allConst ? '已切换为构造辅助线（虚线，不参与拉伸）' : '已恢复为实线轮廓');
               }}
               title="构造线切换 (X)：选中图元后在「实线轮廓 ↔ 虚线构造辅助线」间切换"
-              className="h-6 px-1.5 rounded bg-[#282e38] hover:bg-[#323a46] disabled:opacity-35 text-slate-200 inline-flex items-center gap-1 whitespace-nowrap"
+              className="h-6 px-1.5 rounded bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-35 text-slate-700 inline-flex items-center gap-1 whitespace-nowrap"
             >
               <span>构造线(X)</span>
             </button>
@@ -2795,10 +2800,67 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
               type="button"
               onClick={addCrossCenterlines}
               title="在零件正中心一键添加水平+竖直十字中心线"
-              className="h-6 px-1.5 rounded bg-[#282e38] hover:bg-[#323a46] text-amber-300 inline-flex items-center gap-1 whitespace-nowrap"
+              className="h-6 px-1.5 rounded bg-white border border-slate-200 hover:bg-amber-50 text-amber-700 inline-flex items-center gap-1 whitespace-nowrap"
             >
               <Crosshair className="w-3 h-3" />
               <span>+十字线</span>
+            </button>
+
+            <div className="h-3.5 w-px bg-slate-300 mx-0.5" />
+            <input
+              ref={dxfFileRef}
+              type="file"
+              accept=".dxf"
+              className="hidden"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file) return;
+                try {
+                  const res = await importSketchDxf(file);
+                  const added = res.entities || [];
+                  if (added.length === 0) {
+                    showToast('DXF 文件里未解析到支持的图元（LINE/CIRCLE/ARC/LWPOLYLINE）');
+                    return;
+                  }
+                  commitSketches([...sketches, ...added]);
+                  showToast(`已导入 ${added.length} 个 DXF 图元`);
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : '导入 DXF 失败');
+                }
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => dxfFileRef.current?.click()}
+              title="从本地导入标准 .dxf 图纸（基于 ezdxf）"
+              className="h-6 px-1.5 rounded bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 inline-flex items-center gap-1 whitespace-nowrap"
+            >
+              <Upload className="w-3 h-3 text-slate-500" />
+              <span>导入DXF</span>
+            </button>
+            <button
+              type="button"
+              disabled={sketches.length === 0}
+              onClick={async () => {
+                try {
+                  const blob = await exportSketchDxf({ ...part, sketch_entities: sketches });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `${part.id || 'aicnc'}_sketch.dxf`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                  showToast(`已导出 ${sketches.length} 个草图图元为 .dxf`);
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : '导出 DXF 失败');
+                }
+              }}
+              title="将当前 2D 草图导出为标准 R2010 .dxf 文件（可用 CAD / 激光切割软件打开）"
+              className="h-6 px-1.5 rounded bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-35 text-slate-700 inline-flex items-center gap-1 whitespace-nowrap"
+            >
+              <Download className="w-3 h-3 text-slate-500" />
+              <span>导出DXF</span>
             </button>
 
             <button
@@ -2806,7 +2868,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
               onClick={() => setMultiSelectMode((v) => !v)}
               title="开启后连续点击多个草图图元即可批量镜像、阵列或一次拉伸切除"
               className={`h-6 px-1.5 rounded inline-flex items-center gap-1 whitespace-nowrap ${
-                multiSelectMode ? 'bg-[#2563eb] text-white' : 'bg-[#282e38] hover:bg-[#323a46] text-slate-300'
+                multiSelectMode ? 'bg-[#2563eb] text-white' : 'bg-white border border-slate-200 hover:bg-slate-100 text-slate-700'
               }`}
             >
               {multiSelectMode ? <CheckSquare className="w-3 h-3" /> : <MousePointerClick className="w-3 h-3" />}
@@ -2817,7 +2879,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
               type="button"
               onClick={fitViewToPart}
               title="适应画布居中显示（支持触控板两指平移、双指捏合缩放、按住空格+左键拖动平移）"
-              className="h-6 px-1.5 rounded bg-[#282e38] hover:bg-[#323a46] text-sky-300 inline-flex items-center gap-1 whitespace-nowrap"
+              className="h-6 px-1.5 rounded bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 inline-flex items-center gap-1 whitespace-nowrap"
             >
               <LocateFixed className="w-3 h-3" />
               <span>居中</span>
@@ -2827,7 +2889,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
               value={snapStep}
               onChange={(e) => setSnapStep(Number(e.target.value))}
               title="网格捕捉步距"
-              className="h-6 px-1 rounded bg-[#282e38] border border-[#3a4352] text-[10px] text-slate-200"
+              className="h-6 px-1 rounded bg-white border border-slate-200 text-[11px] text-slate-700"
             >
               <option value={0.5}>捕捉 0.5mm</option>
               <option value={1}>捕捉 1mm</option>
@@ -2836,7 +2898,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5">
-            <label className="inline-flex items-center gap-1 text-slate-300 bg-[#282e38] border border-[#3a4352] rounded px-1.5 h-6">
+            <label className="inline-flex items-center gap-1 text-slate-700 bg-white border border-slate-200 rounded px-1.5 h-6">
               <span>外倒圆R</span>
               <input
                 type="number"
@@ -2847,10 +2909,10 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                 onChange={(e) =>
                   onChangePart({ ...part, edge_fillet: Math.max(0, Number(e.target.value) || 0), corner_fillets: {} })
                 }
-                className="w-9 bg-transparent text-right num-mono text-white focus:outline-none"
+                className="w-9 bg-transparent text-right num-mono text-slate-900 focus:outline-none"
               />
             </label>
-            <label className="inline-flex items-center gap-1 text-slate-300 bg-[#282e38] border border-[#3a4352] rounded px-1.5 h-6">
+            <label className="inline-flex items-center gap-1 text-slate-700 bg-white border border-slate-200 rounded px-1.5 h-6">
               <span>外倒斜角C</span>
               <input
                 type="number"
@@ -2859,7 +2921,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                 step={0.2}
                 value={part.edge_chamfer ?? 0}
                 onChange={(e) => handleChangeEdgeChamfer(Number(e.target.value) || 0)}
-                className="w-9 bg-transparent text-right num-mono text-amber-300 focus:outline-none"
+                className="w-9 bg-transparent text-right num-mono text-slate-900 focus:outline-none"
               />
             </label>
           </div>
@@ -3822,10 +3884,10 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                 e.preventDefault();
                 handleApplyDimensionEdit(curDim.id, editingDimDraft);
               }}
-              className="absolute top-12 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-3 py-2 rounded-lg bg-[#181b20] text-white border border-blue-500/60 shadow-2xl text-xs"
+              className="absolute top-12 left-1/2 -translate-x-1/2 z-40 w-max max-w-[calc(100%-24px)] flex items-center gap-2 px-3 py-2 rounded-lg bg-[#181b20] text-white border border-blue-500/60 shadow-2xl text-xs"
             >
               <Ruler className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-              <span className="text-[11px] text-slate-300 max-w-[180px] truncate">{curVis.title}</span>
+              <span className="text-[11px] text-slate-300 max-w-[180px] min-w-0 truncate">{curVis.title}</span>
               <input
                 type="number"
                 step="0.1"
@@ -3834,12 +3896,12 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                 value={editingDimDraft}
                 onChange={(e) => setEditingDimDraft(e.target.value)}
                 onFocus={(e) => e.target.select()}
-                className="w-24 h-7 px-2 rounded bg-white text-slate-900 num-mono font-semibold text-xs focus:outline-none focus:ring-2 focus:ring-blue-400"
+                className="w-24 shrink-0 h-7 px-2 rounded bg-white text-slate-900 num-mono font-semibold text-xs focus:outline-none focus:ring-2 focus:ring-blue-400"
               />
-              <span className="text-[11px] text-slate-400">mm</span>
+              <span className="text-[11px] text-slate-400 shrink-0 whitespace-nowrap">mm</span>
               <button
                 type="submit"
-                className="h-7 px-2.5 rounded bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-[11px] font-medium"
+                className="h-7 px-2.5 shrink-0 whitespace-nowrap rounded bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-[11px] font-medium"
               >
                 确定同步
               </button>
@@ -3849,7 +3911,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                   setDimensions((prev) => prev.filter((d) => d.id !== curDim.id));
                   setEditingDimId(null);
                 }}
-                className="h-7 px-2 rounded bg-red-500/20 hover:bg-red-500/35 text-red-200 text-[11px]"
+                className="h-7 px-2 shrink-0 whitespace-nowrap rounded bg-red-500/20 hover:bg-red-500/35 text-red-200 text-[11px]"
                 title="移除这条尺寸标注"
               >
                 删标注
@@ -3857,7 +3919,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
               <button
                 type="button"
                 onClick={() => setEditingDimId(null)}
-                className="h-7 px-2 rounded hover:bg-slate-700 text-slate-300 text-[11px]"
+                className="h-7 px-2 shrink-0 whitespace-nowrap rounded hover:bg-slate-700 text-slate-300 text-[11px]"
               >
                 取消
               </button>
@@ -3875,33 +3937,33 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
             </span>
           )}
           {cursorWorld.angleConstraint === 'perp' && (
-            <span className="px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-300 text-emerald-800 font-sans text-[10px] font-semibold">
+            <span className="px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-300 text-emerald-800 font-sans text-[11px] font-semibold">
               ⊥ 90° 直角已锁
             </span>
           )}
           {cursorWorld.angleConstraint === 'H' && (
-            <span className="px-1.5 py-0.5 rounded bg-sky-100 border border-sky-300 text-sky-800 font-sans text-[10px] font-semibold">
+            <span className="px-1.5 py-0.5 rounded bg-sky-100 border border-sky-300 text-sky-800 font-sans text-[11px] font-semibold">
               H 水平锁正
             </span>
           )}
           {cursorWorld.angleConstraint === 'V' && (
-            <span className="px-1.5 py-0.5 rounded bg-sky-100 border border-sky-300 text-sky-800 font-sans text-[10px] font-semibold">
+            <span className="px-1.5 py-0.5 rounded bg-sky-100 border border-sky-300 text-sky-800 font-sans text-[11px] font-semibold">
               V 竖直锁正
             </span>
           )}
           {cursorWorld.label && cursorWorld.angleConstraint === 'none' && (
-            <span className="px-1.5 py-0.5 rounded bg-cyan-50 border border-cyan-300 text-cyan-800 font-sans text-[10px] font-medium">
+            <span className="px-1.5 py-0.5 rounded bg-cyan-50 border border-cyan-300 text-cyan-800 font-sans text-[11px] font-medium">
               {cursorWorld.snapKind === 'midpoint' ? '△ ' : cursorWorld.snapKind === 'endpoint' ? '□ ' : cursorWorld.snapKind === 'intersection' ? '× ' : '◎ '}
               {cursorWorld.label}
             </span>
           )}
           {!cursorWorld.label && cursorWorld.hoveredSegmentMidpoint && (
-            <span className="px-1.5 py-0.5 rounded bg-cyan-50 border border-cyan-200 text-cyan-700 font-sans text-[10px]">
+            <span className="px-1.5 py-0.5 rounded bg-cyan-50 border border-cyan-200 text-cyan-700 font-sans text-[11px]">
               △ 已标出{cursorWorld.hoveredSegmentMidpoint.label} ({cursorWorld.hoveredSegmentMidpoint.x}, {cursorWorld.hoveredSegmentMidpoint.y})
             </span>
           )}
           {tool === 'reg_poly' && (
-            <span className="text-violet-700 font-sans text-[10px]">拖拽半径生成正{regPolySides}边形</span>
+            <span className="text-violet-700 font-sans text-[11px]">拖拽半径生成正{regPolySides}边形</span>
           )}
         </div>
 
@@ -3941,7 +4003,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveOp('none')}
-                className="text-[10.5px] text-slate-400 hover:text-slate-700"
+                className="text-[11px] text-slate-400 hover:text-slate-700"
               >
                 关闭
               </button>
@@ -3953,7 +4015,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                   <button
                     type="button"
                     onClick={() => setMirrorPickStage('elements')}
-                    className={`h-7 px-1.5 rounded text-[10.5px] font-medium border ${
+                    className={`h-7 px-1.5 rounded text-[11px] font-medium border ${
                       mirrorPickStage === 'elements'
                         ? 'bg-blue-600 border-blue-600 text-white'
                         : 'bg-slate-50 border-slate-200 text-slate-700'
@@ -3964,7 +4026,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                   <button
                     type="button"
                     onClick={() => setMirrorPickStage('axis')}
-                    className={`h-7 px-1.5 rounded text-[10.5px] font-medium border ${
+                    className={`h-7 px-1.5 rounded text-[11px] font-medium border ${
                       mirrorPickStage === 'axis'
                         ? 'bg-amber-600 border-amber-600 text-white'
                         : 'bg-slate-50 border-slate-200 text-slate-700'
@@ -3973,7 +4035,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                     2. 选中心线/轴
                   </button>
                 </div>
-                <p className="text-[10.5px] text-slate-500 leading-snug">
+                <p className="text-[11px] text-slate-500 leading-snug">
                   {mirrorPickStage === 'elements'
                     ? '在画布上点击要镜像的图元（圆/矩形/槽/直线），可多选。'
                     : '在画布上直接点击任意中心线或直线作为对称轴，或点下方预设轴：'}
@@ -3982,7 +4044,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                   <button
                     type="button"
                     onClick={() => setMirrorAxisId('axis_v_center')}
-                    className={`px-2 py-0.5 rounded text-[10px] border ${
+                    className={`px-2 py-0.5 rounded text-[11px] border ${
                       mirrorAxisId === 'axis_v_center' ? 'bg-amber-50 border-amber-400 text-amber-800 font-medium' : 'border-slate-200 text-slate-600'
                     }`}
                   >
@@ -3991,7 +4053,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                   <button
                     type="button"
                     onClick={() => setMirrorAxisId('axis_h_center')}
-                    className={`px-2 py-0.5 rounded text-[10px] border ${
+                    className={`px-2 py-0.5 rounded text-[11px] border ${
                       mirrorAxisId === 'axis_h_center' ? 'bg-amber-50 border-amber-400 text-amber-800 font-medium' : 'border-slate-200 text-slate-600'
                     }`}
                   >
@@ -4004,7 +4066,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                         key={cl.id}
                         type="button"
                         onClick={() => setMirrorAxisId(cl.id)}
-                        className={`px-2 py-0.5 rounded text-[10px] border truncate max-w-[120px] ${
+                        className={`px-2 py-0.5 rounded text-[11px] border truncate max-w-[120px] ${
                           mirrorAxisId === cl.id ? 'bg-amber-50 border-amber-400 text-amber-800 font-medium' : 'border-slate-200 text-slate-600'
                         }`}
                       >
@@ -4012,7 +4074,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                       </button>
                     ))}
                 </div>
-                <div className="text-[10.5px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2 py-1">
+                <div className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2 py-1">
                   当前轴：{resolvedMirrorAxis.label} · 预览 {opPreviewEntities.length} 个镜像件
                 </div>
               </div>
@@ -4021,25 +4083,25 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
             {activeOp === 'rect_pattern' && (
               <div className="space-y-1.5">
                 {selectedEntities.length === 0 && (
-                  <p className="text-[10.5px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1">
+                  <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1">
                     请先在画布点击要阵列的图元（圆/矩形/槽）。
                   </p>
                 )}
                 <div className="grid grid-cols-2 gap-1.5">
                   <label>
-                    <span className="text-[10px] text-slate-500">X 方向数量</span>
+                    <span className="text-[11px] text-slate-500">X 方向数量</span>
                     <input type="number" min={1} max={12} value={rectPatOpts.nx} onChange={(e) => setRectPatOpts({ ...rectPatOpts, nx: Math.max(1, Number(e.target.value) || 1) })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                   </label>
                   <label>
-                    <span className="text-[10px] text-slate-500">Y 方向数量</span>
+                    <span className="text-[11px] text-slate-500">Y 方向数量</span>
                     <input type="number" min={1} max={12} value={rectPatOpts.ny} onChange={(e) => setRectPatOpts({ ...rectPatOpts, ny: Math.max(1, Number(e.target.value) || 1) })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                   </label>
                   <label>
-                    <span className="text-[10px] text-slate-500">X 间距 (mm)</span>
+                    <span className="text-[11px] text-slate-500">X 间距 (mm)</span>
                     <input type="number" step={1} value={rectPatOpts.dx} onChange={(e) => setRectPatOpts({ ...rectPatOpts, dx: Number(e.target.value) || 0 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                   </label>
                   <label>
-                    <span className="text-[10px] text-slate-500">Y 间距 (mm)</span>
+                    <span className="text-[11px] text-slate-500">Y 间距 (mm)</span>
                     <input type="number" step={1} value={rectPatOpts.dy} onChange={(e) => setRectPatOpts({ ...rectPatOpts, dy: Number(e.target.value) || 0 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                   </label>
                 </div>
@@ -4053,25 +4115,25 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
             {activeOp === 'circular_pattern' && (
               <div className="space-y-1.5">
                 {selectedEntities.length === 0 && (
-                  <p className="text-[10.5px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1">
+                  <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1">
                     请先点击一个偏心图元（例如圆）作为法兰首孔。
                   </p>
                 )}
                 <div className="grid grid-cols-2 gap-1.5">
                   <label>
-                    <span className="text-[10px] text-slate-500">圆周数量</span>
+                    <span className="text-[11px] text-slate-500">圆周数量</span>
                     <input type="number" min={2} max={24} value={circPatOpts.count} onChange={(e) => setCircPatOpts({ ...circPatOpts, count: Math.max(2, Number(e.target.value) || 2) })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                   </label>
                   <label>
-                    <span className="text-[10px] text-slate-500">总角度 (°)</span>
+                    <span className="text-[11px] text-slate-500">总角度 (°)</span>
                     <input type="number" min={15} max={360} step={15} value={circPatOpts.totalAngleDeg} onChange={(e) => setCircPatOpts({ ...circPatOpts, totalAngleDeg: Number(e.target.value) || 360 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                   </label>
                   <label>
-                    <span className="text-[10px] text-slate-500">旋转中心 X</span>
+                    <span className="text-[11px] text-slate-500">旋转中心 X</span>
                     <input type="number" step={0.5} value={circPatOpts.cx} onChange={(e) => setCircPatOpts({ ...circPatOpts, cx: Number(e.target.value) || 0 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                   </label>
                   <label>
-                    <span className="text-[10px] text-slate-500">旋转中心 Y</span>
+                    <span className="text-[11px] text-slate-500">旋转中心 Y</span>
                     <input type="number" step={0.5} value={circPatOpts.cy} onChange={(e) => setCircPatOpts({ ...circPatOpts, cy: Number(e.target.value) || 0 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                   </label>
                 </div>
@@ -4080,13 +4142,13 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
 
             {activeOp === 'offset' && (
               <div className="space-y-1.5">
-                <div className="text-[10.5px] text-slate-500">
+                <div className="text-[11px] text-slate-500">
                   {selectedEntities.length > 0
                     ? `对已选 ${selectedEntities.length} 个图元做等距偏移（负值内缩 / 正值外扩）`
                     : '未选图元时将直接对零件外框做等距偏移（快速画内型腔草图）'}
                 </div>
                 <label className="block">
-                  <span className="text-[10px] text-slate-500">偏移距离 (mm)</span>
+                  <span className="text-[11px] text-slate-500">偏移距离 (mm)</span>
                   <input type="number" step={1} value={offsetDist} onChange={(e) => setOffsetDist(Number(e.target.value) || 0)} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                 </label>
               </div>
@@ -4096,15 +4158,15 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
               <div className="space-y-1.5">
                 <div className="grid grid-cols-3 gap-1">
                   <label>
-                    <span className="text-[10px] text-slate-500">ΔX</span>
+                    <span className="text-[11px] text-slate-500">ΔX</span>
                     <input type="number" step={1} value={moveRotOpts.dx} onChange={(e) => setMoveRotOpts({ ...moveRotOpts, dx: Number(e.target.value) || 0 })} className="w-full h-7 px-1 rounded border border-slate-300 num-mono text-[11px]" />
                   </label>
                   <label>
-                    <span className="text-[10px] text-slate-500">ΔY</span>
+                    <span className="text-[11px] text-slate-500">ΔY</span>
                     <input type="number" step={1} value={moveRotOpts.dy} onChange={(e) => setMoveRotOpts({ ...moveRotOpts, dy: Number(e.target.value) || 0 })} className="w-full h-7 px-1 rounded border border-slate-300 num-mono text-[11px]" />
                   </label>
                   <label>
-                    <span className="text-[10px] text-slate-500">旋转 °</span>
+                    <span className="text-[11px] text-slate-500">旋转 °</span>
                     <input type="number" step={15} value={moveRotOpts.angleDeg} onChange={(e) => setMoveRotOpts({ ...moveRotOpts, angleDeg: Number(e.target.value) || 0 })} className="w-full h-7 px-1 rounded border border-slate-300 num-mono text-[11px]" />
                   </label>
                 </div>
@@ -4152,13 +4214,13 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
               </button>
             </div>
             <div className="flex flex-wrap gap-1">
-              <button type="button" onClick={() => openOpPanel('mirror')} className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-[10.5px] font-medium">
+              <button type="button" onClick={() => openOpPanel('mirror')} className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-medium">
                 批量镜像
               </button>
-              <button type="button" onClick={() => openOpPanel('rect_pattern')} className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-[10.5px] font-medium">
+              <button type="button" onClick={() => openOpPanel('rect_pattern')} className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-medium">
                 矩形阵列
               </button>
-              <button type="button" onClick={() => openOpPanel('circular_pattern')} className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-[10.5px] font-medium">
+              <button type="button" onClick={() => openOpPanel('circular_pattern')} className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-medium">
                 圆形阵列
               </button>
             </div>
@@ -4166,12 +4228,12 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
               <div className="pt-1.5 border-t border-slate-200 space-y-2">
                 <div className="grid grid-cols-2 gap-1.5">
                   <label>
-                    <span className="text-[10px] text-slate-500">批量切深 (mm)</span>
+                    <span className="text-[11px] text-slate-500">批量切深 (mm)</span>
                     <input type="number" step={0.5} min={0.5} max={part.thickness_z} value={extrudeDepth} onChange={(e) => setExtrudeDepth(Number(e.target.value) || 5)} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                   </label>
                   {!isSidePlane && (
                   <label>
-                    <span className="text-[10px] text-slate-500">凸台高 (mm)</span>
+                    <span className="text-[11px] text-slate-500">凸台高 (mm)</span>
                     <input type="number" step={0.5} min={0.5} value={extrudeBossHeight} onChange={(e) => setExtrudeBossHeight(Number(e.target.value) || 4)} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                   </label>
                   )}
@@ -4204,8 +4266,8 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
             )}
             {selectedExtrudable.length === 2 && (
               <div className="pt-1.5 border-t border-slate-200 space-y-1">
-                <div className="text-[10.5px] font-semibold text-slate-700">放样（Loft）· 两个闭合轮廓渐变</div>
-                <div className="flex items-center gap-1 text-[10.5px] text-slate-600">
+                <div className="text-[11px] font-semibold text-slate-700">放样（Loft）· 两个闭合轮廓渐变</div>
+                <div className="flex items-center gap-1 text-[11px] text-slate-600">
                   <span>放样高度</span>
                   <input
                     type="number"
@@ -4233,7 +4295,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                     放样凸台
                   </button>
                 </div>
-                <div className="text-[10px] text-slate-400">先选的轮廓在 z=0，后选的在上/下方 h 处</div>
+                <div className="text-[11px] text-slate-400">先选的轮廓在 z=0，后选的在上/下方 h 处</div>
               </div>
             )}
           </div>
@@ -4270,19 +4332,19 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
               <div className="space-y-1.5">
                 <div className="grid grid-cols-2 gap-1.5">
                   <label>
-                    <span className="text-[10px] text-slate-500">起点 X1</span>
+                    <span className="text-[11px] text-slate-500">起点 X1</span>
                     <input type="number" step={0.5} value={selectedEntity.x1 ?? 0} onChange={(e) => patchSelected({ x1: Number(e.target.value) || 0 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                   </label>
                   <label>
-                    <span className="text-[10px] text-slate-500">起点 Y1</span>
+                    <span className="text-[11px] text-slate-500">起点 Y1</span>
                     <input type="number" step={0.5} value={selectedEntity.y1 ?? 0} onChange={(e) => patchSelected({ y1: Number(e.target.value) || 0 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                   </label>
                   <label>
-                    <span className="text-[10px] text-slate-500">终点 X2</span>
+                    <span className="text-[11px] text-slate-500">终点 X2</span>
                     <input type="number" step={0.5} value={selectedEntity.x2 ?? 0} onChange={(e) => patchSelected({ x2: Number(e.target.value) || 0 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                   </label>
                   <label>
-                    <span className="text-[10px] text-slate-500">终点 Y2</span>
+                    <span className="text-[11px] text-slate-500">终点 Y2</span>
                     <input type="number" step={0.5} value={selectedEntity.y2 ?? 0} onChange={(e) => patchSelected({ y2: Number(e.target.value) || 0 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                   </label>
                 </div>
@@ -4304,15 +4366,15 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
             {selectedEntity.kind === 'circle' && (
               <div className="grid grid-cols-3 gap-1.5">
                 <label>
-                  <span className="text-[10px] text-slate-500">中心 X</span>
+                  <span className="text-[11px] text-slate-500">中心 X</span>
                   <input type="number" step={0.5} value={selectedEntity.cx ?? 0} onChange={(e) => patchSelected({ cx: Number(e.target.value) || 0 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                 </label>
                 <label>
-                  <span className="text-[10px] text-slate-500">中心 Y</span>
+                  <span className="text-[11px] text-slate-500">中心 Y</span>
                   <input type="number" step={0.5} value={selectedEntity.cy ?? 0} onChange={(e) => patchSelected({ cy: Number(e.target.value) || 0 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                 </label>
                 <label>
-                  <span className="text-[10px] text-slate-500">直径 Ø</span>
+                  <span className="text-[11px] text-slate-500">直径 Ø</span>
                   <input type="number" step={0.5} min={1} value={selectedEntity.diameter ?? 10} onChange={(e) => patchSelected({ diameter: Math.max(1, Number(e.target.value) || 1) })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                 </label>
               </div>
@@ -4321,24 +4383,24 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
             {(selectedEntity.kind === 'rect' || selectedEntity.kind === 'slot') && (
               <div className="grid grid-cols-2 gap-1.5">
                 <label>
-                  <span className="text-[10px] text-slate-500">中心 X</span>
+                  <span className="text-[11px] text-slate-500">中心 X</span>
                   <input type="number" step={0.5} value={selectedEntity.cx ?? 0} onChange={(e) => patchSelected({ cx: Number(e.target.value) || 0 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                 </label>
                 <label>
-                  <span className="text-[10px] text-slate-500">中心 Y</span>
+                  <span className="text-[11px] text-slate-500">中心 Y</span>
                   <input type="number" step={0.5} value={selectedEntity.cy ?? 0} onChange={(e) => patchSelected({ cy: Number(e.target.value) || 0 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                 </label>
                 <label>
-                  <span className="text-[10px] text-slate-500">宽 W (mm)</span>
+                  <span className="text-[11px] text-slate-500">宽 W (mm)</span>
                   <input type="number" step={0.5} min={2} value={selectedEntity.width ?? 20} onChange={(e) => patchSelected({ width: Math.max(2, Number(e.target.value) || 2) })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                 </label>
                 <label>
-                  <span className="text-[10px] text-slate-500">高 H (mm)</span>
+                  <span className="text-[11px] text-slate-500">高 H (mm)</span>
                   <input type="number" step={0.5} min={2} value={selectedEntity.height ?? 16} onChange={(e) => patchSelected({ height: Math.max(2, Number(e.target.value) || 2) })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                 </label>
                 {selectedEntity.kind === 'rect' && (
                   <label className="col-span-2">
-                    <span className="text-[10px] text-slate-500">内圆角 R (mm)</span>
+                    <span className="text-[11px] text-slate-500">内圆角 R (mm)</span>
                     <input type="number" step={0.5} min={0} value={selectedEntity.corner_radius ?? 0} onChange={(e) => patchSelected({ corner_radius: Math.max(0, Number(e.target.value) || 0) })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                   </label>
                 )}
@@ -4346,7 +4408,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
             )}
 
             {dfmRTooSmall && (
-              <div className="rounded bg-amber-50 border border-amber-200 p-1.5 text-[10.5px] text-amber-900 space-y-1">
+              <div className="rounded bg-amber-50 border border-amber-200 p-1.5 text-[11px] text-amber-900 space-y-1">
                 <div className="flex items-start gap-1">
                   <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
                   <span>
@@ -4356,7 +4418,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                 <button
                   type="button"
                   onClick={() => patchSelected({ corner_radius: minSteelToolRadius + 0.5 })}
-                  className="px-2 py-0.5 rounded bg-amber-600 text-white text-[10px] font-medium"
+                  className="px-2 py-0.5 rounded bg-amber-600 text-white text-[11px] font-medium"
                 >
                   一键改为 R{minSteelToolRadius + 0.5}
                 </button>
@@ -4366,17 +4428,17 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
             {/* 快捷镜像 / 阵列 / 偏移入口 */}
             {selectedEntity.kind !== 'centerline' && selectedEntity.kind !== 'line' && (
               <div className="grid grid-cols-4 gap-1">
-                <button type="button" onClick={() => openOpPanel('mirror')} className="h-6 rounded bg-slate-100 hover:bg-slate-200 text-[10px] font-medium text-slate-700">镜像</button>
-                <button type="button" onClick={() => openOpPanel('rect_pattern')} className="h-6 rounded bg-slate-100 hover:bg-slate-200 text-[10px] font-medium text-slate-700">矩阵</button>
-                <button type="button" onClick={() => openOpPanel('circular_pattern')} className="h-6 rounded bg-slate-100 hover:bg-slate-200 text-[10px] font-medium text-slate-700">圆阵</button>
-                <button type="button" onClick={() => openOpPanel('offset')} className="h-6 rounded bg-slate-100 hover:bg-slate-200 text-[10px] font-medium text-slate-700">偏移</button>
+                <button type="button" onClick={() => openOpPanel('mirror')} className="h-6 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-medium text-slate-700">镜像</button>
+                <button type="button" onClick={() => openOpPanel('rect_pattern')} className="h-6 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-medium text-slate-700">矩阵</button>
+                <button type="button" onClick={() => openOpPanel('circular_pattern')} className="h-6 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-medium text-slate-700">圆阵</button>
+                <button type="button" onClick={() => openOpPanel('offset')} className="h-6 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-medium text-slate-700">偏移</button>
               </div>
             )}
 
             {(selectedEntity.kind === 'line' || selectedEntity.kind === 'arc' || selectedEntity.kind === 'centerline') && (
               <div className="pt-1.5 border-t border-slate-200 space-y-1">
-                <div className="text-[10.5px] font-semibold text-slate-700">沿路径扫掠圆管（Sweep）</div>
-                <div className="flex items-center gap-1 text-[10.5px] text-slate-600">
+                <div className="text-[11px] font-semibold text-slate-700">沿路径扫掠圆管（Sweep）</div>
+                <div className="flex items-center gap-1 text-[11px] text-slate-600">
                   <span>管径 Ø</span>
                   <input
                     type="number"
@@ -4405,15 +4467,15 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                     扫掠凸台
                   </button>
                 </div>
-                <div className="text-[10px] text-slate-400">建模特征，3 轴刀路不生成</div>
+                <div className="text-[11px] text-slate-400">建模特征，3 轴刀路不生成</div>
               </div>
             )}
             {selectedEntity.kind !== 'centerline' &&
               (selectedEntity.kind !== 'line' || Boolean(selectedClosedLoop)) && (
               <div className="pt-1.5 border-t border-slate-200 space-y-2">
-                <div className="text-[10.5px] font-semibold text-slate-700">草图转 3D 实体特征</div>
+                <div className="text-[11px] font-semibold text-slate-700">草图转 3D 实体特征</div>
                 {selectedClosedLoop && (selectedEntity.kind === 'arc' || selectedEntity.kind === 'line') && (
-                  <div className="rounded bg-emerald-50 border border-emerald-200 px-2 py-1 text-[10px] text-emerald-800 font-medium">
+                  <div className="rounded bg-emerald-50 border border-emerald-200 px-2 py-1 text-[11px] text-emerald-800 font-medium">
                     已识别闭合线弧轮廓（{selectedClosedLoop.memberIds.length} 段），将自动整体拉伸
                   </div>
                 )}
@@ -4423,7 +4485,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                       <button
                         type="button"
                         onClick={() => setArcExtrudeMode('slot')}
-                        className={`h-6 rounded text-[10px] font-medium transition-colors ${
+                        className={`h-6 rounded text-[11px] font-medium transition-colors ${
                           arcExtrudeMode === 'slot'
                             ? 'bg-sky-600 text-white'
                             : 'bg-white border border-sky-200 text-slate-600 hover:bg-sky-50'
@@ -4434,7 +4496,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                       <button
                         type="button"
                         onClick={() => setArcExtrudeMode('chord')}
-                        className={`h-6 rounded text-[10px] font-medium transition-colors ${
+                        className={`h-6 rounded text-[11px] font-medium transition-colors ${
                           arcExtrudeMode === 'chord'
                             ? 'bg-sky-600 text-white'
                             : 'bg-white border border-sky-200 text-slate-600 hover:bg-sky-50'
@@ -4444,7 +4506,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                       </button>
                     </div>
                     {arcExtrudeMode === 'slot' && (
-                      <label className="flex items-center justify-between gap-2 text-[10px] text-slate-600">
+                      <label className="flex items-center justify-between gap-2 text-[11px] text-slate-600">
                         <span>圆弧槽宽 / 筋宽 (mm)</span>
                         <input
                           type="number"
@@ -4461,12 +4523,12 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                 )}
                 <div className="grid grid-cols-2 gap-1.5">
                   <label>
-                    <span className="text-[10px] text-slate-500">切除深 (mm)</span>
+                    <span className="text-[11px] text-slate-500">切除深 (mm)</span>
                     <input type="number" step={0.5} min={0.5} max={part.thickness_z} value={extrudeDepth} onChange={(e) => setExtrudeDepth(Number(e.target.value) || 5)} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                   </label>
                   {!isSidePlane && (
                   <label>
-                    <span className="text-[10px] text-slate-500">凸台高 (mm)</span>
+                    <span className="text-[11px] text-slate-500">凸台高 (mm)</span>
                     <input type="number" step={0.5} min={0.5} value={extrudeBossHeight} onChange={(e) => setExtrudeBossHeight(Number(e.target.value) || 4)} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                   </label>
                   )}
@@ -4479,7 +4541,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                 )}
                 {selectedEntity.kind === 'polygon' && (
                   <label className="block">
-                    <span className="text-[10px] text-slate-500">切除型腔内 R 角</span>
+                    <span className="text-[11px] text-slate-500">切除型腔内 R 角</span>
                     <input type="number" step={0.5} min={0} value={extrudeCornerR} onChange={(e) => setExtrudeCornerR(Number(e.target.value) || 3)} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
                   </label>
                 )}
@@ -4504,12 +4566,12 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                   )}
                 </div>
                 {isSidePlane && (
-                  <div className="rounded border border-slate-200 bg-slate-50 px-2 py-1.5 text-[10.5px] text-slate-600">
+                  <div className="rounded border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] text-slate-600">
                     侧面草图只支持向内「拉伸切除」（凹）；侧面凸台已停用。
                   </div>
                 )}
                 <div className="pt-1.5 border-t border-slate-200 space-y-1">
-                  <div className="flex items-center gap-1 text-[10.5px] text-slate-600">
+                  <div className="flex items-center gap-1 text-[11px] text-slate-600">
                     <span>旋转 360° · 竖直轴 X =</span>
                     <input
                       type="number"
@@ -4536,7 +4598,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                       旋转凸台
                     </button>
                   </div>
-                  <div className="text-[10px] text-slate-400">
+                  <div className="text-[11px] text-slate-400">
                     闭合轮廓绕竖直轴转一圈 → 环状 3D 体（建模特征，3 轴刀路不生成）
                   </div>
                 </div>
@@ -4567,7 +4629,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                   </div>
                 )}
                 {hasExistingBody && !isSidePlane && (
-                  <div className="mt-1.5 rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-[10.5px] leading-relaxed text-amber-800">
+                  <div className="mt-1.5 rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] leading-relaxed text-amber-800">
                     当前已有 3D 本体 → 混合设计请用上面「拉伸凸台」<b>加料（并集）</b> 或「拉伸切除」<b>去料（差集）</b>，会保留原法兰；
                     「拉伸为零件本体」会覆盖原外形，已隐藏（如需重新做本体请用「空白草图起步」）。
                   </div>
@@ -4611,7 +4673,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
                 {aiNotice.text}
                 {aiNotice.actions && aiNotice.actions.length > 0 ? `（已执行 ${aiNotice.actions.length} 步操作）` : ''}
               </span>
-              <span className="num-mono text-[10px] text-slate-400 shrink-0">{aiNotice.provider}</span>
+              <span className="num-mono text-[11px] text-slate-400 shrink-0">{aiNotice.provider}</span>
             </div>
           )}
           <div className="flex items-center gap-1.5">
@@ -4636,7 +4698,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
               <span>AI 自动操作</span>
             </button>
           </div>
-          <div className="flex flex-wrap items-center gap-1 text-[10px]">
+          <div className="flex flex-wrap items-center gap-1 text-[11px]">
             {[
               '加十字中心线并把当前选中/已有圆镜像对称',
               '围绕中心做 6 个 Ø8 分度圆 56 法兰圆形阵列并拉伸通孔',
@@ -4655,7 +4717,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
             ))}
           </div>
           <div className="flex justify-end">
-            <button type="button" onClick={() => setAiBarOpen(false)} className="text-[10px] text-slate-400 hover:text-white">收起 ✕</button>
+            <button type="button" onClick={() => setAiBarOpen(false)} className="text-[11px] text-slate-400 hover:text-white">收起 ✕</button>
           </div>
         </div>
         )}

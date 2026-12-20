@@ -98,11 +98,11 @@ export const ClampingWizard: React.FC<ClampingWizardProps> = ({ part, onChangePa
         <span className="font-semibold text-sky-900 flex items-center gap-1">
           <Wrench className="w-3.5 h-3.5" /> 装夹向导
         </span>
-        <span className="text-[10px] text-sky-700">
+        <span className="text-[11px] text-sky-700">
           {useVise ? '推荐：虎钳夹底' : '推荐：压板压边'}
         </span>
       </div>
-      <ul className="mt-1 space-y-0.5 text-[10.5px] text-sky-900 leading-relaxed">
+      <ul className="mt-1 space-y-0.5 text-[11px] text-sky-900 leading-relaxed">
         {steps.map((s, i) => (
           <li key={i} className="flex items-start gap-1">
             <CheckCircle2 className="w-3 h-3 mt-[1px] shrink-0 text-sky-600" />
@@ -114,11 +114,11 @@ export const ClampingWizard: React.FC<ClampingWizardProps> = ({ part, onChangePa
         <button
           type="button"
           onClick={applyRecommended}
-          className="text-[10.5px] font-medium px-2 py-1 rounded bg-sky-700 text-white hover:bg-sky-800"
+          className="text-[11px] font-medium px-2 py-1 rounded bg-sky-700 text-white hover:bg-sky-800"
         >
           按向导一键布置装夹禁区
         </button>
-        <span className="text-[10px] text-sky-700 flex items-center gap-1">
+        <span className="text-[11px] text-sky-700 flex items-center gap-1">
           <ShieldCheck className="w-3 h-3" />
           {hasFixture ? '已有装夹禁区，将替换成向导方案' : `毛坯 ${stockLen.toFixed(0)}×${stockW.toFixed(0)}×${th.toFixed(0)} mm`}
         </span>

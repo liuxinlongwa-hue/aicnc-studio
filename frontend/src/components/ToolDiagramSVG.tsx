@@ -59,9 +59,9 @@ export const ToolDiagramSVG: React.FC<ToolDiagramSVGProps> = ({
 
   return (
     <div className="rounded-lg border border-[#cfd8e6] bg-[#f8fafc] p-2.5 flex flex-col justify-between">
-      <div className="flex items-center justify-between text-[10.5px] mb-1">
+      <div className="flex items-center justify-between text-[11px] mb-1">
         <span className="font-semibold text-slate-800">实时几何部位标注图</span>
-        <span className="px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-800 font-mono text-[10px]">
+        <span className="px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-800 font-mono text-[11px]">
           {angleLabel}
         </span>
       </div>
@@ -291,7 +291,7 @@ export const ToolDiagramSVG: React.FC<ToolDiagramSVGProps> = ({
         </text>
       </svg>
 
-      <div className="text-[10px] text-slate-500 leading-relaxed border-t border-slate-200 pt-1.5 mt-1">
+      <div className="text-[11px] text-slate-500 leading-relaxed border-t border-slate-200 pt-1.5 mt-1">
         <strong className="text-slate-700">防撞提示：</strong>
         有效刃长 <strong className="text-violet-700">Lc</strong> 决定不剐蹭侧壁的最大切深；悬伸长{' '}
         <strong className="text-orange-700">L</strong> 决定夹头是否会撞到工件顶面或压板。

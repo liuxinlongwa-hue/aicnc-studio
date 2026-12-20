@@ -222,7 +222,7 @@ export const AISettingsDialog: React.FC<AISettingsDialogProps> = ({
                 <option value="medium">中</option>
                 <option value="low">低（快，但更易犯低级错误）</option>
               </select>
-              <span className="mt-1 block text-[10px] text-slate-500">
+              <span className="mt-1 block text-[11px] text-slate-500">
                 默认 high，避免为提速把几何理解降智；仅 DeepSeek 系列会随请求发送该参数。
               </span>
             </label>

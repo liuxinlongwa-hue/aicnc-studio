@@ -166,7 +166,7 @@ export const AIAgentDialog: React.FC<AIAgentDialogProps> = ({
                   {result.can_export ? <CheckCircle2 className="w-3.5 h-3.5" /> : <AlertTriangle className="w-3.5 h-3.5" />}
                   {result.summary}
                 </div>
-                <div className="text-[10.5px] opacity-80 mt-1">
+                <div className="text-[11px] opacity-80 mt-1">
                   {result.provider_label} · {result.rounds} 轮 · 最终 can_export = {String(result.can_export)}
                 </div>
                 {result.question && (
@@ -180,7 +180,7 @@ export const AIAgentDialog: React.FC<AIAgentDialogProps> = ({
                   {result.steps.map((s) => (
                     <div key={s.index} className={`rounded border px-2.5 py-1.5 text-[11px] ${statusClass(s.status)}`}>
                       <div className="font-semibold">#{s.index} {s.title}</div>
-                      <div className="text-[10.5px] opacity-85">{s.detail || '无修改'} · 动作 {s.actions} 个</div>
+                      <div className="text-[11px] opacity-85">{s.detail || '无修改'} · 动作 {s.actions} 个</div>
                     </div>
                   ))}
                 </div>

@@ -296,6 +296,27 @@ export async function solveSketchConstraints(part: PartModel): Promise<{ part: P
   });
 }
 
+export async function exportSketchDxf(part: PartModel): Promise<Blob> {
+  const resp = await fetch(`${API_BASE}/sketch/export-dxf`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(part),
+  });
+  if (!resp.ok) throw new Error(`导出 DXF 失败 (HTTP ${resp.status})`);
+  return resp.blob();
+}
+
+export async function importSketchDxf(file: File): Promise<{
+  entities: PartModel['sketch_entities'];
+  meta: { total: number; counts: Record<string, number> };
+}> {
+  const fd = new FormData();
+  fd.append('file', file);
+  const resp = await fetch(`${API_BASE}/sketch/import-dxf`, { method: 'POST', body: fd });
+  if (!resp.ok) throw new Error(`导入 DXF 失败 (HTTP ${resp.status})`);
+  return resp.json();
+}
+
 
 export function previewTextEngrave(payload: {
   text: string;

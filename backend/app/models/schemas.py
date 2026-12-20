@@ -168,6 +168,7 @@ class SketchConstraint(BaseModel):
     kind: Literal[
         "horizontal", "vertical", "parallel", "perpendicular",
         "equal_length", "concentric", "coincident", "tangent",
+        "fix", "midpoint",
     ]
     a: str  # 图元 id（单图元约束，如 horizontal/vertical）
     b: Optional[str] = None  # 第二个图元 id（双图元约束）

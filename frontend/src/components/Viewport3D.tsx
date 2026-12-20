@@ -16,6 +16,7 @@ import {
   VIEWPORT_CAMERA_NEAR,
   makeFacePlateGeometry,
   makeFacePlateHighlightMaterial,
+  makePocketBottomPlateGeometry,
 } from '../utils/facePlateGeometry';
 import { circlePolygonPoints } from '../utils/arcSampling';
 import { viewportGridPlacement } from '../utils/viewportGrid';
@@ -1578,6 +1579,12 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           gridRef.current.visible = wantGrid;
           dirty = true;
         }
+        // 工作台网格随零件尺寸自适应缩放：500×500 大壳体不再显得缩在左上角
+        const wantScale = gp.has_body === false ? 1 : Math.max(1, Math.ceil(((Math.max(gp.length_x, gp.width_y) * 1.4) / 320) * 2) / 2);
+        if (Math.abs(gridRef.current.scale.x - wantScale) > 0.01) {
+          gridRef.current.scale.set(wantScale, 1, wantScale);
+          dirty = true;
+        }
       }
 
       // 仅在仿真模式且播放中旋转主轴刀具，静止与建模页零空转 GPU 开销
@@ -1733,7 +1740,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             : part.material_id === 'cast_iron'
               ? '#646b75'
               : part.material_id === 'al_6061' || part.material_id === 'al_7075'
-                ? '#d6dee8'
+                ? '#c8d1dc'
                 : part.material_id === 'ss_304'
                   ? '#c2cbd6'
                   : '#e8edf3';
@@ -3244,18 +3251,16 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         // 圆角型腔底面拾取板必须跟着用圆角轮廓：方形 PlaneGeometry 的 4 个角会伸到圆角外的实体上，
         // 即使有 polygonOffset，圆角处仍会与顶面/侧壁 z-fight（残留白边）。按 0.3mm 内缩后的 R 跟随。
         const _bottomR = Math.max(0, (feat.corner_radius ?? 0) - 0.3);
-        const pGeo = _hasPolyPts
-          ? (() => { const g0 = new THREE.ShapeGeometry(createPolygonShapeCCW(feat.sketch_clipped ? clipPolygonToPartRect(feat.polygon_points!, lx, ly) : feat.polygon_points!, feat.x, feat.y), 20); g0.rotateX(-Math.PI / 2); return g0; })()
-          : _bottomR > 0.05
-            ? (() => {
-                const g0 = new THREE.ShapeGeometry(
-                  createRoundedRectShape(Math.max(2, feat.length - 0.6), Math.max(2, feat.width - 0.6), _bottomR),
-                  20,
-                );
-                g0.rotateX(-Math.PI / 2);
-                return g0;
-              })()
-            : new THREE.PlaneGeometry(Math.max(2, feat.length - 0.6), Math.max(2, feat.width - 0.6)).rotateX(-Math.PI / 2);
+        const _pw = Math.max(2, feat.length - 0.6);
+        const _ph = Math.max(2, feat.width - 0.6);
+        const pShape = _hasPolyPts
+          ? createPolygonShapeCCW(
+              feat.sketch_clipped ? clipPolygonToPartRect(feat.polygon_points!, lx, ly) : feat.polygon_points!,
+              feat.x,
+              feat.y,
+            )
+          : createRoundedRectShape(_pw, _ph, _bottomR > 0.05 ? _bottomR : 0);
+        const pGeo = makePocketBottomPlateGeometry(pShape, feat, dep, part, _pw, _ph);
         const pMesh = new THREE.Mesh(
           pGeo,
           // 型腔/槽底面拾取板（y=-dep+0.14）与腔底共面：远视距下 0.14mm 抬升 < 深度分辨率，
@@ -4351,14 +4356,14 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     const total = toolpathSegments.length;
 
     const styles: Record<string, { color: string; opacity: number }> = {
-      done_cut: { color: isSimMode ? '#10b981' : '#2563eb', opacity: 1.0 },
-      done_helix: { color: '#06b6d4', opacity: 1.0 },
-      done_plunge: { color: '#f59e0b', opacity: 1.0 },
-      done_engrave: { color: '#7c3aed', opacity: 1.0 },
-      done_rapid: { color: '#ef4444', opacity: 0.22 },
-      rem_cut: { color: '#94a3b8', opacity: 0.20 },
+      done_cut: { color: isSimMode ? '#10b981' : '#1d6fd6', opacity: 1.0 },
+      done_helix: { color: '#0d9488', opacity: 1.0 },
+      done_plunge: { color: '#d97706', opacity: 1.0 },
+      done_engrave: { color: '#6d28d9', opacity: 1.0 },
+      done_rapid: { color: '#e07a5f', opacity: 0.30 },
+      rem_cut: { color: '#94a3b8', opacity: 0.22 },
       rem_engrave: { color: '#c4b5fd', opacity: 0.22 },
-      rem_rapid: { color: '#fca5a5', opacity: 0.10 },
+      rem_rapid: { color: '#fca5a5', opacity: 0.12 },
     };
     const opColorById = new Map<string, string>();
     (plan?.operations ?? []).forEach((o, i) => opColorById.set(o.id, TOOLPATH_OP_PALETTE[i % TOOLPATH_OP_PALETTE.length]));
@@ -4458,17 +4463,26 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         // 粗线（LineSegments2）：WebGL 的 LINE 线宽永远 1px（Retina 上又细又断）→ 实例化粗线 + 抗锯齿
         const geo = new LineSegmentsGeometry();
         geo.setPositions(coords);
+        const isOverview = !isSimMode;
         const mat = new LineMaterial({
           color: new THREE.Color(styles[kind].color),
           transparent: true,
-          opacity: styles[kind].opacity,
-          linewidth: kind.includes('rapid') ? 1.4 : 2.0, // 屏幕像素宽
+          opacity: isOverview ? Math.min(styles[kind].opacity, kind.includes('rapid') ? 0.55 : 0.72) : styles[kind].opacity,
+          linewidth: kind.includes('rapid') ? (isOverview ? 1.0 : 1.4) : (isOverview ? 1.35 : 2.0), // 屏幕像素宽
           worldUnits: false,
           depthWrite: false,
+          // 工艺与刀路总览模式下关闭深度测试（像 Fusion 360 一样把刀路清透叠在实体上），
+          // 彻底消除大零件远视距下刀路与顶面/腔底 z-fighting 白条闪动！
+          depthTest: !isOverview,
+          polygonOffset: true,
+          polygonOffsetFactor: -8,
+          polygonOffsetUnits: -8,
         });
         mat.resolution.set(mountRef.current?.clientWidth || 1200, Math.max(1, mountRef.current?.clientHeight || 800));
         TP_FAT_LINE_MATS.add(mat);
-        grp.add(new LineSegments2(geo, mat));
+        const lineObj = new LineSegments2(geo, mat);
+        if (isOverview) lineObj.renderOrder = 20;
+        grp.add(lineObj);
       }
     };
 
@@ -4772,7 +4786,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   }, [replanBusy]);
 
   const faceStyle =
-    'absolute inset-0 flex items-center justify-center text-[10px] font-semibold tracking-wider text-slate-700 bg-[#f8fafc]/95 border border-slate-400/70 hover:bg-[#2563eb] hover:text-white hover:border-[#1d4ed8] transition-colors cursor-pointer select-none shadow-inner';
+    'absolute inset-0 flex items-center justify-center text-[11px] font-semibold tracking-wider text-slate-700 bg-[#f8fafc]/95 border border-slate-400/70 hover:bg-[#2563eb] hover:text-white hover:border-[#1d4ed8] transition-colors cursor-pointer select-none shadow-inner';
 
   return (
     <div id="tour-viewport" className="relative flex-1 h-full overflow-hidden cad-viewport-bg">
@@ -4791,7 +4805,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       <div className="absolute top-2.5 left-2.5 right-28 flex flex-wrap items-center gap-1 z-10 pointer-events-none">
         <div className="flex flex-wrap items-center gap-1 pointer-events-auto">
           {/* 着色模式分段切换（实体 / 透视 / 线框） */}
-          <div className="inline-flex items-center rounded-md border border-slate-300/90 bg-white/95 backdrop-blur shadow-sm overflow-hidden">
+          <div className="inline-flex items-center rounded-lg cad-glass-bar overflow-hidden">
             {(
               [
                 { id: 'solid', label: '实体' },
@@ -4839,7 +4853,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           {isSimMode ? (
             <>
               <div
-                className="inline-flex items-center rounded-md border border-slate-300/90 bg-white/95 backdrop-blur shadow-sm overflow-hidden"
+                className="inline-flex items-center rounded-lg cad-glass-bar overflow-hidden"
                 title="切换仿真刀路显示：近期尾迹（最清爽，只留最近16段切削轨迹）/ 未切预览 / 全部刀路 / 隐藏刀路"
               >
                 {(
@@ -4888,7 +4902,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                       type="button"
                       onMouseEnter={() => setHoverOpId(o.id)}
                       onMouseLeave={() => setHoverOpId((cur) => (cur === o.id ? null : cur))}
-                      className="h-6 min-w-6 px-1 rounded border-2 bg-white text-[10.5px] font-semibold"
+                      className="h-6 min-w-6 px-1 rounded border-2 bg-white text-[11px] font-semibold"
                       style={{ borderColor: TOOLPATH_OP_PALETTE[i % TOOLPATH_OP_PALETTE.length], color: TOOLPATH_OP_PALETTE[i % TOOLPATH_OP_PALETTE.length] }}
                       title={`${i + 1}. ${o.feature_name} · ${o.op_label}`}
                     >
@@ -4944,7 +4958,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                       type="button"
                       onMouseEnter={() => setHoverOpId(o.id)}
                       onMouseLeave={() => setHoverOpId((cur) => (cur === o.id ? null : cur))}
-                      className="h-6 min-w-6 px-1 rounded border-2 bg-white text-[10.5px] font-semibold"
+                      className="h-6 min-w-6 px-1 rounded border-2 bg-white text-[11px] font-semibold"
                       style={{ borderColor: TOOLPATH_OP_PALETTE[i % TOOLPATH_OP_PALETTE.length], color: TOOLPATH_OP_PALETTE[i % TOOLPATH_OP_PALETTE.length] }}
                       title={`${i + 1}. ${o.feature_name} · ${o.op_label}`}
                     >
@@ -4998,7 +5012,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
               {/* 3D 选择过滤器：智能 / 面 / 边 / 角（轻松点选面、边、角并多选交由 AI 修改） */}
               <div
-                className="flex items-center h-7 bg-white/95 backdrop-blur border border-slate-300/90 rounded-md p-0.5 shadow-sm text-[11px]"
+                className="flex items-center h-7 cad-glass-bar rounded-lg p-0.5 text-[11px]"
                 title="切换 3D 拾取过滤器：智能（自动优先孔/角/边/面）、只选面（可右键新建草图）、只选边（倒斜角C）、只选角（倒圆角R）"
               >
                 {(
@@ -5013,7 +5027,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                     key={pf.id}
                     type="button"
                     onClick={() => setPickFilter(pf.id)}
-                    className={`h-6 px-1.5 rounded text-[10.5px] font-medium whitespace-nowrap transition-colors ${
+                    className={`h-6 px-1.5 rounded text-[11px] font-medium whitespace-nowrap transition-colors ${
                       pickFilter === pf.id
                         ? 'bg-[#2563eb] text-white'
                         : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
@@ -5116,7 +5130,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         </div>
 
         {/* 精密尺寸标牌与刀路图例 */}
-        <div className="bg-white/90 backdrop-blur border border-slate-300/80 rounded px-2 py-0.5 shadow-sm text-[10.5px] num-mono text-slate-700 whitespace-nowrap pointer-events-none">
+        <div className="bg-white/90 backdrop-blur border border-slate-300/80 rounded px-2 py-0.5 shadow-sm text-[11px] num-mono text-slate-700 whitespace-nowrap pointer-events-none">
           {part.has_body === false ? (
             <span className="font-sans text-slate-500">空坐标系（待草图拉伸）</span>
           ) : part.has_stock === false ? (
@@ -5130,12 +5144,12 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           )}
         </div>
         {hasThreadHole && (
-          <div className="bg-white/90 backdrop-blur border border-slate-300/80 rounded px-2 py-0.5 shadow-sm text-[10.5px] text-slate-600 whitespace-nowrap pointer-events-none">
+          <div className="bg-white/90 backdrop-blur border border-slate-300/80 rounded px-2 py-0.5 shadow-sm text-[11px] text-slate-600 whitespace-nowrap pointer-events-none">
             <span className="text-teal-700 font-semibold">3/4 圈绿线</span> = 螺纹孔（国标画法）
           </div>
         )}
         {showToolpaths && (
-          <div className="bg-white/95 backdrop-blur border border-slate-300/80 rounded px-2 py-0.5 shadow-sm flex items-center gap-2 text-[10.5px] text-slate-600 whitespace-nowrap pointer-events-none">
+          <div className="bg-white/95 backdrop-blur border border-slate-300/80 rounded px-2 py-0.5 shadow-sm flex items-center gap-2 text-[11px] text-slate-600 whitespace-nowrap pointer-events-none">
             {isSimMode ? (
               <>
                 <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-emerald-500 inline-block" />已切</span>
@@ -5163,7 +5177,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           </div>
         )}
         {useDexelStock && (
-          <div className="bg-white/95 backdrop-blur border border-slate-300/80 rounded px-2 py-0.5 shadow-sm flex items-center gap-2 text-[10px] text-slate-600 whitespace-nowrap pointer-events-none">
+          <div className="bg-white/95 backdrop-blur border border-slate-300/80 rounded px-2 py-0.5 shadow-sm flex items-center gap-2 text-[11px] text-slate-600 whitespace-nowrap pointer-events-none">
             <span className="flex items-center gap-1"><i className="w-2 h-2 rounded-[2px] bg-[#a3adb9] border border-slate-400 inline-block" />毛坯原色</span>
             <span className="flex items-center gap-1"><i className="w-2 h-2 rounded-[2px] bg-[#38b870] inline-block" />已切削(粗)</span>
             <span className="flex items-center gap-1"><i className="w-2 h-2 rounded-[2px] bg-[#5cdb8a] inline-block" />精修亮绿</span>
@@ -5180,7 +5194,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         >
           <div className="text-[11px] font-semibold">{hoverInfo.title}</div>
           {hoverInfo.subtitle && (
-            <div className="text-[10.5px] text-slate-300 mt-0.5">{hoverInfo.subtitle}</div>
+            <div className="text-[11px] text-slate-300 mt-0.5">{hoverInfo.subtitle}</div>
           )}
         </div>
       )}
@@ -5213,7 +5227,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           <div className="h-4 w-px bg-[#303744] shrink-0" />
 
           {/* 当前真实刀号与几何规格 / 转速 / 进给 */}
-          <div className="hidden lg:flex items-center gap-2 num-mono text-[10.5px] text-slate-300 shrink-0">
+          <div className="hidden lg:flex items-center gap-2 num-mono text-[11px] text-slate-300 shrink-0">
             <span
               title={droState.toolName}
               className="px-1.5 py-0.5 rounded bg-[#262d38] text-amber-300 font-semibold whitespace-nowrap"
@@ -5260,7 +5274,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                   aria-label="刀路仿真进度"
                   className="w-24 sm:w-32 accent-blue-500 h-1 cursor-pointer"
                 />
-                <span className="num-mono text-[10px] text-slate-400 w-10 text-right">
+                <span className="num-mono text-[11px] text-slate-400 w-10 text-right">
                   {(simProgress * 100).toFixed(1)}%
                 </span>
                 {onChangeSimSpeed && (
@@ -5279,7 +5293,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
       {/* 左下角手势速查条（无 DRO 且无选中浮窗时显示） */}
       {selectedFeatureIds.length === 0 && selectedGeomRefs.length === 0 && !droState && (
-        <div className="absolute bottom-2.5 left-2.5 text-[10.5px] text-slate-600 bg-white/85 backdrop-blur px-2.5 py-1 rounded border border-slate-300/80 pointer-events-none flex items-center gap-2 shadow-sm">
+        <div className="absolute bottom-2.5 left-2.5 text-[11px] text-slate-600 cad-glass-bar px-2.5 py-1 rounded-full pointer-events-none flex items-center gap-2">
           <Eye className="w-3 h-3 text-slate-500 shrink-0" />
           {navMode === 'fusion' ? (
             <span>
@@ -5352,7 +5366,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
               YZ 右视面
             </button>
           </div>
-          <div className="text-[10.5px] text-slate-500">
+          <div className="text-[11px] text-slate-500">
             进入 2D 草图后可手动画图、标尺寸或用 AI 编辑草图，也可直接在右侧「大白话建模」一句话生成零件。
           </div>
         </div>
@@ -5365,7 +5379,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             <div
               key={lbl.id}
               style={{ left: `${lbl.x}px`, top: `${lbl.y}px` }}
-              className={`absolute -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none px-1.5 py-0.5 rounded shadow-md num-mono text-[10.5px] font-semibold whitespace-nowrap border ${
+              className={`absolute -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none px-1.5 py-0.5 rounded shadow-md num-mono text-[11px] font-semibold whitespace-nowrap border ${
                 lbl.tone === 'peer'
                   ? 'bg-cyan-950/92 text-cyan-100 border-cyan-400/70'
                   : 'bg-orange-950/92 text-orange-100 border-orange-400/70'
@@ -5427,7 +5441,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         }`}>
           {simReconcile.message}
           {!simReconcile.ok && replanTimeout && (
-            <div className="text-[10.5px] text-amber-800 mt-0.5">重算超时（8s 没等到新刀路）→ 请 Ctrl/⌘⇧R 硬刷新页面</div>
+            <div className="text-[11px] text-amber-800 mt-0.5">重算超时（8s 没等到新刀路）→ 请 Ctrl/⌘⇧R 硬刷新页面</div>
           )}
           {!simReconcile.ok && onReplan && (
             <button

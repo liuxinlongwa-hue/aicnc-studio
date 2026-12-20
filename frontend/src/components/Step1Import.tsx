@@ -780,13 +780,13 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
               <button
                 type="button"
                 onClick={onOpenSketch}
-                className="flex-1 h-9 px-2.5 rounded-md bg-[#181b20] hover:bg-slate-800 text-white text-xs font-medium flex items-center justify-between gap-1.5 shadow-sm transition-colors"
+                className="flex-1 h-9 px-2.5 rounded-md bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-xs font-medium flex items-center justify-between gap-1.5 shadow-sm transition-colors"
               >
                 <span className="inline-flex items-center gap-1.5 truncate">
-                  <PencilRuler className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                  <PencilRuler className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                   <span className="truncate">2D 草图画板</span>
                 </span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-600/30 text-blue-200 font-mono shrink-0">
+                <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 num-mono shrink-0">
                   {part.sketch_entities?.length ?? 0}
                 </span>
               </button>
@@ -810,7 +810,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                 <MessageSquare className="w-4 h-4 text-[#2563eb] shrink-0" />
                 <span className="text-xs font-semibold text-slate-900 truncate">AI 多轮对话建模</span>
                 {aiMessages.length > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-[10px] font-medium text-[#2563eb] num-mono shrink-0">
+                  <span className="px-1.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-[11px] font-medium text-[#2563eb] num-mono shrink-0">
                     {Math.ceil(aiMessages.length / 2)} 轮
                   </span>
                 )}
@@ -821,13 +821,13 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                     type="button"
                     onClick={onClearAIMemory}
                     title="清空 AI 多轮对话记忆"
-                    className="h-6 px-2 rounded-md border border-[#d5dce6] bg-white hover:bg-red-50 hover:text-red-700 hover:border-red-200 text-[10.5px] text-slate-500 inline-flex items-center gap-1 transition-colors"
+                    className="h-6 px-2 rounded-md border border-[#d5dce6] bg-white hover:bg-red-50 hover:text-red-700 hover:border-red-200 text-[11px] text-slate-500 inline-flex items-center gap-1 transition-colors"
                   >
                     <Trash2 className="w-3 h-3" />
                     <span>清空</span>
                   </button>
                 )}
-                <div className="inline-flex rounded-md border border-[#d5dce6] bg-white p-0.5 text-[10.5px]">
+                <div className="inline-flex rounded-md border border-[#d5dce6] bg-white p-0.5 text-[11px]">
                   <button
                     type="button"
                     onClick={() => setIncrementalMode(true)}
@@ -918,7 +918,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                             type="button"
                             onClick={onUndo}
                             title="撤销这一步更改 (⌘/Ctrl+Z)"
-                            className="px-2 py-0.5 rounded-md border border-slate-200 hover:bg-slate-100 text-[10.5px] text-slate-600 inline-flex items-center gap-1"
+                            className="px-2 py-0.5 rounded-md border border-slate-200 hover:bg-slate-100 text-[11px] text-slate-600 inline-flex items-center gap-1"
                           >
                             <Undo2 className="w-3 h-3" />
                             撤销
@@ -930,7 +930,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                             onClick={() =>
                               setExpandedMsgIds((prev) => ({ ...prev, [msg.id]: !prev[msg.id] }))
                             }
-                            className="px-1 py-0.5 rounded text-[10px] text-slate-400 hover:text-slate-700 inline-flex items-center"
+                            className="px-1 py-0.5 rounded text-[11px] text-slate-400 hover:text-slate-700 inline-flex items-center"
                           >
                             {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                           </button>
@@ -963,7 +963,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                                     {opt.label}
                                   </span>
                                   <span
-                                    className={`text-[10px] font-medium shrink-0 ${
+                                    className={`text-[11px] font-medium shrink-0 ${
                                       isPicked
                                         ? 'text-emerald-700'
                                         : isLocked
@@ -976,7 +976,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                                 </div>
                                 {opt.description && (
                                   <div
-                                    className={`text-[10.5px] mt-0.5 leading-snug break-words whitespace-pre-wrap ${
+                                    className={`text-[11px] mt-0.5 leading-snug break-words whitespace-pre-wrap ${
                                       isLocked && !isPicked ? 'text-slate-400' : 'text-slate-500'
                                     }`}
                                   >
@@ -1042,7 +1042,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                 />
                 {mentionMenu && mentionOptions.length > 0 && (
                   <div className="absolute left-0 right-0 bottom-full mb-1 z-40 max-h-64 overflow-y-auto rounded-lg border border-[#cbd5e1] bg-white shadow-xl p-1.5">
-                    <div className="px-1.5 pb-1 text-[10px] text-slate-400">
+                    <div className="px-1.5 pb-1 text-[11px] text-slate-400">
                       输入 @ 引用刀具 / 特征（选中后继续输入 @ 可再引用多把刀）
                     </div>
                     {mentionOptions.map((opt, oi) => (
@@ -1056,7 +1056,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                         }`}
                       >
                         <span className="text-[11.5px] font-medium truncate">{opt.label}</span>
-                        <span className="ml-auto text-[10px] text-slate-400 shrink-0">{opt.hint}</span>
+                        <span className="ml-auto text-[11px] text-slate-400 shrink-0">{opt.hint}</span>
                       </button>
                     ))}
                   </div>
@@ -1118,7 +1118,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                 <Type className="w-3.5 h-3.5 text-violet-600" />
                 文字阴刻（60° V型尖刀）
               </span>
-              <span className="text-[10px] text-slate-400">支持英文 / 数字 / 中文</span>
+              <span className="text-[11px] text-slate-400">支持英文 / 数字 / 中文</span>
             </div>
 
             <div className="grid grid-cols-1 gap-1.5">
@@ -1133,7 +1133,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
 
             <div className="grid grid-cols-4 gap-1.5">
               <label className="block">
-                <span className="text-[10px] text-slate-500">字高(mm)</span>
+                <span className="text-[11px] text-slate-500">字高(mm)</span>
                 <input
                   type="number"
                   min={3}
@@ -1145,7 +1145,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                 />
               </label>
               <label className="block">
-                <span className="text-[10px] text-slate-500">刻深(mm)</span>
+                <span className="text-[11px] text-slate-500">刻深(mm)</span>
                 <input
                   type="number"
                   min={0.05}
@@ -1157,7 +1157,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                 />
               </label>
               <label className="block">
-                <span className="text-[10px] text-slate-500">中心 X</span>
+                <span className="text-[11px] text-slate-500">中心 X</span>
                 <input
                   type="number"
                   value={engraveX}
@@ -1166,7 +1166,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                 />
               </label>
               <label className="block">
-                <span className="text-[10px] text-slate-500">中心 Y</span>
+                <span className="text-[11px] text-slate-500">中心 Y</span>
                 <input
                   type="number"
                   value={engraveY}
@@ -1177,7 +1177,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
             </div>
 
             {part.material_id.includes('steel') && engraveDepth > 0.45 && (
-              <div className="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1">
+              <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1">
                 钢件尖刀单次刻深超过 0.45mm 易崩尖，步骤 3 将自动分多层轻刻并提高转速。
               </div>
             )}
@@ -1215,7 +1215,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                 }`}
               >
                 <div className="text-[11px] font-semibold">线稿 / Logo 阴刻</div>
-                <div className="text-[10px] text-slate-500">V型尖刀提取边缘轮廓</div>
+                <div className="text-[11px] text-slate-500">V型尖刀提取边缘轮廓</div>
               </button>
               <button
                 type="button"
@@ -1230,13 +1230,13 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                 }`}
               >
                 <div className="text-[11px] font-semibold">3D 灰度浮雕</div>
-                <div className="text-[10px] text-slate-500">球头刀逐行深浅扫描</div>
+                <div className="text-[11px] text-slate-500">球头刀逐行深浅扫描</div>
               </button>
             </div>
 
             <div className="grid grid-cols-3 gap-1.5">
               <label className="block">
-                <span className="text-[10px] text-slate-500">雕刻宽(mm)</span>
+                <span className="text-[11px] text-slate-500">雕刻宽(mm)</span>
                 <input
                   type="number"
                   min={10}
@@ -1246,7 +1246,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                 />
               </label>
               <label className="block">
-                <span className="text-[10px] text-slate-500">雕刻高(mm)</span>
+                <span className="text-[11px] text-slate-500">雕刻高(mm)</span>
                 <input
                   type="number"
                   min={10}
@@ -1256,7 +1256,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                 />
               </label>
               <label className="block">
-                <span className="text-[10px] text-slate-500">最大深(mm)</span>
+                <span className="text-[11px] text-slate-500">最大深(mm)</span>
                 <input
                   type="number"
                   min={0.1}
@@ -1308,7 +1308,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
             <div className="rounded-md border border-[#d5dce6] bg-white p-2.5 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-semibold text-slate-900">已放置的雕刻项</span>
-                <span className="text-[10px] text-violet-700 font-medium">
+                <span className="text-[11px] text-violet-700 font-medium">
                   在左侧 3D 顶面按住左键可直接拖动
                 </span>
               </div>
@@ -1346,7 +1346,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                                 `居中雕刻：${f.name}`,
                               )
                             }
-                            className="h-5 px-1.5 rounded border border-slate-200 bg-white hover:bg-slate-100 text-[10px] text-slate-600"
+                            className="h-5 px-1.5 rounded border border-slate-200 bg-white hover:bg-slate-100 text-[11px] text-slate-600"
                             title="一键回到零件顶面中心"
                           >
                             居中
@@ -1362,7 +1362,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                                 `删除雕刻：${f.name}`,
                               )
                             }
-                            className="h-5 px-1.5 rounded border border-red-200 bg-white hover:bg-red-50 text-[10px] text-red-600"
+                            className="h-5 px-1.5 rounded border border-red-200 bg-white hover:bg-red-50 text-[11px] text-red-600"
                             title="删除此雕刻项"
                           >
                             删除
@@ -1371,7 +1371,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                       </div>
                       <div className="grid grid-cols-3 gap-1.5">
                         <label className="block">
-                          <span className="text-[9.5px] text-slate-500">中心 X(mm)</span>
+                          <span className="text-[11px] text-slate-500">中心 X(mm)</span>
                           <input
                             type="number"
                             step={0.5}
@@ -1392,7 +1392,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                           />
                         </label>
                         <label className="block">
-                          <span className="text-[9.5px] text-slate-500">中心 Y(mm)</span>
+                          <span className="text-[11px] text-slate-500">中心 Y(mm)</span>
                           <input
                             type="number"
                             step={0.5}
@@ -1413,7 +1413,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                           />
                         </label>
                         <label className="block">
-                          <span className="text-[9.5px] text-slate-500">刻深(mm)</span>
+                          <span className="text-[11px] text-slate-500">刻深(mm)</span>
                           <input
                             type="number"
                             min={0.1}
@@ -1461,7 +1461,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                 <div className="text-[11px] font-semibold text-slate-900 truncate">
                   {busy === 'image' ? '正在识图…' : '图纸 / 草图识图'}
                 </div>
-                <div className="text-[10px] text-slate-500 truncate">多模态 AI 还原 3D</div>
+                <div className="text-[11px] text-slate-500 truncate">多模态 AI 还原 3D</div>
               </div>
             </button>
 
@@ -1478,7 +1478,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                 <div className="text-[11px] font-semibold text-slate-900 truncate">
                   {busy === 'cad' ? '正在解析模型…' : '导入 3D 模型'}
                 </div>
-                <div className="text-[10px] text-slate-500 truncate">STEP / STP / STL</div>
+                <div className="text-[11px] text-slate-500 truncate">STEP / STP / STL</div>
               </div>
             </button>
 
@@ -1541,7 +1541,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
             <div className="rounded-md border border-amber-200 bg-amber-50/80 p-2.5 space-y-1.5 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-amber-900">AI 图纸识别结果（请核对尺寸）</span>
-                <span className="text-[10px] text-amber-700">{imgResult.provider_label}</span>
+                <span className="text-[11px] text-amber-700">{imgResult.provider_label}</span>
               </div>
               {imgResult.confidence_notes.map((n, i) => (
                 <p key={i} className="text-[11px] text-amber-800 leading-relaxed">· {n}</p>
@@ -1573,9 +1573,9 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
           {(Boolean(part.custom_mesh_positions && part.custom_mesh_positions.length >= 9) || part.features.some((f) => ['revolve', 'sweep', 'loft', 'shell'].includes(f.type))) && (
             <div className="rounded-md border border-violet-200 bg-violet-50/60 p-2.5 space-y-2">
               <div className="text-[11px] font-semibold text-violet-900">3D 曲面加工（Beta）— 不知道选哪个？</div>
-              <div className="text-[10.5px] leading-relaxed text-violet-900/80">
+              <div className="text-[11px] leading-relaxed text-violet-900/80">
                 导入的曲面零件可以按下面 3 种方式加工。新手直接点 <b>「一键推荐」</b>：
-              <span className="block text-[10px] text-violet-700">已含 3D 建模特征（旋转/扫掠/放样/抽壳）时，用内核 B-Rep 三角化网格自动接 3D 曲面刀路。</span>
+              <span className="block text-[11px] text-violet-700">已含 3D 建模特征（旋转/扫掠/放样/抽壳）时，用内核 B-Rep 三角化网格自动接 3D 曲面刀路。</span>
                 先 <b>开粗</b>（把大块余料挖掉）→ 再 <b>等高精加工</b>（沿每层轮廓把侧壁刮光）。
               </div>
               <div className="grid gap-1">
@@ -1602,7 +1602,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                       }`}
                     >
                       <span className="text-[11px] font-medium">{o.title}{done ? '（已添加）' : ''}</span>
-                      <span className="block text-[10px] text-slate-500 mt-0.5">{o.desc}</span>
+                      <span className="block text-[11px] text-slate-500 mt-0.5">{o.desc}</span>
                     </button>
                   );
                 })}
@@ -1648,7 +1648,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
               className="w-20 h-6 px-1.5 rounded border border-amber-300 bg-white num-mono text-[11px]"
               title="0 = 顶面，往下为负（范围：-(厚度-0.2) ~ -0.2）"
             />
-            <span className="text-[10px] text-amber-700">0=顶面，往下为负</span>
+            <span className="text-[11px] text-amber-700">0=顶面，往下为负</span>
             <button
               type="button"
               onClick={() => {
@@ -1666,25 +1666,25 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                 onChangePart({ ...part, datum_planes: [...(part.datum_planes ?? []), dp] }, `新建基准面 Z=${off}`);
                 setDatumMsg('');
               }}
-              className="h-6 px-2 rounded bg-amber-600 hover:bg-amber-700 text-white text-[10.5px] font-medium"
+              className="h-6 px-2 rounded bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-medium"
             >
               新建基准面
             </button>
-            {datumMsg && <span className="text-[10px] text-red-600">{datumMsg}</span>}
+            {datumMsg && <span className="text-[11px] text-red-600">{datumMsg}</span>}
           </div>
           {(part.datum_planes ?? []).length > 0 && (
             <ul className="mt-1.5 space-y-1">
               {(part.datum_planes ?? []).map((dp) => (
                 <li
                   key={dp.id}
-                  className="flex items-center justify-between gap-2 rounded border border-amber-200 bg-white px-2 py-1 text-[10.5px]"
+                  className="flex items-center justify-between gap-2 rounded border border-amber-200 bg-white px-2 py-1 text-[11px]"
                 >
                   <span className="num-mono text-amber-900">{datumPlaneName(dp)}</span>
                   <span className="flex items-center gap-1">
                     <button
                       type="button"
                       onClick={() => onOpenDatumPlaneSketch(dp)}
-                      className="h-5 px-1.5 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-[10px] font-medium"
+                      className="h-5 px-1.5 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-[11px] font-medium"
                     >
                       在此面画草图
                     </button>
@@ -1696,7 +1696,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                           `删除基准面 ${datumPlaneName(dp)}`,
                         )
                       }
-                      className="h-5 px-1.5 rounded border border-red-200 bg-white hover:bg-red-50 text-red-600 text-[10px]"
+                      className="h-5 px-1.5 rounded border border-red-200 bg-white hover:bg-red-50 text-red-600 text-[11px]"
                     >
                       删除
                     </button>
@@ -1705,7 +1705,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
               ))}
             </ul>
           )}
-          <p className="mt-1 text-[10px] text-amber-700/90">
+          <p className="mt-1 text-[11px] text-amber-700/90">
             基准面是平行顶面的水平面：在任意高度画草图 → 拉伸切除/凸台，深度自动按该高度衔接。
           </p>
         </details>
@@ -1721,21 +1721,21 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
               type="button"
               onClick={onRunSolidKernel}
               disabled={solidKernelBusy}
-              className="h-6 px-2 rounded bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-[10.5px] font-medium"
+              className="h-6 px-2.5 rounded border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-[11px] font-medium transition-colors"
             >
               {solidKernelBusy ? '内核计算中…' : solidKernel ? '重新体检' : '运行内核体检'}
             </button>
           </div>
           {!solidKernel && !solidKernelBusy && (
-            <div className="mt-1 text-[10.5px] text-sky-800/80">
+            <div className="mt-1 text-[11px] text-sky-800/80">
               把当前特征树交给后端 OCC 建成同一个精确 B-Rep 实体，并三角化回传 3D 视口（视口左上角出现「内核实体」按钮可叠加查看）。
             </div>
           )}
           {solidKernel && !solidKernel.available && (
-            <div className="mt-1 text-[10.5px] text-red-700">内核不可用：{solidKernel.reason ?? '未知原因'}</div>
+            <div className="mt-1 text-[11px] text-red-700">内核不可用：{solidKernel.reason ?? '未知原因'}</div>
           )}
           {solidKernel?.available && solidKernel.stats && (
-            <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 text-[10.5px] text-sky-900 num-mono">
+            <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px] text-sky-900 num-mono">
               <span>体积 {((solidKernel.stats.volume_mm3 ?? 0) / 1000).toFixed(2)} cm³</span>
               <span>表面积 {(solidKernel.stats.area_mm2 ?? 0).toFixed(0)} mm²</span>
               <span>面 {solidKernel.stats.faces} · 边 {solidKernel.stats.edges} · 实体 {solidKernel.stats.solids}</span>
@@ -1748,7 +1748,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
             </div>
           )}
           {solidKernel?.stats?.notes && solidKernel.stats.notes.length > 0 && (
-            <div className="mt-1 text-[10px] text-sky-800">{solidKernel.stats.notes.join(' · ')}</div>
+            <div className="mt-1 text-[11px] text-sky-800">{solidKernel.stats.notes.join(' · ')}</div>
           )}
         </div>
       )}
@@ -1761,7 +1761,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
         >
           <span className="font-medium">
             手动微调尺寸 / 顶边倒角
-            <span className="ml-1.5 num-mono text-[10.5px] text-slate-400">
+            <span className="ml-1.5 num-mono text-[11px] text-slate-400">
               {part.length_x}×{part.width_y}×{part.thickness_z}mm
               {(part.top_fillet ?? 0) > 0 ? ` · R${part.top_fillet}` : (part.edge_chamfer ?? 0) > 0 ? ` · C${part.edge_chamfer}` : ''}
             </span>
@@ -1824,7 +1824,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                   }
                   onChangePart(next);
                 }}
-                className={`h-6 rounded border text-[10.5px] font-medium transition-colors ${
+                className={`h-6 rounded border text-[11px] font-medium transition-colors ${
                   cur === item.v
                     ? 'bg-[#181b20] border-[#181b20] text-white'
                     : 'bg-[#f7f8fa] border-[#d5dce6] text-slate-700 hover:bg-slate-100'
@@ -1843,7 +1843,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
             { label: '厚度 Z', key: 'thickness_z' as const },
           ].map((dim) => (
             <label key={dim.key} className="block">
-              <span className="text-[10px] text-slate-500">{dim.label}</span>
+              <span className="text-[11px] text-slate-500">{dim.label}</span>
               <input
                 type="number"
                 step="0.5"
@@ -1891,7 +1891,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
             ] as const
           ).map((ctrl) => (
             <label key={ctrl.kind} className="block" title={ctrl.tip}>
-              <span className="text-[10px] text-slate-500">{ctrl.label}</span>
+              <span className="text-[11px] text-slate-500">{ctrl.label}</span>
               <input
                 type="number"
                 step="0.5"
@@ -1952,7 +1952,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
               className="mt-1.5 block pt-1.5 border-t border-slate-100"
               title="顶面开口的等壁厚抽壳（OpenCASCADE B-Rep MakeThickSolid）；这是建模特征，3 轴刀路需自己加型腔工序"
             >
-              <span className="text-[10px] text-slate-500">抽壳壁厚 (mm) · 顶面开口</span>
+              <span className="text-[11px] text-slate-500">抽壳壁厚 (mm) · 顶面开口</span>
               <input
                 type="number"
                 step="0.5"
@@ -1986,7 +1986,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
                 }}
                 className="mt-0.5 w-full h-7 px-2 rounded border border-[#cfd7e3] num-mono text-xs text-slate-900 focus:border-[#2563eb] focus:outline-none"
               />
-              <span className="text-[10px] text-slate-400">建模特征：实体做顶面开口的等壁厚抽壳（用内核体检可看体积变化）</span>
+              <span className="text-[11px] text-slate-400">建模特征：实体做顶面开口的等壁厚抽壳（用内核体检可看体积变化）</span>
             </label>
           );
         })()}

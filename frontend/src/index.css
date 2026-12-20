@@ -38,6 +38,48 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
+/* 统一按钮与焦点规范 */
+.cad-btn-primary {
+  @apply inline-flex items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50;
+}
+
+.cad-btn-secondary {
+  @apply inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50;
+}
+
+.cad-btn-danger {
+  @apply inline-flex items-center justify-center gap-1.5 rounded-md border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700 transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 1px;
+}
+
+/* 3D 视口底部/角落轻量毛玻璃浮层栏（对标 Shapr3D / Fusion 现代风格） */
+.cad-glass-bar {
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(203, 213, 225, 0.75);
+  box-shadow: 0 8px 24px -8px rgba(15, 23, 42, 0.16);
+}
+
+/* 减少层层套框：用单边细线与留白分层 */
+.cad-section {
+  @apply border-b border-slate-200/80 py-2.5;
+}
+
+/* 精致快捷键徽标 */
+.cad-kbd {
+  @apply inline-flex items-center rounded border border-slate-300/80 bg-slate-100/90 px-1.5 py-0.5 text-[11px] font-medium leading-none text-slate-600;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
 /* 原生模态框滚动穿透防护（遵循 Modern Web Guidance） */
 dialog:modal {
   overscroll-behavior: contain;
@@ -131,45 +173,37 @@ dialog::backdrop {
   }
 }
 
-/* 3D → 2D 草图：从立体透视“铺平”到正投影草图画板（多段缓动，不再硬切） */
+/* 进入/退出 2D 草图：干脆利落的轻柔淡入微缩放（去掉原先浮夸的 3D 翻板 + blur 模糊闪烁） */
 @keyframes sketch-plane-enter {
   0% {
     opacity: 0;
-    transform: perspective(1500px) translate3d(0, 28px, -120px) rotateX(56deg) scale(0.78);
-    filter: blur(8px);
-  }
-  32% { opacity: 1; }
-  62% {
-    transform: perspective(1500px) translate3d(0, 5px, 0) rotateX(12deg) scale(0.975);
-    filter: blur(1.5px);
-  }
-  82% {
-    transform: perspective(1500px) translate3d(0, 0, 0) rotateX(3deg) scale(1.004);
-    filter: blur(0);
+    transform: scale(0.985);
   }
   100% {
     opacity: 1;
-    transform: perspective(1500px) translate3d(0, 0, 0) rotateX(0deg) scale(1);
-    filter: blur(0);
+    transform: scale(1);
   }
 }
 
 @keyframes sketch-plane-exit {
-  0% { opacity: 1; transform: perspective(1500px) rotateX(0deg) scale(1); filter: blur(0); }
-  100% { opacity: 0; transform: perspective(1500px) translate3d(0, 14px, 0) rotateX(30deg) scale(0.9); filter: blur(5px); }
+  0% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.985);
+  }
 }
 
 .sketch-plane-enter {
-  animation: sketch-plane-enter 0.62s cubic-bezier(0.16, 1, 0.3, 1) both;
-  transform-origin: 50% 38%;
+  animation: sketch-plane-enter 0.18s ease-out both;
   background: #f2f5fa;
-  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.35);
   overflow: hidden;
 }
 
 .sketch-plane-exit {
-  animation: sketch-plane-exit 0.32s ease-in both;
-  transform-origin: 50% 38%;
+  animation: sketch-plane-exit 0.14s ease-in both;
   background: #f2f5fa;
 }
 

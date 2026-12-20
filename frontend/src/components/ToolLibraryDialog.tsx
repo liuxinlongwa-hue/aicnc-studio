@@ -152,14 +152,14 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
               <button
                 type="button"
                 onClick={() => applyPresetSelection(() => true)}
-                className="px-2 py-0.5 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[10.5px] text-slate-700"
+                className="px-2 py-0.5 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] text-slate-700"
               >
                 全选
               </button>
               <button
                 type="button"
                 onClick={() => applyPresetSelection((t) => t.t_number === 4)}
-                className="px-2 py-0.5 rounded border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-[10.5px] text-blue-800 font-medium"
+                className="px-2 py-0.5 rounded border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-[11px] text-blue-800 font-medium"
                 title="只用一把 Ø6 立铣刀完成飞面、螺旋镗孔、型腔与外轮廓（0 换刀）"
               >
                 一刀通吃（仅 Ø6）
@@ -167,7 +167,7 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
               <button
                 type="button"
                 onClick={() => applyPresetSelection((t) => [4, 8, 9].includes(t.t_number))}
-                className="px-2 py-0.5 rounded border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100 text-[10.5px] text-emerald-800 font-medium"
+                className="px-2 py-0.5 rounded border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100 text-[11px] text-emerald-800 font-medium"
                 title="桌面机最推荐：Ø6立铣 + 90°倒角 + Ø4球头圆角"
               >
                 桌面极简（Ø6+倒角+球头）
@@ -175,7 +175,7 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
               <button
                 type="button"
                 onClick={() => applyPresetSelection((t) => [1, 3, 4, 8, 9].includes(t.t_number))}
-                className="px-2 py-0.5 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[10.5px] text-slate-700"
+                className="px-2 py-0.5 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] text-slate-700"
               >
                 工业常用（飞面+Ø10+Ø6+倒角）
               </button>
@@ -184,7 +184,7 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
               <button
                 type="button"
                 onClick={onResetDefaultTools}
-                className="text-[10.5px] text-slate-500 hover:text-slate-800 underline"
+                className="text-[11px] text-slate-500 hover:text-slate-800 underline"
               >
                 恢复默认刀库
               </button>
@@ -230,7 +230,7 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
                       </td>
                     <td className="py-1.5 px-2.5">
                       <span
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                        className={`px-1.5 py-0.5 rounded text-[11px] font-medium ${
                           t.type === 'v_bit' || t.type === 'ball_mill'
                             ? 'bg-violet-50 text-violet-700 border border-violet-200'
                             : 'bg-slate-100 text-slate-600'
@@ -243,7 +243,7 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
                       Ø{t.diameter} · {t.flutes}刃
                       {t.v_angle_deg ? ` · ${t.v_angle_deg}°` : ''}
                       {t.spindle_direction === 'M04' && (
-                        <span className="ml-1 px-1 py-0.2 rounded bg-amber-100 text-amber-800 text-[9.5px]">M04左旋</span>
+                        <span className="ml-1 px-1 py-0.2 rounded bg-amber-100 text-amber-800 text-[11px]">M04左旋</span>
                       )}
                     </td>
                     <td className="py-1.5 px-2.5 num-mono text-slate-600">
@@ -251,7 +251,7 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
                     </td>
                     <td className="py-1.5 px-2.5">
                       <span
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                        className={`px-1.5 py-0.5 rounded text-[11px] font-medium ${
                           t.suitable_for_steel
                             ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                             : 'bg-slate-100 text-slate-500'
@@ -284,14 +284,14 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
                 <span className="w-1 h-3.5 rounded-full bg-[#2563eb]" />
                 <span className="font-semibold text-slate-800 text-xs">录入一把实体刀具（实时生成 3D 刀具与防撞校验）</span>
               </div>
-              <span className="text-[10.5px] text-slate-500">支持任意刃数 / 粗柄径 / 锥角与主偏角</span>
+              <span className="text-[11px] text-slate-500">支持任意刃数 / 粗柄径 / 锥角与主偏角</span>
             </div>
 
             <div className="p-3 grid grid-cols-1 md:grid-cols-12 gap-3 items-stretch">
               <div className="md:col-span-7 space-y-2.5 flex flex-col justify-between">
                 <div className="grid grid-cols-6 gap-2">
                   <label className="col-span-3">
-                    <span className="text-[10px] text-slate-600 font-medium">刀具名称</span>
+                    <span className="text-[11px] text-slate-600 font-medium">刀具名称</span>
                     <input
                       type="text"
                       value={newTool.name}
@@ -300,7 +300,7 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
                     />
                   </label>
                   <label className="col-span-3">
-                    <span className="text-[10px] text-slate-600 font-medium">刀具类型</span>
+                    <span className="text-[11px] text-slate-600 font-medium">刀具类型</span>
                     <select
                       value={newTool.type}
                       onChange={(e) => {
@@ -344,7 +344,7 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
 
                 <div className="grid grid-cols-5 gap-2">
                   <label>
-                    <span className="text-[10px] text-blue-700 font-medium">刃径 D(mm)</span>
+                    <span className="text-[11px] text-blue-700 font-medium">刃径 D(mm)</span>
                     <input
                       type="number"
                       step="0.5"
@@ -355,7 +355,7 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
                     />
                   </label>
                   <label>
-                    <span className="text-[10px] text-slate-600 font-medium">柄径 Ds(mm)</span>
+                    <span className="text-[11px] text-slate-600 font-medium">柄径 Ds(mm)</span>
                     <input
                       type="number"
                       step="0.5"
@@ -366,7 +366,7 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
                     />
                   </label>
                   <label>
-                    <span className="text-[10px] text-slate-600 font-medium">刃数</span>
+                    <span className="text-[11px] text-slate-600 font-medium">刃数</span>
                     <input
                       type="number"
                       min="1"
@@ -377,7 +377,7 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
                     />
                   </label>
                   <label>
-                    <span className="text-[10px] text-violet-700 font-medium">有效刃长 Lc</span>
+                    <span className="text-[11px] text-violet-700 font-medium">有效刃长 Lc</span>
                     <input
                       type="number"
                       min="2"
@@ -387,7 +387,7 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
                     />
                   </label>
                   <label>
-                    <span className="text-[10px] text-orange-700 font-medium">悬伸长 L</span>
+                    <span className="text-[11px] text-orange-700 font-medium">悬伸长 L</span>
                     <input
                       type="number"
                       min="8"
@@ -401,7 +401,7 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
                 {(newTool.type === 'v_bit' || newTool.type === 'chamfer_mill') && (
                   <div className="grid grid-cols-2 gap-2">
                     <label>
-                      <span className="text-[10px] text-slate-600 font-medium">
+                      <span className="text-[11px] text-slate-600 font-medium">
                         {newTool.type === 'chamfer_mill' ? '倒角锥角 (°)' : 'V型夹角 (°)'}
                       </span>
                       <input
@@ -413,7 +413,7 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
                     </label>
                     {newTool.type === 'v_bit' && (
                       <label>
-                        <span className="text-[10px] text-slate-600 font-medium">刀尖平宽 (mm)</span>
+                        <span className="text-[11px] text-slate-600 font-medium">刀尖平宽 (mm)</span>
                         <input
                           type="number"
                           step="0.1"
@@ -430,7 +430,7 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
                   <div className="grid grid-cols-2 gap-2">
                     {(newTool.type === 'face_mill' || newTool.type === 'drill') && (
                       <label>
-                        <span className="text-[10px] text-slate-600 font-medium">
+                        <span className="text-[11px] text-slate-600 font-medium">
                           {newTool.type === 'face_mill' ? '面铣主偏角 (°)' : '钻尖角 (°)'}
                         </span>
                         <select
@@ -454,7 +454,7 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
                     )}
                     {(newTool.type === 'face_mill' || newTool.type === 'end_mill') && (
                       <label>
-                        <span className="text-[10px] text-amber-700 font-medium">
+                        <span className="text-[11px] text-amber-700 font-medium">
                           刀尖圆角 R (如 R0.4 / R0.8)
                         </span>
                         <input

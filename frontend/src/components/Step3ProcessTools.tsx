@@ -119,14 +119,14 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
           <p className="text-xs text-slate-500 mt-1">
             共 {plan.operations.length} 道工序，换刀 <strong className="text-slate-800">{plan.tool_changes_count}</strong> 次。按刀具分组，悬停高亮 3D 部位；⚠ 点击查看提示。
           </p>
-          <p className="text-[10.5px] text-slate-500 mt-1">
+          <p className="text-[11px] text-slate-500 mt-1">
             顺序：「机床与毛坯」选机床/材料/毛坯 → 这里设 <b>A 全局</b> → 需要时 <b>B 微调</b> → 「仿真与体检」看仿真 → 「G代码导出」。
           </p>
         </div>
       </div>
 
       {/* 当前配置一览：一眼看清现在配了什么，不用来回翻 Step2 */}
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-[#d5dce6] bg-[#f7f8fa] px-2.5 py-1.5 text-[10.5px] text-slate-600">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-[#d5dce6] bg-[#f7f8fa] px-2.5 py-1.5 text-[11px] text-slate-600">
         <span><b className="text-slate-800">机床</b> {plan.machine.short_name}</span>
         <span className="text-slate-300">|</span>
         <span><b className="text-slate-800">材料</b> {plan.material.name}</span>
@@ -148,7 +148,7 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
               · <b>{op.feature_name}</b>：{op.skip_reason || op.messages[0] || '内切空间不足 / 尖角无法加工'}
             </div>
           ))}
-          <div className="text-[10.5px] text-red-700">
+          <div className="text-[11px] text-red-700">
             3D 里的红色轮廓就是这些特征的位置（图例「已跳过(红)」）。要加工它，请换更小刀、或把尖角/内圆角改成 ≥ 刀半径后再重做。
           </div>
         </div>
@@ -157,14 +157,14 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
       {/* 分区一：全局设置（整件统一） */}
       <div className="flex items-center gap-1.5 pt-1">
         <span className="text-[11px] font-bold text-slate-800">A · 全局设置</span>
-        <span className="text-[10.5px] text-slate-500">整件统一：吃刀风格 · 进给转速 · 切深步距（改一次全生效）</span>
+        <span className="text-[11px] text-slate-500">整件统一：吃刀风格 · 进给转速 · 切深步距（改一次全生效）</span>
       </div>
 
       {/* Z轴吃刀保守度档位 + AI 按当前机床/材料深度分析并一键配参 */}
       <div className="rounded-md border border-[#d5dce6] bg-white p-2.5 space-y-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-semibold text-slate-800">Z 轴吃刀深度风格</span>
-          <span className="text-[10px] text-slate-500">默认保守防断刀</span>
+          <span className="text-[11px] text-slate-500">默认保守防断刀</span>
         </div>
         <div className="grid grid-cols-3 gap-1">
           {(
@@ -179,7 +179,7 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
               type="button"
               title={st.tip}
               onClick={() => onChangeCutAggressiveness(st.id)}
-              className={`py-1 px-1.5 rounded border text-[10.5px] font-medium transition-colors ${
+              className={`py-1 px-1.5 rounded border text-[11px] font-medium transition-colors ${
                 cutAggressiveness === st.id
                   ? 'bg-[#181b20] border-[#181b20] text-white'
                   : 'bg-[#f7f8fa] border-[#d5dce6] text-slate-700 hover:bg-slate-100'
@@ -204,7 +204,7 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                 className="w-3.5 h-3.5 accent-blue-600 cursor-pointer"
               />
               <span className="font-medium">少换刀优先</span>
-              <span className="text-[10px] text-slate-400">（尽量一刀通吃）</span>
+              <span className="text-[11px] text-slate-400">（尽量一刀通吃）</span>
             </label>
           ) : (
             <span />
@@ -213,7 +213,7 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
             <button
               type="button"
               onClick={onOpenTools}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#d5dce6] bg-[#f7f8fa] hover:bg-slate-100 text-[10.5px] font-medium text-slate-700 shrink-0"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#d5dce6] bg-[#f7f8fa] hover:bg-slate-100 text-[11px] font-medium text-slate-700 shrink-0"
               title="勾选您手头实际有的刀具，未勾选的刀系统绝不选用"
             >
               <Wrench className="w-3 h-3 text-slate-500" />
@@ -256,7 +256,7 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                   <button
                     type="button"
                     onClick={onResetOverrides}
-                    className="px-1.5 py-0.5 rounded border border-emerald-300 bg-white hover:bg-emerald-100 text-[10px] text-emerald-800 font-medium"
+                    className="px-1.5 py-0.5 rounded border border-emerald-300 bg-white hover:bg-emerald-100 text-[11px] text-emerald-800 font-medium"
                   >
                     恢复默认
                   </button>
@@ -264,14 +264,14 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowAiParamDetail((v) => !v)}
-                  className="px-1.5 py-0.5 rounded text-[10px] text-slate-600 hover:bg-white inline-flex items-center gap-0.5"
+                  className="px-1.5 py-0.5 rounded text-[11px] text-slate-600 hover:bg-white inline-flex items-center gap-0.5"
                 >
                   <span>{showAiParamDetail ? '收起' : '详情'}</span>
                 </button>
               </div>
             </div>
             {(aiParamResult.suggested_tools?.length ?? 0) > 0 && (
-              <div className="rounded border border-blue-200 bg-blue-50/80 p-1.5 space-y-1 text-[10.5px]">
+              <div className="rounded border border-blue-200 bg-blue-50/80 p-1.5 space-y-1 text-[11px]">
                 <div className="font-semibold text-blue-900">AI 建议补一把刀（加上就会自动走摆线铣槽等更合理的刀路）</div>
                 {(aiParamResult.suggested_tools ?? []).map((st, si) => (
                   <div key={si} className="flex items-center justify-between gap-2 rounded bg-white border border-blue-100 px-1.5 py-1">
@@ -281,7 +281,7 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                     </div>
                     {onAddSuggestedTool && (
                       <button type="button" onClick={() => onAddSuggestedTool(st)}
-                        className="shrink-0 px-2 py-0.5 rounded bg-[#2563eb] text-white text-[10.5px] font-medium hover:bg-[#1d4ed8]">
+                        className="shrink-0 px-2 py-0.5 rounded bg-[#2563eb] text-white text-[11px] font-medium hover:bg-[#1d4ed8]">
                         + 一键添加这把刀
                       </button>
                     )}
@@ -291,18 +291,18 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
             )}
             {showAiParamDetail && (
               <div className="space-y-1.5 pt-1 border-t border-emerald-200/70">
-                <p className="text-[10.5px] text-slate-700 leading-relaxed">{aiParamResult.summary}</p>
+                <p className="text-[11px] text-slate-700 leading-relaxed">{aiParamResult.summary}</p>
                 {aiParamResult.recommendations.length > 0 && (
                   <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
                     {aiParamResult.recommendations.map((rec) => (
                       <div key={rec.feature_id} className="rounded bg-white border border-emerald-100 px-2 py-1">
                         <div className="flex items-center justify-between gap-1 font-medium text-slate-800">
                           <span className="truncate">{rec.feature_name}</span>
-                          <span className="num-mono text-[10px] text-blue-800 shrink-0">
+                          <span className="num-mono text-[11px] text-blue-800 shrink-0">
                             S{rec.rpm} · F{rec.feed_xy} · Z下刀 {rec.step_down}mm
                           </span>
                         </div>
-                        <div className="text-[10px] text-slate-500 mt-0.5">{rec.reason}</div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">{rec.reason}</div>
                       </div>
                     ))}
                   </div>
@@ -323,7 +323,7 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
       {/* 分区二：每道工序微调（可选） */}
       <div className="flex items-center gap-1.5 pt-1">
         <span className="text-[11px] font-bold text-slate-800">B · 每道工序微调（可选）</span>
-        <span className="text-[10.5px] text-slate-500">默认已按全局值算好；点开某道工序可单独覆盖（优先于全局）</span>
+        <span className="text-[11px] text-slate-500">默认已按全局值算好；点开某道工序可单独覆盖（优先于全局）</span>
       </div>
 
       <div className="space-y-2.5">
@@ -340,14 +340,14 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
               </span>
               {g.changeNote && (
                 <span
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 text-[10px] shrink-0"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 text-[11px] shrink-0"
                   title={g.changeNote}
                 >
                   <RefreshCw className="w-2.5 h-2.5" />
                   换刀
                 </span>
               )}
-              <span className="text-[10px] text-slate-400 shrink-0">{g.ops.length} 道</span>
+              <span className="text-[11px] text-slate-400 shrink-0">{g.ops.length} 道</span>
             </div>
 
             <div className="divide-y divide-slate-100">
@@ -387,21 +387,21 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                   >
                     <div className="px-3 py-2">
                       <div className="flex items-center gap-2">
-                        <span className="w-5 h-5 rounded-full bg-slate-100 text-slate-500 font-mono text-[10px] flex items-center justify-center shrink-0">
+                        <span className="w-5 h-5 rounded-full bg-slate-100 text-slate-500 font-mono text-[11px] flex items-center justify-center shrink-0">
                           {op.order}
                         </span>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-baseline gap-1.5">
                             <span className="text-xs font-medium text-slate-900 truncate">{op.feature_name}</span>
                             {op.skipped && (
-                              <span className="px-1 py-0.5 rounded border border-red-300 bg-red-100 text-red-700 text-[9.5px] font-semibold shrink-0">
+                              <span className="px-1 py-0.5 rounded border border-red-300 bg-red-100 text-red-700 text-[11px] font-semibold shrink-0">
                                 已跳过
                               </span>
                             )}
-                            <span className="text-[10px] text-slate-400 shrink-0">{op.op_label}</span>
+                            <span className="text-[11px] text-slate-400 shrink-0">{op.op_label}</span>
                           </div>
                           {op.tool_number > 0 && !op.skipped && (
-                            <div className="mt-0.5 text-[10.5px] font-mono text-slate-500">{summary}</div>
+                            <div className="mt-0.5 text-[11px] font-mono text-slate-500">{summary}</div>
                           )}
                         </div>
 
@@ -435,7 +435,7 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
 
                       {/* 点击感叹号才显示的提示（再点隐藏） */}
                       {op.skipped && (
-                        <div className="mt-1.5 rounded px-2 py-1.5 text-[10.5px] leading-relaxed bg-red-50 text-red-800 border border-red-100">
+                        <div className="mt-1.5 rounded px-2 py-1.5 text-[11px] leading-relaxed bg-red-50 text-red-800 border border-red-100">
                           ⛔ 已跳过：{op.skip_reason || op.messages[0] || '无法按模型加工'}（不会写入 G 代码）
                         </div>
                       )}
@@ -457,7 +457,7 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                       {isExpanded && (
                         <div className="mt-2 space-y-2">
                           {op.tool_number > 0 && (
-                            <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-slate-600">
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-slate-600">
                               <span className="px-1.5 py-0.5 rounded bg-slate-50 border border-slate-200">
                                 S{op.rpm} {op.spindle_direction ?? 'M03'}
                               </span>
@@ -502,12 +502,12 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                             </div>
                           )}
                           {op.param_recommendation && (
-                            <div className="rounded px-2 py-1 bg-[#f4f7fb] border border-[#dce4f0] text-[10.5px] text-slate-600 leading-relaxed">
+                            <div className="rounded px-2 py-1 bg-[#f4f7fb] border border-[#dce4f0] text-[11px] text-slate-600 leading-relaxed">
                               {op.param_recommendation}
                             </div>
                           )}
                           {op.status === 'ok' && op.messages.length > 0 && (
-                            <div className="text-[10.5px] text-slate-500 leading-relaxed">{op.messages.join(' ')}</div>
+                            <div className="text-[11px] text-slate-500 leading-relaxed">{op.messages.join(' ')}</div>
                           )}
                           <button
                             type="button"
@@ -713,7 +713,7 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
 
                       <div className="grid grid-cols-3 gap-2">
                         <label>
-                          <span className="text-[10px] text-slate-500 flex items-center gap-0.5">
+                          <span className="text-[11px] text-slate-500 flex items-center gap-0.5">
                             转速 S <RichTooltip glossaryKey="rpm_feed" />
                           </span>
                           <input
@@ -725,7 +725,7 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                           />
                         </label>
                         <label>
-                          <span className="text-[10px] text-slate-500">进给 F</span>
+                          <span className="text-[11px] text-slate-500">进给 F</span>
                           <input
                             type="number"
                             step="20"
@@ -735,7 +735,7 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                           />
                         </label>
                         <label>
-                          <span className="text-[10px] text-slate-500 flex items-center gap-0.5">
+                          <span className="text-[11px] text-slate-500 flex items-center gap-0.5">
                             每层切深 <RichTooltip glossaryKey="step_down" />
                           </span>
                           <input
@@ -752,7 +752,7 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
 
                       <div className="grid grid-cols-2 gap-2 mt-2">
                         <label>
-                          <span className="text-[10px] text-slate-500 flex items-center gap-0.5">
+                          <span className="text-[11px] text-slate-500 flex items-center gap-0.5">
                             精修进给 F <RichTooltip glossaryKey="feed_finish" />
                           </span>
                           <input
@@ -767,7 +767,7 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                         </label>
                         {(op.op_type === 'pocket_adaptive' || op.op_type === 'slot_mill' || op.op_type === 'slot_trochoidal') ? (
                           <label>
-                            <span className="text-[10px] text-slate-500 flex items-center gap-0.5">
+                            <span className="text-[11px] text-slate-500 flex items-center gap-0.5">
                               拐角减速 %（转角进给） <RichTooltip glossaryKey="corner_decel" />
                             </span>
                             <input
@@ -784,7 +784,7 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                               }
                               className="mt-0.5 w-full h-7 px-1.5 rounded border border-slate-300 bg-white font-mono text-xs"
                             />
-                            <span className="block mt-0.5 text-[9.5px] leading-tight text-slate-400">
+                            <span className="block mt-0.5 text-[11px] leading-tight text-slate-400">
                               ≈ 转角进给 F
                               {Math.max(
                                 40,
@@ -805,7 +805,7 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                       {op.op_type === 'slot_mill' &&
                         part.features.find((f) => f.id === op.feature_id)?.span_axis && (
                           <label className="block mt-2">
-                            <span className="text-[10px] text-slate-500 flex items-center gap-0.5">
+                            <span className="text-[11px] text-slate-500 flex items-center gap-0.5">
                               通槽两端延伸 (mm) <RichTooltip glossaryKey="overshoot" />
                             </span>
                             <input
@@ -823,14 +823,14 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                               }
                               className="mt-0.5 w-full h-7 px-1.5 rounded border border-slate-300 bg-white font-mono text-xs"
                             />
-                            <span className="text-[10px] text-slate-400">
+                            <span className="text-[11px] text-slate-400">
                               0=不延伸；留空=自动（刀半径+2mm）。AI 也能改，例如说「通槽两端各延伸 5mm」。
                             </span>
                           </label>
                         )}
                       <div className="grid grid-cols-2 gap-2 mt-2">
                         <label>
-                          <span className="text-[10px] text-slate-500">下刀进给 Fz</span>
+                          <span className="text-[11px] text-slate-500">下刀进给 Fz</span>
                           <input
                             type="number"
                             step="10"
@@ -840,7 +840,7 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                           />
                         </label>
                         <label>
-                          <span className="text-[10px] text-slate-500">斜插进给 Framp</span>
+                          <span className="text-[11px] text-slate-500">斜插进给 Framp</span>
                           <input
                             type="number"
                             step="10"
@@ -854,7 +854,7 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                         </label>
                         {op.op_type === 'pocket_adaptive' && (
                           <label>
-                            <span className="text-[10px] text-slate-500">斜插角度 (°)</span>
+                            <span className="text-[11px] text-slate-500">斜插角度 (°)</span>
                             <input
                               type="number"
                               step="0.5"
@@ -870,13 +870,13 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                               }
                               className="mt-0.5 w-full h-7 px-1.5 rounded border border-slate-300 bg-white font-mono text-xs"
                             />
-                            <span className="block mt-0.5 text-[9.5px] leading-tight text-slate-400">
+                            <span className="block mt-0.5 text-[11px] leading-tight text-slate-400">
                               角度越大坡道越短；只对型腔螺旋/斜插下刀生效
                             </span>
                           </label>
                         )}
                         <label>
-                          <span className="text-[10px] text-slate-500">最大进给上限 Fmax</span>
+                          <span className="text-[11px] text-slate-500">最大进给上限 Fmax</span>
                           <input
                             type="number"
                             step="10"
@@ -889,7 +889,7 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                           />
                         </label>
                         <label>
-                          <span className="text-[10px] text-slate-500">步距 ae</span>
+                          <span className="text-[11px] text-slate-500">步距 ae</span>
                           <input
                             type="number"
                             step="0.1"
@@ -899,7 +899,7 @@ export const Step3ProcessTools: React.FC<Step3ProcessToolsProps> = ({
                           />
                         </label>
                       </div>
-                      <div className="text-[10px] text-slate-400 mt-1">
+                      <div className="text-[11px] text-slate-400 mt-1">
                         这些是“每道工序”的工艺参数。想让系统按机床功率/主轴/冷却/材料/刀综合重算，点上方「AI 分析我的机床与材料，自动推荐保守 Z 下刀与进给」。
                       </div>
                     </div>

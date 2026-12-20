@@ -116,6 +116,36 @@ export const GLOSSARY: Record<string, GlossaryEntry> = {
     effectUp: 'V 刀顶角越大（如 90°）同样宽度下刻得越浅越圆润；顶角越小（如 60°）刻得越深越锋利。',
     recommend: '做铭牌、编号、奖牌字标时优先选 60° V 型尖刀；只在金属表面轻划细线时用普通等深雕刻即可。',
   },
+  ipw_rest: {
+    key: 'ipw_rest',
+    title: '剩余残料检查（二次清角）',
+    plain: '系统会记住上一把刀已经切掉了哪块料，自动算出型腔角落里还有多少没切到的“残料”。如果残料偏多，会提醒你换小一点的刀再清一次角。',
+    recommend: '大刀开粗效率高，小刀只清角落——既省时间又不容易断小刀。',
+  },
+  dro_panel: {
+    key: 'dro_panel',
+    title: '实时坐标读数（DRO）',
+    plain: '就像机床屏幕上的数显表，仿真时实时显示刀尖当前所在的 X / Y / Z 位置。',
+    recommend: '试切或检查下刀深度时，重点盯住 Z 值是不是和图纸深度一致。',
+  },
+  hsm_smoothing: {
+    key: 'hsm_smoothing',
+    title: '高速平滑走刀',
+    plain: '让机床在转弯时走得更顺滑、减少急停急起带来的抖动和刀痕。',
+    recommend: 'Haas/三菱等工业机做曲面或精修时可以开启；老机或简单桌面机保持默认即可。',
+  },
+  cutter_comp: {
+    key: 'cutter_comp',
+    title: '刀具半径补偿（G41/G42）',
+    plain: '告诉机床“刀子本身有粗细”，以后刀磨小了只需在机床上改补偿值，不用重新导出 G 代码。',
+    recommend: 'GRBL / FluidNC 桌面机不支持此指令，系统会自动关闭。',
+  },
+  atc_mode: {
+    key: 'atc_mode',
+    title: '自动换刀（ATC）',
+    plain: '带刀库的工业机床可以自己按程序换刀；没有刀库的桌面机/手动机需要停下来人工换刀并重新对 Z 轴零点。',
+    recommend: '没有刀库时建议选「按刀拆分文件」，每把刀一个 .nc 文件最不容易出错。',
+  },
   overshoot: {
     key: 'overshoot',
     title: '贯通槽两端延伸（超程）',

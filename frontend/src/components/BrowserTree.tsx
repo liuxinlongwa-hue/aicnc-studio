@@ -123,7 +123,7 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
         >
           <PanelLeftOpen className="w-4 h-4" />
         </button>
-        <div className="text-[10px] text-slate-500 [writing-mode:vertical-rl] tracking-widest mt-2">
+        <div className="text-[11px] text-slate-500 [writing-mode:vertical-rl] tracking-widest mt-2">
           工程浏览器
         </div>
       </div>
@@ -208,7 +208,7 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
           <span className="truncate">{f.name}</span>
           {(f.type === 'boss' || f.type === 'hole' || f.type === 'pocket' || f.type === 'slot') && (
             <span
-              className="text-[9px] rounded px-1 bg-slate-200/70 text-slate-500 shrink-0"
+              className="text-[11px] rounded px-1 bg-slate-200/70 text-slate-500 shrink-0"
               title={f.type === 'boss' ? '布尔：并集（+ 材料）' : '布尔：差集（− 材料）'}
             >
               {f.type === 'boss' ? '∪' : '−'}
@@ -216,7 +216,7 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
           )}
         </div>
         <div className="flex items-center gap-0.5 shrink-0">
-          <span className="font-mono text-[10px] text-slate-400 group-hover:hidden">{meta}</span>
+          <span className="num-mono text-[11px] text-slate-400 group-hover:hidden">{meta}</span>
           <button
             type="button"
             onClick={(e) => {
@@ -224,7 +224,7 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
               onToggleEnable(f.id);
             }}
             title={f.enabled ? '暂停/抑制此特征加工' : '启用此特征加工'}
-            className="hidden group-hover:inline-flex p-0.5 rounded hover:bg-slate-300/70 text-slate-500"
+            className="inline-flex opacity-40 group-hover:opacity-100 transition-opacity p-0.5 rounded hover:bg-slate-300/70 text-slate-500"
           >
             {f.enabled ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
           </button>
@@ -237,7 +237,7 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
                   onMoveFeatureOrder(f.id, -1);
                 }}
                 title="布尔顺序上移（特征树顺序）"
-                className="hidden group-hover:inline-flex p-0.5 rounded hover:bg-slate-300/70 text-slate-500 text-[10px] leading-none"
+                className="inline-flex opacity-40 group-hover:opacity-100 transition-opacity p-0.5 rounded hover:bg-slate-300/70 text-slate-500 text-[11px] leading-none"
               >
                 ↑
               </button>
@@ -248,7 +248,7 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
                   onMoveFeatureOrder(f.id, 1);
                 }}
                 title="布尔顺序下移（特征树顺序）"
-                className="hidden group-hover:inline-flex p-0.5 rounded hover:bg-slate-300/70 text-slate-500 text-[10px] leading-none"
+                className="inline-flex opacity-40 group-hover:opacity-100 transition-opacity p-0.5 rounded hover:bg-slate-300/70 text-slate-500 text-[11px] leading-none"
               >
                 ↓
               </button>
@@ -261,7 +261,7 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
               onDeleteFeature(f.id);
             }}
             title="删除此特征"
-            className="hidden group-hover:inline-flex p-0.5 rounded hover:bg-red-100 text-slate-400 hover:text-red-600"
+            className="inline-flex opacity-40 group-hover:opacity-100 transition-opacity p-0.5 rounded hover:bg-red-100 text-slate-400 hover:text-red-600"
           >
             <Trash2 className="w-3 h-3" />
           </button>
@@ -325,7 +325,7 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
             onDeleteSketchEntity(sk.id);
           }}
           title="删除此草图图元"
-          className="hidden group-hover:inline-flex p-0.5 rounded hover:bg-red-100 text-slate-400 hover:text-red-600 shrink-0"
+          className="inline-flex opacity-40 group-hover:opacity-100 transition-opacity p-0.5 rounded hover:bg-red-100 text-slate-400 hover:text-red-600 shrink-0"
         >
           <Trash2 className="w-3 h-3" />
         </button>
@@ -350,7 +350,7 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
             工程浏览器
           </span>
           {!pinned && (
-            <span className="text-[9.5px] text-slate-400">移走自动收起</span>
+            <span className="text-[11px] text-slate-400">移走自动收起</span>
           )}
         </div>
         <button
@@ -419,7 +419,7 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
                     <span>零件实体</span>
                   </span>
                   <div className="flex items-center gap-0.5 shrink-0">
-                    <span className="font-mono text-[10px] text-slate-500 group-hover:hidden">
+                    <span className="num-mono text-[11px] text-slate-500 group-hover:hidden">
                       {part.length_x}×{part.width_y}×{part.thickness_z}
                     </span>
                     <button
@@ -429,7 +429,7 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
                         onDeleteBody();
                       }}
                       title="删除实体与毛坯（清空坐标系）"
-                      className="hidden group-hover:inline-flex p-0.5 rounded hover:bg-red-100 text-slate-400 hover:text-red-600"
+                      className="inline-flex opacity-40 group-hover:opacity-100 transition-opacity p-0.5 rounded hover:bg-red-100 text-slate-400 hover:text-red-600"
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>
@@ -471,7 +471,7 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
                     <span>毛坯</span>
                   </span>
                   <div className="flex items-center gap-0.5 shrink-0">
-                    <span className="font-mono text-[10px] text-slate-500 group-hover:hidden">
+                    <span className="num-mono text-[11px] text-slate-500 group-hover:hidden">
                       {part.stock_x}×{part.stock_y}×{part.stock_z}
                     </span>
                     <button
@@ -481,7 +481,7 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
                         onDeleteStock();
                       }}
                       title="删除毛坯（右键也可操作）"
-                      className="hidden group-hover:inline-flex p-0.5 rounded hover:bg-red-100 text-slate-400 hover:text-red-600"
+                      className="inline-flex opacity-40 group-hover:opacity-100 transition-opacity p-0.5 rounded hover:bg-red-100 text-slate-400 hover:text-red-600"
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>
@@ -537,7 +537,7 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
                   <Crosshair className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                   <span>原点 G54</span>
                 </span>
-                <span className="text-[10px] text-slate-500">
+                <span className="text-[11px] text-slate-500">
                   {part.origin_mode === 'top_center'
                     ? '顶面中心'
                     : part.origin_mode === 'datum_hole_center'
@@ -560,7 +560,7 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
               {openGroups.sketches ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
               <span>2D 草图</span>
             </span>
-            <span className="font-mono text-[10px] text-blue-600">{sketches.length}</span>
+            <span className="num-mono text-[11px] text-blue-600">{sketches.length}</span>
           </button>
           {openGroups.sketches && (
             <div className="pl-2 space-y-0.5 mt-0.5">
@@ -569,7 +569,7 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
                 <button
                   type="button"
                   onClick={onOpenSketch}
-                  className="flex-1 text-left px-1.5 py-0.5 rounded text-[10.5px] text-blue-700 hover:bg-blue-50"
+                  className="flex-1 text-left px-1.5 py-0.5 rounded text-[11px] text-blue-700 hover:bg-blue-50"
                 >
                   + 进入 2D 草图画板
                 </button>
@@ -577,7 +577,7 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
                   type="button"
                   onClick={onStartBlankSketch}
                   title="清空毛坯和实体，像 Fusion 360 一样从空白草图起步"
-                  className="px-1.5 py-0.5 rounded text-[10px] text-slate-500 hover:text-slate-900 hover:bg-slate-200/70"
+                  className="px-1.5 py-0.5 rounded text-[11px] text-slate-500 hover:text-slate-900 hover:bg-slate-200/70"
                 >
                   空白草图
                 </button>
@@ -597,7 +597,7 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
               {openGroups.machining ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
               <span>钻铣特征</span>
             </span>
-            <span className="font-mono text-[10px] text-slate-400">{millingFeatures.length}</span>
+            <span className="num-mono text-[11px] text-slate-400">{millingFeatures.length}</span>
           </button>
           {openGroups.machining && (
             <div className="pl-2 space-y-0.5 mt-0.5">
@@ -617,14 +617,14 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
               {openGroups.engraving ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
               <span>文字 / 图片雕刻</span>
             </span>
-            <span className="font-mono text-[10px] text-violet-600">{engraveFeatures.length}</span>
+            <span className="num-mono text-[11px] text-violet-600">{engraveFeatures.length}</span>
           </button>
           {openGroups.engraving && (
             <div className="pl-2 space-y-0.5 mt-0.5">
               {engraveFeatures.length > 0 ? (
                 engraveFeatures.map(renderFeatureRow)
               ) : (
-                <div className="px-2 py-1 text-[10px] text-slate-400">
+                <div className="px-2 py-1 text-[11px] text-slate-400">
                   暂无雕刻图层（可在右侧添加文字或图片雕刻）
                 </div>
               )}
@@ -643,7 +643,7 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
               {openGroups.fixtures ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
               <span>装夹禁区</span>
             </span>
-            <span className="font-mono text-[10px] text-slate-400">{fixtures.length}</span>
+            <span className="num-mono text-[11px] text-slate-400">{fixtures.length}</span>
           </button>
           {openGroups.fixtures && (
             <div className="pl-3 space-y-0.5 mt-0.5">
@@ -663,7 +663,7 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => onJumpToStep(2)}
-                  className="w-full text-left px-2 py-1 text-[10px] text-slate-400 hover:text-blue-700"
+                  className="w-full text-left px-2 py-1 text-[11px] text-slate-400 hover:text-blue-700"
                 >
                   + 在步骤 2 添加虎钳/压板防撞
                 </button>
@@ -674,7 +674,7 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
       </div>
 
       {/* 底部选中提示 */}
-      <div className="px-2.5 py-1.5 border-t border-[#e1e5ec] bg-[#eef0f4] text-[10px] text-slate-500">
+      <div className="px-2.5 py-1.5 border-t border-[#e1e5ec] bg-[#eef0f4] text-[11px] text-slate-500">
         单击高亮 · 右键任意项弹出菜单
       </div>
 

@@ -62,7 +62,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ menu, onClose }) => {
       className="fixed z-50 rounded-md border border-[#2f3642] bg-[#1b1f26]/95 backdrop-blur-md text-slate-100 shadow-2xl py-1 select-none text-[11.5px]"
     >
       {menu.title && (
-        <div className="px-2.5 py-1 text-[10px] font-semibold text-slate-400 border-b border-[#2c3340] truncate">
+        <div className="px-2.5 py-1 text-[11px] font-semibold text-slate-400 border-b border-[#2c3340] truncate">
           {menu.title}
         </div>
       )}
@@ -88,7 +88,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ menu, onClose }) => {
               <span className="truncate">{item.label}</span>
             </span>
             {item.shortcut && (
-              <span className="text-[10px] font-mono opacity-60 shrink-0">{item.shortcut}</span>
+              <span className="text-[11px] font-mono opacity-60 shrink-0">{item.shortcut}</span>
             )}
           </button>
         </React.Fragment>

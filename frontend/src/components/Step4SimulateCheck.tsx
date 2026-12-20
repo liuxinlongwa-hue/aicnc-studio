@@ -240,12 +240,12 @@ export const Step4SimulateCheck: React.FC<Step4SimulateCheckProps> = React.memo(
             type="button"
             disabled={undercutBusy}
             onClick={runUndercutCheck}
-            className="h-6 px-2 rounded border border-indigo-300 bg-white hover:bg-indigo-100 text-[10.5px] font-medium text-indigo-800 disabled:opacity-50"
+            className="h-6 px-2 rounded border border-indigo-300 bg-white hover:bg-indigo-100 text-[11px] font-medium text-indigo-800 disabled:opacity-50"
           >
             {undercutBusy ? '分析中…' : (undercutRes ? '重新体检' : '运行倒扣体检')}
           </button>
         </div>
-        <div className="text-[10.5px] leading-relaxed text-indigo-900/80">
+        <div className="text-[11px] leading-relaxed text-indigo-900/80">
           用内核三角网格逐列沿 Z 求交，看有无「同列多层实体 / 悬空」——3 轴自上而下铣不到这些地方。
         </div>
         {undercutRes && (

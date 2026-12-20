@@ -198,11 +198,11 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
             <div className="text-[11px] font-semibold text-slate-900 truncate">
               机床：{currentMachine?.short_name ?? '未选择'} · {effPower < 1 ? `${Math.round(effPower * 1000)}W` : `${effPower}kW`}
             </div>
-            <div className="text-[10px] text-slate-500 truncate">
+            <div className="text-[11px] text-slate-500 truncate">
               最高 {effMaxRpm} RPM · {toolChangeMode === 'atc' ? '自动换刀 ATC' : toolChangeMode === 'split_by_tool' ? '按刀分文件' : '单文件 M00 暂停'}
             </div>
           </div>
-          <span className="shrink-0 text-[10.5px] font-medium text-[#2563eb] px-2 py-0.5 rounded bg-blue-50 border border-blue-200">
+          <span className="shrink-0 text-[11px] font-medium text-[#2563eb] px-2 py-0.5 rounded bg-blue-50 border border-blue-200">
             {showMachineConfig ? '收起' : '更换机床 / 主轴'}
           </span>
         </button>
@@ -217,7 +217,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
             <button
               type="button"
               onClick={() => { setEditingMachineId(null); setShowNewMachine((v) => !v); }}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-[10.5px] font-medium text-blue-800"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-[11px] font-medium text-blue-800"
             >
               <Plus className="w-3 h-3" />
               <span>{showNewMachine ? '取消' : '新增我的机床'}</span>
@@ -229,7 +229,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
           <div className="rounded-md border border-blue-200 bg-blue-50/40 p-2.5 space-y-2 text-[11px]">
             <div className="grid grid-cols-2 gap-1.5">
               <label className="block">
-                <span className="text-[10px] text-slate-600">机床名称</span>
+                <span className="text-[11px] text-slate-600">机床名称</span>
                 <input
                   type="text"
                   value={newMachName}
@@ -239,7 +239,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                 />
               </label>
               <label className="block">
-                <span className="text-[10px] text-slate-600">控制系统</span>
+                <span className="text-[11px] text-slate-600">控制系统</span>
                 <select
                   value={newMachCtrl}
                   onChange={(e) => {
@@ -270,7 +270,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
             </div>
             <div className="grid grid-cols-5 gap-1">
               <label className="block">
-                <span className="text-[10px] text-slate-600">功率kW</span>
+                <span className="text-[11px] text-slate-600">功率kW</span>
                 <input
                   type="number"
                   step="0.25"
@@ -280,7 +280,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                 />
               </label>
               <label className="block">
-                <span className="text-[10px] text-slate-600">最高转</span>
+                <span className="text-[11px] text-slate-600">最高转</span>
                 <input
                   type="number"
                   step="500"
@@ -290,7 +290,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                 />
               </label>
               <label className="block">
-                <span className="text-[10px] text-slate-600">行程X</span>
+                <span className="text-[11px] text-slate-600">行程X</span>
                 <input
                   type="number"
                   value={newMachX}
@@ -299,7 +299,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                 />
               </label>
               <label className="block">
-                <span className="text-[10px] text-slate-600">行程Y</span>
+                <span className="text-[11px] text-slate-600">行程Y</span>
                 <input
                   type="number"
                   value={newMachY}
@@ -308,7 +308,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                 />
               </label>
               <label className="block">
-                <span className="text-[10px] text-slate-600">行程Z</span>
+                <span className="text-[11px] text-slate-600">行程Z</span>
                 <input
                   type="number"
                   value={newMachZ}
@@ -341,7 +341,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
               <button
                 type="button"
                 onClick={() => { setShowAllMachines(false); setMachineQuery(''); }}
-                className="h-7 px-2 rounded border border-slate-200 bg-white hover:bg-slate-50 text-[10.5px] text-slate-600 shrink-0"
+                className="h-7 px-2 rounded border border-slate-200 bg-white hover:bg-slate-50 text-[11px] text-slate-600 shrink-0"
               >
                 收起列表
               </button>
@@ -374,14 +374,14 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                     )}
                     <span className="text-xs font-semibold text-slate-900 truncate">{m.short_name}</span>
                     {isCustom && (
-                      <span className="px-1.5 py-0.2 rounded bg-blue-100 text-blue-700 text-[9.5px] font-medium shrink-0">
+                      <span className="px-1.5 py-0.2 rounded bg-blue-100 text-blue-700 text-[11px] font-medium shrink-0">
                         自定义
                       </span>
                     )}
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
                     <span
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                      className={`px-1.5 py-0.5 rounded text-[11px] font-medium ${
                         m.has_atc
                           ? 'bg-emerald-100 text-emerald-800'
                           : 'bg-amber-100 text-amber-800'
@@ -445,7 +445,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
             <button
               type="button"
               onClick={() => setShowAllMachines(true)}
-              className="w-full h-7 rounded border border-slate-200 bg-white hover:bg-slate-50 text-[10.5px] text-slate-600 font-medium"
+              className="w-full h-7 rounded border border-slate-200 bg-white hover:bg-slate-50 text-[11px] text-slate-600 font-medium"
             >
               展开其他机床（{otherVisibleCount} 台）
             </button>
@@ -454,7 +454,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
             <button
               type="button"
               onClick={() => setHiddenMachineIds([])}
-              className="w-full h-6 rounded text-[10px] text-slate-500 hover:text-slate-800 underline"
+              className="w-full h-6 rounded text-[11px] text-slate-500 hover:text-slate-800 underline"
             >
               已隐藏 {hiddenMachineIds.length} 台机床 · 恢复显示
             </button>
@@ -470,7 +470,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
             <span className="text-xs font-semibold text-slate-800">主轴功率与转速自定义</span>
             <RichTooltip glossaryKey="spindle_power" />
           </div>
-          <div className="inline-flex rounded border border-[#d5dce6] bg-[#f7f8fa] p-0.5 text-[10px]">
+          <div className="inline-flex rounded border border-[#d5dce6] bg-[#f7f8fa] p-0.5 text-[11px]">
             <button
               type="button"
               onClick={() => setPowerUnit('W')}
@@ -509,7 +509,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                   max_rpm: st.id === 'high_speed_router' ? 24000 : st.id === 'servo_spindle' ? 4500 : 8000,
                 })
               }
-              className={`py-1 px-1.5 rounded border text-[10.5px] font-medium transition-colors ${
+              className={`py-1 px-1.5 rounded border text-[11px] font-medium transition-colors ${
                 effSpindleType === st.id
                   ? 'bg-[#181b20] border-[#181b20] text-white'
                   : 'bg-[#f7f8fa] border-[#d5dce6] text-slate-700 hover:bg-slate-100'
@@ -549,7 +549,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                     applySpindleKw(preset.kw);
                   }
                 }}
-                className={`px-2 py-0.5 rounded border text-[10.5px] font-medium transition-colors ${
+                className={`px-2 py-0.5 rounded border text-[11px] font-medium transition-colors ${
                   active
                     ? 'bg-[#2563eb] border-[#2563eb] text-white'
                     : 'bg-[#f7f8fa] border-[#d5dce6] text-slate-700 hover:bg-blue-50 hover:text-blue-800'
@@ -563,7 +563,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
 
         <div className="grid grid-cols-3 gap-2">
           <label className="block">
-            <span className="text-[10px] text-slate-500">
+            <span className="text-[11px] text-slate-500">
               功率 ({powerUnit})
               <span className="ml-1 text-slate-400">
                 {powerUnit === 'W' ? `=${effPower}kW` : `=${Math.round(effPower * 1000)}W`}
@@ -597,7 +597,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
             />
           </label>
           <label className="block">
-            <span className="text-[10px] text-slate-500">最低转速 RPM</span>
+            <span className="text-[11px] text-slate-500">最低转速 RPM</span>
             <input
               type="number"
               step="50"
@@ -611,7 +611,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
             />
           </label>
           <label className="block">
-            <span className="text-[10px] text-slate-500">最高转速 RPM</span>
+            <span className="text-[11px] text-slate-500">最高转速 RPM</span>
             <input
               type="number"
               step="500"
@@ -628,8 +628,8 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
         {/* 4档机床结构刚性（直接决定安全吃刀深 ap、切宽 ae 与进给折减系数） */}
         <div className="pt-1 border-t border-slate-100 space-y-1">
           <div className="flex items-center justify-between">
-            <span className="text-[10.5px] font-semibold text-slate-700">机身刚性等级</span>
-            <span className="num-mono text-[10px] text-slate-500">刚性系数 {effRigidity.toFixed(2)}</span>
+            <span className="text-[11px] font-semibold text-slate-700">机身刚性等级</span>
+            <span className="num-mono text-[11px] text-slate-500">刚性系数 {effRigidity.toFixed(2)}</span>
           </div>
           <div className="grid grid-cols-4 gap-1">
             {[
@@ -645,7 +645,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                   type="button"
                   title={rg.tip}
                   onClick={() => onChangeMachineOverride({ ...machineOverride, rigidity_factor: rg.val })}
-                  className={`py-1 px-1 rounded border text-[10px] font-medium transition-colors ${
+                  className={`py-1 px-1 rounded border text-[11px] font-medium transition-colors ${
                     active
                       ? 'bg-[#181b20] border-[#181b20] text-white'
                       : 'bg-[#f7f8fa] border-[#d5dce6] text-slate-700 hover:bg-slate-100'
@@ -660,7 +660,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
 
         {/* 3种冷却/润滑方式（按材料自动修正 Vc/ap 并在高风险组合时主动预警） */}
         <div className="pt-1 border-t border-slate-100 space-y-1">
-          <div className="text-[10.5px] font-semibold text-slate-700">冷却与润滑方式</div>
+          <div className="text-[11px] font-semibold text-slate-700">冷却与润滑方式</div>
           <div className="grid grid-cols-3 gap-1">
             {(
               [
@@ -682,7 +682,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                       has_flood_coolant: cm.id === 'flood',
                     })
                   }
-                  className={`py-1 px-1 rounded border text-[10px] font-medium transition-colors ${
+                  className={`py-1 px-1 rounded border text-[11px] font-medium transition-colors ${
                     active
                       ? 'bg-[#2563eb] border-[#2563eb] text-white'
                       : 'bg-[#f7f8fa] border-[#d5dce6] text-slate-700 hover:bg-blue-50 hover:text-blue-800'
@@ -697,7 +697,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
 
         {/* 三轴行程与快移速度自定义（不再写死） */}
         <div className="pt-1.5 border-t border-slate-100 space-y-1">
-          <div className="text-[10.5px] font-semibold text-slate-700">三轴行程与快移速度 (mm)</div>
+          <div className="text-[11px] font-semibold text-slate-700">三轴行程与快移速度 (mm)</div>
           <div className="grid grid-cols-4 gap-1.5">
             {(
               [
@@ -708,7 +708,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
               ] as const
             ).map((item) => (
               <label key={item.key} className="block">
-                <span className="text-[10px] text-slate-500">{item.label}</span>
+                <span className="text-[11px] text-slate-500">{item.label}</span>
                 <input
                   type="number"
                   step={item.key === 'max_rapid_mm_min' ? 500 : 10}
@@ -727,7 +727,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
 
         {/* 进给手感倍率已合并到 Step3「全局工艺参数」面板 */}
         <div className="pt-1.5 border-t border-slate-100">
-          <p className="text-[10.5px] text-slate-500 leading-relaxed">
+          <p className="text-[11px] text-slate-500 leading-relaxed">
             进给 / 转速 / 切深 / 步距的整体倍率，已统一放到「③ 工艺与刀路」顶部的
             <span className="font-medium text-slate-700">全局工艺参数</span> 面板里设置（50%~200%）。
           </p>
@@ -823,7 +823,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
           {currentMaterial && (
             <span
               title="Vc 是切削线速度（单位 m/min，即刀刃每分钟切过金属的距离），硬料低、软料高，系统据此自动换算主轴转速 S"
-              className="text-[10px] px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-800 font-mono cursor-help"
+              className="text-[11px] px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-800 font-mono cursor-help"
             >
               线速 Vc {currentMaterial.vc_carbide_m_min} m/min
             </span>
@@ -844,7 +844,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
         </select>
         {currentMaterial && (
           <div className="rounded-md bg-slate-50 border border-slate-200 px-2.5 py-2 text-[11px] text-slate-600 leading-relaxed space-y-1">
-            <div className="text-[10.5px] text-slate-500">
+            <div className="text-[11px] text-slate-500">
               <strong className="text-slate-700">什么是线速 Vc？</strong>
               刀刃每分钟切过金属的距离（m/min）。系统按材料线速与刀径自动换算最安全的主轴转速 S，无需手工查表。
             </div>
@@ -862,13 +862,13 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                   </div>
                 )}
                 {currentMaterial.vc_range_text && (
-                  <div className="text-[10px] text-slate-500">
+                  <div className="text-[11px] text-slate-500">
                     公开切削数据参考：{currentMaterial.vc_range_text}；每齿进给 {currentMaterial.fz_range_text}
                   </div>
                 )}
               </div>
             )}
-            <div className="text-[10.5px] text-blue-800">
+            <div className="text-[11px] text-blue-800">
               <span className="font-semibold">冷却建议：</span>
               {currentMaterial.coolant_advice}
             </div>
@@ -885,7 +885,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
             <span className="text-xs font-semibold text-slate-800 tracking-wide">毛坯与偏移余量</span>
             <RichTooltip glossaryKey="stock_allowance" />
           </div>
-          <div className="inline-flex rounded border border-[#cfd8e6] bg-white p-0.5 text-[10px]">
+          <div className="inline-flex rounded border border-[#cfd8e6] bg-white p-0.5 text-[11px]">
             {(
               [
                 { id: 'none', label: '精料无毛坯' },
@@ -977,7 +977,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
         ) : (
           <div className="space-y-2">
             <label className="block">
-              <span className="text-[10.5px] text-slate-500">毛坯形态（常规板料保持矩形即可）</span>
+              <span className="text-[11px] text-slate-500">毛坯形态（常规板料保持矩形即可）</span>
               <select
                 value={stockShape}
                 onChange={(e) => {
@@ -1063,7 +1063,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                 <div className="space-y-2">
                   <div className="grid grid-cols-2 gap-2">
                     <label className="block">
-                      <span className="text-[10.5px] text-slate-600">侧面余量（四周单边 mm）</span>
+                      <span className="text-[11px] text-slate-600">侧面余量（四周单边 mm）</span>
                       <input
                         type="number"
                         min={0}
@@ -1074,7 +1074,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                       />
                     </label>
                     <label className="block">
-                      <span className="text-[10.5px] text-slate-600">顶面余量（+Z 飞面 mm）</span>
+                      <span className="text-[11px] text-slate-600">顶面余量（+Z 飞面 mm）</span>
                       <input
                         type="number"
                         min={0}
@@ -1085,7 +1085,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                       />
                     </label>
                   </div>
-                  <div className="flex items-center justify-between gap-1 text-[10.5px] bg-slate-50 border border-slate-200 rounded px-2 py-1">
+                  <div className="flex items-center justify-between gap-1 text-[11px] bg-slate-50 border border-slate-200 rounded px-2 py-1">
                     <span className="text-slate-600 font-mono">
                       毛坯：{part.stock_x}×{part.stock_y}×{part.stock_z} mm
                     </span>
@@ -1112,7 +1112,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
               <div className="grid grid-cols-4 gap-1.5">
                 {stockShape === 'cylindrical' ? (
                   <label className="col-span-2 block">
-                    <span className="text-[10px] text-slate-500">圆棒外径 Ø</span>
+                    <span className="text-[11px] text-slate-500">圆棒外径 Ø</span>
                     <input
                       type="number"
                       step="1"
@@ -1127,7 +1127,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                 ) : (
                   <>
                     <label className="block">
-                      <span className="text-[10px] text-slate-500">毛坯长 X</span>
+                      <span className="text-[11px] text-slate-500">毛坯长 X</span>
                       <input
                         type="number"
                         step="0.5"
@@ -1139,7 +1139,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                       />
                     </label>
                     <label className="block">
-                      <span className="text-[10px] text-slate-500">毛坯宽 Y</span>
+                      <span className="text-[11px] text-slate-500">毛坯宽 Y</span>
                       <input
                         type="number"
                         step="0.5"
@@ -1153,7 +1153,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                   </>
                 )}
                 <label className="block">
-                  <span className="text-[10px] text-slate-500">毛坯厚 Z</span>
+                  <span className="text-[11px] text-slate-500">毛坯厚 Z</span>
                   <input
                     type="number"
                     step="0.5"
@@ -1165,7 +1165,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
                   />
                 </label>
                 <label className="block">
-                  <span className="text-[10px] text-slate-500">顶面 +Z</span>
+                  <span className="text-[11px] text-slate-500">顶面 +Z</span>
                   <input
                     type="number"
                     step="0.5"
@@ -1213,7 +1213,7 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
             <span className="text-xs font-semibold text-slate-800">
               装夹禁区防撞（虎钳 / 压板）
             </span>
-            <span className="text-[10px] text-slate-500">
+            <span className="text-[11px] text-slate-500">
               当前 {(part.fixtures ?? []).length} 处禁区
             </span>
           </div>

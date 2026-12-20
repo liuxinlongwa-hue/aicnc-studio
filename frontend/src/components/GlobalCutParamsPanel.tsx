@@ -73,7 +73,7 @@ export const GlobalCutParamsPanel: React.FC<Props> = ({ value, onChange, hasOver
           <button
             type="button"
             onClick={() => onChange({})}
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-200 bg-white hover:bg-slate-100 text-[10px] text-slate-600"
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-200 bg-white hover:bg-slate-100 text-[11px] text-slate-600"
             title="清空全局参数，恢复系统自动计算"
           >
             <RotateCcw className="w-3 h-3" />
@@ -82,19 +82,19 @@ export const GlobalCutParamsPanel: React.FC<Props> = ({ value, onChange, hasOver
         )}
       </div>
 
-      <p className="text-[10.5px] text-slate-500 leading-relaxed">
+      <p className="text-[11px] text-slate-500 leading-relaxed">
         在这里设一次，作用于所有工序的默认值；某一道工序要单独改，再点下面工序卡微调。默认是倍率（100%=不动），最安全。
       </p>
 
       {hasOverrides && onClearOverrides && (
         <div className="flex items-center justify-between gap-2 rounded border border-amber-200 bg-amber-50 px-2 py-1.5">
-          <span className="text-[10.5px] text-amber-800">
+          <span className="text-[11px] text-amber-800">
             ⚠ 当前有工序单独设定，会覆盖这里的全局值。
           </span>
           <button
             type="button"
             onClick={onClearOverrides}
-            className="shrink-0 px-1.5 py-0.5 rounded border border-amber-300 bg-white hover:bg-amber-100 text-[10px] text-amber-800 font-medium"
+            className="shrink-0 px-1.5 py-0.5 rounded border border-amber-300 bg-white hover:bg-amber-100 text-[11px] text-amber-800 font-medium"
           >
             清除全部单独设定
           </button>
@@ -104,7 +104,7 @@ export const GlobalCutParamsPanel: React.FC<Props> = ({ value, onChange, hasOver
       <div className="grid grid-cols-2 gap-x-3 gap-y-2">
         {SCALE_FIELDS.map((f) => (
           <label key={f.key as string} className="block" title={f.tip}>
-            <div className="flex items-center justify-between text-[10px] text-slate-600">
+            <div className="flex items-center justify-between text-[11px] text-slate-600">
               <span className="font-medium">{f.label}</span>
               <span className={`num-mono ${scaleToPct(value[f.key]) === 100 ? 'text-slate-400' : 'text-blue-700 font-semibold'}`}>
                 {scaleToPct(value[f.key])}%
@@ -127,7 +127,7 @@ export const GlobalCutParamsPanel: React.FC<Props> = ({ value, onChange, hasOver
         <button
           type="button"
           onClick={() => setShowAdvanced((v) => !v)}
-          className="inline-flex items-center gap-1 text-[10.5px] text-slate-600 hover:text-slate-900"
+          className="inline-flex items-center gap-1 text-[11px] text-slate-600 hover:text-slate-900"
         >
           <span>{showAdvanced ? '收起高级' : '高级：直接指定绝对值'}</span>
         </button>
@@ -135,7 +135,7 @@ export const GlobalCutParamsPanel: React.FC<Props> = ({ value, onChange, hasOver
           <div className="grid grid-cols-3 gap-2 mt-2">
             {ABS_NUM_FIELDS.map((f) => (
               <label key={f.key as string} className="block">
-                <span className="text-[10px] text-slate-500">{f.label}</span>
+                <span className="text-[11px] text-slate-500">{f.label}</span>
                 <input
                   type="number"
                   min={f.min}

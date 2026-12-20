@@ -217,7 +217,7 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
   return (
     <div
       id="tour-selection-ai"
-      className="absolute bottom-11 left-1/2 -translate-x-1/2 z-20 w-[min(760px,calc(100%-24px))] bg-white/98 backdrop-blur border border-[#c8d0dc] rounded-md shadow-2xl overflow-hidden"
+      className="absolute bottom-11 left-1/2 -translate-x-1/2 z-20 w-[min(760px,calc(100%-24px))] bg-white/95 backdrop-blur-md border border-slate-300/80 rounded-lg shadow-2xl overflow-hidden"
     >
       {/* 头部：深石墨工作站顶条 + 已选面/边/角/部位芯片 + 撤销 + 关闭 */}
       <div className="px-3 py-2 bg-[#181b20] text-slate-100 border-b border-[#2b303a] flex items-center justify-between gap-2">
@@ -229,7 +229,7 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
           {selectedGeomRefs.slice(0, 5).map((g) => (
             <span
               key={g.id}
-              className={`px-1.5 py-0.5 rounded border text-[10.5px] font-medium truncate max-w-[175px] ${geomBadgeStyle(g.kind)}`}
+              className={`px-1.5 py-0.5 rounded border text-[11px] font-medium truncate max-w-[300px] ${geomBadgeStyle(g.kind)}`}
             >
               {geomKindTag(g.kind)} · {g.label}
             </span>
@@ -237,13 +237,13 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
           {selectedFeatures.slice(0, 4).map((f) => (
             <span
               key={f.id}
-              className="px-1.5 py-0.5 rounded bg-[#2563eb]/25 border border-blue-400/40 text-blue-100 text-[10.5px] font-medium truncate max-w-[160px]"
+              className="px-1.5 py-0.5 rounded bg-[#2563eb]/25 border border-blue-400/40 text-blue-100 text-[11px] font-medium truncate max-w-[260px]"
             >
               {f.name}
             </span>
           ))}
           {totalSelected > 9 && (
-            <span className="text-[10.5px] text-slate-400">+{totalSelected - 9}</span>
+            <span className="text-[11px] text-slate-400">+{totalSelected - 9}</span>
           )}
         </div>
         <div className="flex items-center gap-1 shrink-0">
@@ -252,7 +252,7 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
               type="button"
               onClick={onToggleAutoApplyAI}
               title={autoApplyAI ? '已开启直接生效：修改指令立即更新 3D 模型与刀路，无需再次确认' : '已切换为先出方案再手动确认'}
-              className={`flex items-center gap-1 px-2 py-0.5 rounded text-[10.5px] font-medium border transition-colors ${
+              className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium border transition-colors ${
                 autoApplyAI
                   ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
                   : 'bg-[#262b34] border-slate-600 text-slate-400 hover:text-slate-200'
@@ -319,12 +319,12 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
           selectedFeatures.some((f) => f.type !== 'top_face') && (
             <div className="rounded-md border border-slate-200 bg-slate-50/70 px-2 py-1.5 space-y-1.5">
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="text-[10.5px] text-slate-500 font-medium">批量改特征：</span>
+                <span className="text-[11px] text-slate-500 font-medium">批量改特征：</span>
                 {onArrayFeatures && (
                   <button
                     type="button"
                     onClick={() => setArrayOpen((v) => !v)}
-                    className={`px-2 py-0.5 rounded border text-[10.5px] font-medium transition-colors ${
+                    className={`px-2 py-0.5 rounded border text-[11px] font-medium transition-colors ${
                       arrayOpen
                         ? 'bg-[#181b20] border-[#181b20] text-white'
                         : 'bg-white border-slate-200 text-slate-700 hover:border-blue-300 hover:text-blue-800'
@@ -338,7 +338,7 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
                   <button
                     type="button"
                     onClick={() => setCircOpen((v) => !v)}
-                    className={`px-2 py-0.5 rounded border text-[10.5px] font-medium transition-colors ${
+                    className={`px-2 py-0.5 rounded border text-[11px] font-medium transition-colors ${
                       circOpen
                         ? 'bg-[#181b20] border-[#181b20] text-white'
                         : 'bg-white border-slate-200 text-slate-700 hover:border-blue-300 hover:text-blue-800'
@@ -353,7 +353,7 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
                     <button
                       type="button"
                       onClick={() => onMirrorFeatures('x')}
-                      className="px-2 py-0.5 rounded border border-slate-200 bg-white text-slate-700 text-[10.5px] font-medium hover:border-blue-300 hover:text-blue-800"
+                      className="px-2 py-0.5 rounded border border-slate-200 bg-white text-slate-700 text-[11px] font-medium hover:border-blue-300 hover:text-blue-800"
                       title="关于零件竖直中线左右镜像一份"
                     >
                       左右镜像
@@ -361,7 +361,7 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
                     <button
                       type="button"
                       onClick={() => onMirrorFeatures('y')}
-                      className="px-2 py-0.5 rounded border border-slate-200 bg-white text-slate-700 text-[10.5px] font-medium hover:border-blue-300 hover:text-blue-800"
+                      className="px-2 py-0.5 rounded border border-slate-200 bg-white text-slate-700 text-[11px] font-medium hover:border-blue-300 hover:text-blue-800"
                       title="关于零件水平中线上下镜像一份"
                     >
                       上下镜像
@@ -372,7 +372,7 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
                   <button
                     type="button"
                     onClick={onDuplicateFeatures}
-                    className="px-2 py-0.5 rounded border border-slate-200 bg-white text-slate-700 text-[10.5px] font-medium hover:border-blue-300 hover:text-blue-800"
+                    className="px-2 py-0.5 rounded border border-slate-200 bg-white text-slate-700 text-[11px] font-medium hover:border-blue-300 hover:text-blue-800"
                     title="向右偏移 12mm 复制一份（也可用 Ctrl+D）"
                   >
                     复制一份
@@ -387,7 +387,7 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
                       key={ax}
                       type="button"
                       onClick={() => setArrayAxis(ax)}
-                      className={`px-1.5 py-0.5 rounded border text-[10.5px] ${
+                      className={`px-1.5 py-0.5 rounded border text-[11px] ${
                         arrayAxis === ax
                           ? 'bg-blue-600 border-blue-600 text-white'
                           : 'bg-white border-slate-200 text-slate-700'
@@ -425,21 +425,21 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
                       onArrayFeatures({ axis: arrayAxis, count: arrayCount, spacing: arraySpacing });
                       setArrayOpen(false);
                     }}
-                    className="px-2 py-0.5 rounded bg-blue-700 hover:bg-blue-800 text-white text-[10.5px] font-medium"
+                    className="px-2 py-0.5 rounded bg-blue-700 hover:bg-blue-800 text-white text-[11px] font-medium"
                   >
                     生成阵列
                   </button>
-                  <span className="text-[10px] text-slate-400">（数量含原特征）</span>
+                  <span className="text-[11px] text-slate-400">（数量含原特征）</span>
                 </div>
               )}
               {hasHole && onSetThreadSpec && (
                 <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
-                  <span className="text-[10.5px] text-slate-500 font-medium">螺纹（选中孔）：</span>
+                  <span className="text-[11px] text-slate-500 font-medium">螺纹（选中孔）：</span>
                   <select
                     aria-label="孔螺纹规格"
                     value={selectedFeatures.find((f) => f.type === 'hole' && f.thread_spec)?.thread_spec || ''}
                     onChange={(e) => onSetThreadSpec(e.target.value || null)}
-                    className="h-6 rounded border border-slate-300 bg-white text-[10.5px] px-1 text-slate-700"
+                    className="h-6 rounded border border-slate-300 bg-white text-[11px] px-1 text-slate-700"
                   >
                     <option value="">无螺纹</option>
                     <option value="M3">M3（底孔 Ø2.5）</option>
@@ -450,22 +450,22 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
                     <option value="M10">M10（底孔 Ø8.5）</option>
                     <option value="M12">M12（底孔 Ø10.2）</option>
                   </select>
-                  <span className="text-[10px] text-slate-400">设完 Step3 自动生成攻丝/螺纹铣工序（会同步改底孔直径）</span>
+                  <span className="text-[11px] text-slate-400">设完 Step3 自动生成攻丝/螺纹铣工序（会同步改底孔直径）</span>
                 </div>
               )}
               {selectedFeatures.some((f) => f.type === 'pocket') && onSetPocketStrategy && (
                 <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
-                  <span className="text-[10.5px] text-slate-500 font-medium">型腔开粗：</span>
+                  <span className="text-[11px] text-slate-500 font-medium">型腔开粗：</span>
                   <select
                     aria-label="型腔开粗策略"
                     value={selectedFeatures.find((f) => f.type === 'pocket' && f.pocket_strategy === 'adaptive') ? 'adaptive' : 'ring'}
                     onChange={(e) => onSetPocketStrategy(e.target.value === 'adaptive' ? 'adaptive' : 'ring')}
-                    className="h-6 rounded border border-slate-300 bg-white text-[10.5px] px-1 text-slate-700"
+                    className="h-6 rounded border border-slate-300 bg-white text-[11px] px-1 text-slate-700"
                   >
                     <option value="ring">常规环切</option>
                     <option value="adaptive">自适应摆线（小切宽）</option>
                   </select>
-                  <span className="text-[10px] text-slate-400">自适应 = 摆线清腔，小切宽恒定负荷，深腔/钢件更稳</span>
+                  <span className="text-[11px] text-slate-400">自适应 = 摆线清腔，小切宽恒定负荷，深腔/钢件更稳</span>
                 </div>
               )}
               {circOpen && onCircularArrayFeatures && (
@@ -493,11 +493,11 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
                       onCircularArrayFeatures({ cx: circCx, cy: circCy, count: circCount, totalAngle: circTotal });
                       setCircOpen(false);
                     }}
-                    className="px-2 py-0.5 rounded bg-blue-700 hover:bg-blue-800 text-white text-[10.5px] font-medium"
+                    className="px-2 py-0.5 rounded bg-blue-700 hover:bg-blue-800 text-white text-[11px] font-medium"
                   >
                     生成圆形阵列
                   </button>
-                  <span className="text-[10px] text-slate-400">（数量含原特征；360°=等分满圆，小于 360° 按扇形含首尾均布）</span>
+                  <span className="text-[11px] text-slate-400">（数量含原特征；360°=等分满圆，小于 360° 按扇形含首尾均布）</span>
                 </div>
               )}
             </div>
@@ -530,7 +530,7 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                   <span className="font-medium text-emerald-950 truncate">已生效：{reviewResult.summary}</span>
                   {reviewResult.findings.some((fd) => fd.severity !== 'ok') && (
-                    <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-medium shrink-0">
+                    <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[11px] font-medium shrink-0">
                       {reviewResult.findings.filter((fd) => fd.severity !== 'ok').length} 项工艺提醒
                     </span>
                   )}
@@ -540,7 +540,7 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
                     <button
                       type="button"
                       onClick={onUndo}
-                      className="px-1.5 py-0.5 rounded bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-100 text-[10.5px] font-medium inline-flex items-center gap-0.5"
+                      className="px-1.5 py-0.5 rounded bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-100 text-[11px] font-medium inline-flex items-center gap-0.5"
                     >
                       <Undo2 className="w-3 h-3" />
                       撤销
@@ -550,7 +550,7 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowDetail((v) => !v)}
-                      className="px-1.5 py-0.5 rounded text-slate-600 hover:text-slate-900 hover:bg-white text-[10.5px] inline-flex items-center gap-0.5"
+                      className="px-1.5 py-0.5 rounded text-slate-600 hover:text-slate-900 hover:bg-white text-[11px] inline-flex items-center gap-0.5"
                     >
                       <span>{showDetail ? '收起' : '详情'}</span>
                       {showDetail ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
@@ -575,7 +575,7 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowDetail((v) => !v)}
-                      className="px-1.5 py-0.5 rounded border border-slate-200 text-slate-600 hover:text-slate-900 text-[10.5px] inline-flex items-center gap-0.5"
+                      className="px-1.5 py-0.5 rounded border border-slate-200 text-slate-600 hover:text-slate-900 text-[11px] inline-flex items-center gap-0.5"
                     >
                       <span>{showDetail ? '收起' : '详情'}</span>
                       {showDetail ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
@@ -627,7 +627,7 @@ export const SelectionAIBar: React.FC<SelectionAIBarProps> = ({
                       )}
                       <span>{fd.feature_name}：{fd.title}</span>
                     </div>
-                    {fd.explanation && <p className="mt-0.5 text-[10.5px] opacity-90">{fd.explanation}</p>}
+                    {fd.explanation && <p className="mt-0.5 text-[11px] opacity-90">{fd.explanation}</p>}
                   </div>
                 ))}
               </div>

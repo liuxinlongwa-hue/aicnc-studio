@@ -69,7 +69,7 @@ export const GCodePreview: React.FC<GCodePreviewProps> = ({ content }) => {
 
   return (
     <div className="bg-[#12151a]">
-      <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 border-b border-slate-700/70 text-[10px] text-slate-400">
+      <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 border-b border-slate-700/70 text-[11px] text-slate-400">
         {(Object.keys(KIND_LABEL) as Kind[]).filter((k) => k !== 'other').map((k) => (
           <span key={k} className={`inline-flex items-center gap-1 ${KIND_CLASS[k]}`}>
             <span className="inline-block w-1.5 h-1.5 rounded-full bg-current" />
@@ -91,7 +91,7 @@ export const GCodePreview: React.FC<GCodePreviewProps> = ({ content }) => {
       </div>
       <div
         onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
-        className="overflow-auto num-mono text-[10.5px] leading-none"
+        className="overflow-auto num-mono text-[11px] leading-none"
         style={{ height: VIEW_H }}
       >
         <div style={{ position: 'relative', height: totalHeight, minWidth: 'max-content' }}>
@@ -101,7 +101,7 @@ export const GCodePreview: React.FC<GCodePreviewProps> = ({ content }) => {
               style={{ position: 'absolute', top: (start + idx) * ROW_H, height: ROW_H, whiteSpace: 'pre' }}
               className="flex items-center pr-3"
             >
-              <span className="w-12 shrink-0 text-right pr-2 text-[10px] text-slate-500 select-none">
+              <span className="w-12 shrink-0 text-right pr-2 text-[11px] text-slate-500 select-none">
                 {it.no}
               </span>
               <span className={KIND_CLASS[it.kind]}>{it.text}</span>
@@ -109,7 +109,7 @@ export const GCodePreview: React.FC<GCodePreviewProps> = ({ content }) => {
           ))}
         </div>
       </div>
-      <div className="px-2.5 py-1 border-t border-slate-700/70 text-[10px] text-slate-500 flex justify-between">
+      <div className="px-2.5 py-1 border-t border-slate-700/70 text-[11px] text-slate-500 flex justify-between">
         <span>行号 + 语法高亮（G00 红 / G01 白 / G02-G03 青 / T·M 琥珀）</span>
         <span>共 {allLines.length} 行 · 当前显示 {total} 行</span>
       </div>
