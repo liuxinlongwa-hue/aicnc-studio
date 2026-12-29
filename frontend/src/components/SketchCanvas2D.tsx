@@ -41,12 +41,25 @@ import type {
   AIProviderConfig,
   FeatureItem,
   PartModel,
+  SketchConstraint,
   SketchEntity,
   SketchPlaneContext,
   ToolItem,
 } from '../types/cnc';
 import { ContextMenu, type ContextMenuItem, type ContextMenuState } from './ContextMenu';
 import { filletPolygonCorners } from '../utils/polygonFillet';
+import {
+  buildBossFeatureForEntity as buildBossFeatureForEntityUtil,
+  buildCutFeatureForEntity as buildCutFeatureForEntityUtil,
+  clipCutFeatureToFace as clipCutFeatureToFaceUtil,
+  closedEntityPoints,
+} from '../utils/sketchFeatureBuilders';
+import { SketchOpPanel } from './sketch/SketchOpPanel';
+import { SketchAIBar } from './sketch/SketchAIBar';
+import { SketchMultiSelectPanel } from './sketch/SketchMultiSelectPanel';
+import { SketchDimEditPopover } from './sketch/SketchDimEditPopover';
+import { SketchSingleEntityPanel } from './sketch/SketchSingleEntityPanel';
+import { SketchToolbar } from './sketch/SketchToolbar';
 import { clipPolygonToRect } from '../utils/clipPolygon';
 import { getBoundaryClearance, extendClippedPolygon } from '../utils/clippedBoundary';
 import { circlePolygonPoints } from '../utils/arcSampling';
@@ -264,7 +277,7 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
   const [aiLoading, setAiLoading] = useState(false);
   const [aiNotice, setAiNotice] = useState<{ text: string; actions?: string[]; provider: string } | null>(null);
 
-  const applySketchConstraint = async (kind: string) => {
+  const applySketchConstraint = async (kind: SketchConstraint['kind']) => {
     const single = kind === 'horizontal' || kind === 'vertical' || kind === 'fix';
     if (selectedIds.length < (single ? 1 : 2)) {
       showToast(single ? '请先选中 1 个图元（固定 / 水平 / 垂直）' : '请先开启「多选」并选中 2 个图元（平行/垂直90°/等长/同心/重合/中点重合/相切）');
@@ -826,324 +839,36 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
   };
 
   // 将任意闭合图元或圆弧/线弧闭环转为 FeatureItem（支持单选或多选批量拉伸切除）
-  const buildCutFeatureForEntity = (ent: SketchEntity, idxSuffix: string): FeatureItem | null => {
-    if (ent.kind === 'centerline') return null;
-    const fid = `f_sk_cut_${Date.now().toString().slice(-5)}_${idxSuffix}`;
-    const planeDrop = sketchPlane && sketchPlane.zOffset < 0 ? Math.abs(sketchPlane.zOffset) : 0;
-    const planeNote = sketchPlane ? `（基于${sketchPlane.label}向下掏空 ${round1(extrudeDepth)}mm）` : '';
+  const buildCutFeatureForEntity = (ent: SketchEntity, idxSuffix: string): FeatureItem | null =>
+    buildCutFeatureForEntityUtil({
+      ent,
+      idxSuffix,
+      part,
+      lx,
+      ly,
+      sketches,
+      sketchPlane,
+      extrudeDepth,
+      extrudeThrough,
+      extrudeCornerR,
+      arcExtrudeMode,
+      arcSlotWidth,
+    });
 
-    if (ent.kind === 'circle' && ent.diameter) {
-      const dep = extrudeThrough
-        ? part.thickness_z
-        : Math.min(part.thickness_z, Math.max(0.5, planeDrop + extrudeDepth));
-      const d = ent.diameter;
-      return {
-        id: fid,
-        name: `草图${extrudeThrough ? '通孔' : '盲孔'} Ø${round1(d)}×${round1(dep)}`,
-        type: 'hole',
-        x: round2(ent.cx ?? lx / 2),
-        y: round2(ent.cy ?? ly / 2),
-        diameter: round2(d),
-        depth: round2(dep),
-        through: extrudeThrough || dep >= part.thickness_z - 0.2,
-        corner_radius: 0,
-        hole_strategy: d > 12 ? 'helical_bore' : 'auto',
-        wall_finish_allowance: 0.15,
-        floor_finish_allowance: 0.1,
-        chamfer: 0,
-        enabled: true,
-        notes: `由 2D 草图拉伸切除生成${planeNote}`,
-      };
-    }
-    if (ent.kind === 'rect' && ent.width && ent.height) {
-      const dep = Math.min(part.thickness_z, Math.max(0.5, planeDrop + extrudeDepth));
-      const rC = Math.max(0, ent.corner_radius || extrudeCornerR);
-      return {
-        id: fid,
-        name: `草图型腔 ${round1(ent.width)}×${round1(ent.height)} 深${round1(dep)}`,
-        type: 'pocket',
-        x: round2(ent.cx ?? lx / 2),
-        y: round2(ent.cy ?? ly / 2),
-        length: round2(ent.width),
-        width: round2(ent.height),
-        depth: round2(dep),
-        through: dep >= part.thickness_z - 0.2,
-        corner_radius: round2(rC),
-        hole_strategy: 'auto',
-        anti_witness_mark: true,
-        wall_finish_allowance: 0.15,
-        floor_finish_allowance: 0.1,
-        chamfer: 0,
-        enabled: true,
-        notes: `由 2D 矩形草图拉伸切除生成${planeNote}`,
-      };
-    }
-    if (ent.kind === 'slot' && ent.width && ent.height) {
-      const dep = Math.min(part.thickness_z, Math.max(0.5, planeDrop + extrudeDepth));
-      const sl = Math.max(ent.width, ent.height);
-      const sw = Math.min(ent.width, ent.height);
-      return {
-        id: fid,
-        name: `草图直槽 ${round1(sl)}×${round1(sw)} 深${round1(dep)}`,
-        type: 'slot',
-        x: round2(ent.cx ?? lx / 2),
-        y: round2(ent.cy ?? ly / 2),
-        length: round2(sl),
-        width: round2(sw),
-        depth: round2(dep),
-        through: dep >= part.thickness_z - 0.2,
-        corner_radius: round2(sw / 2),
-        hole_strategy: 'auto',
-        slot_strategy: 'auto',
-        anti_witness_mark: true,
-        wall_finish_allowance: 0.15,
-        floor_finish_allowance: 0.1,
-        chamfer: 0,
-        enabled: true,
-        notes: `由 2D 槽口草图拉伸切除生成${planeNote}`,
-      };
-    }
-    if (ent.kind === 'polygon' && ent.points && ent.points.length >= 3) {
-      const xs = ent.points.map((p) => p[0]);
-      const ys = ent.points.map((p) => p[1]);
-      const minX = Math.min(...xs);
-      const maxX = Math.max(...xs);
-      const minY = Math.min(...ys);
-      const maxY = Math.max(...ys);
-      const dep = Math.min(part.thickness_z, Math.max(0.5, planeDrop + extrudeDepth));
-      const _polyR = Math.max(0, extrudeCornerR);
-      const _polyPts =
-        _polyR > 0.05
-          ? filletPolygonCorners(
-              ent.points.map((pt) => [pt[0], pt[1]] as [number, number]),
-              _polyR,
-            )
-          : ent.points;
-      return {
-        id: fid,
-        name: `草图多边形型腔 深${round1(dep)}`,
-        type: 'pocket',
-        x: round2((minX + maxX) / 2),
-        y: round2((minY + maxY) / 2),
-        length: round2(Math.max(4, maxX - minX)),
-        width: round2(Math.max(4, maxY - minY)),
-        depth: round2(dep),
-        through: dep >= part.thickness_z - 0.2,
-        corner_radius: round2(_polyR),
-        hole_strategy: 'auto',
-        anti_witness_mark: true,
-        wall_finish_allowance: 0.15,
-        floor_finish_allowance: 0.1,
-        chamfer: 0,
-        polygon_points: _polyPts,
-        enabled: true,
-        notes: `由 2D 多边形草图拉伸切除生成${planeNote}`,
-      };
-    }
-    if (ent.kind === 'arc' || ent.kind === 'line') {
-      const loop = findClosedLoopPolygon([ent.id], sketches);
-      const pts = loop?.points ?? (ent.kind === 'arc' ? arcToClosedPolygon(ent, arcExtrudeMode, arcSlotWidth) : null);
-      if (pts && pts.length >= 3) {
-        const dep = Math.min(part.thickness_z, Math.max(0.5, planeDrop + extrudeDepth));
-        const xs = pts.map((p) => p[0]);
-        const ys = pts.map((p) => p[1]);
-        const minX = Math.min(...xs);
-        const maxX = Math.max(...xs);
-        const minY = Math.min(...ys);
-        const maxY = Math.max(...ys);
-        const isArcSlot = !loop && ent.kind === 'arc' && arcExtrudeMode === 'slot';
-        const centerStroke = isArcSlot
-          ? [sampleArcPoints(ent, 56).map(([px, py]) => [px, py, 0])]
-          : [];
-        const label = loop
-          ? `线弧闭合槽 深${round1(dep)}`
-          : isArcSlot
-            ? `圆弧槽 宽${round1(arcSlotWidth)}×深${round1(dep)}`
-            : `弓形槽 深${round1(dep)}`;
-        return {
-          id: fid,
-          name: label,
-          type: isArcSlot ? 'slot' : 'pocket',
-          x: round2((minX + maxX) / 2),
-          y: round2((minY + maxY) / 2),
-          length: round2(Math.max(4, maxX - minX)),
-          width: isArcSlot ? round2(arcSlotWidth) : round2(Math.max(4, maxY - minY)),
-          depth: round2(dep),
-          through: dep >= part.thickness_z - 0.2,
-          corner_radius: isArcSlot ? round2(arcSlotWidth / 2) : 0,
-          hole_strategy: 'auto',
-          slot_strategy: isArcSlot ? 'auto' : undefined,
-          anti_witness_mark: true,
-          wall_finish_allowance: 0.15,
-          floor_finish_allowance: 0.1,
-          chamfer: 0,
-          polygon_points: pts,
-          engrave_strokes: centerStroke,
-          enabled: true,
-          notes: `由 2D 圆弧/线弧草图拉伸切除生成${planeNote}`,
-        };
-      }
-    }
-    return null;
-  };
+  const clipCutFeatureToFace = (f: FeatureItem): FeatureItem =>
+    clipCutFeatureToFaceUtil(f, lx, ly, isSidePlane, tools);
 
-  // 草图轮廓超出本面边界 → 用矩形裁剪保留边界内部分（能掏多少掏多少）
-  const clipCutFeatureToFace = (f: FeatureItem): FeatureItem => {
-    if (isSidePlane) return f; // 侧面叠层已做边界裁剪；侧面工序仍红标跳过
-    let pts: Array<[number, number]> | null = null;
-    if (f.polygon_points && f.polygon_points.length >= 3) {
-      pts = f.polygon_points.map((p) => [p[0], p[1]] as [number, number]);
-    } else if (f.type === 'hole' && f.diameter) {
-      const rr = f.diameter / 2;
-      // 弦高 ≤0.01mm 自适应（旧固定 64 点 → 圆边界锯齿）
-      pts = circlePolygonPoints(f.x, f.y, rr);
-    } else if (f.length && f.width) {
-      pts = rectToPolygonPoints(f.x, f.y, f.length, f.width).map((p) => [p[0], p[1]] as [number, number]);
-    }
-    if (!pts || pts.length < 3) return f;
-    const EPS = 0.01;
-    const outside = pts.some(([x, y]) => x < -EPS || x > lx + EPS || y < -EPS || y > ly + EPS);
-    if (!outside) return f;
-    const clipped = clipPolygonToRect(pts, 0, 0, lx, ly);
-    if (clipped.length < 3) return f;
-    let area2 = 0;
-    for (let i = 0; i < clipped.length; i++) {
-      const a = clipped[i];
-      const b = clipped[(i + 1) % clipped.length];
-      area2 += a[0] * b[1] - b[0] * a[1];
-    }
-    if (Math.abs(area2) / 2 < 0.05) return f;
-    // 刀路用原始完整轮廓（越界部分在外面是空气，可以让刀越出边界清掉边界处尖角残料）；
-    // 3D 实体由 CSG 自动只切到零件内，不会因此切到工件外。
-    // 只在面边界外延伸一个刀半径用于清边界尖角，不再拿整圆越界跑空刀
-    const _ext = getBoundaryClearance(tools);
-    const _padPts = extendClippedPolygon(pts, lx, ly, _ext);
-    const _outPts = _padPts.length >= 3 ? _padPts : pts;
-    const xs = _outPts.map((p) => p[0]);
-    const ys = _outPts.map((p) => p[1]);
-    const minX = Math.min(...xs);
-    const maxX = Math.max(...xs);
-    const minY = Math.min(...ys);
-    const maxY = Math.max(...ys);
-    return {
-      ...f,
-      name: `${f.name}（超边裁剪）`,
-      type: 'pocket',
-      x: round2((minX + maxX) / 2),
-      y: round2((minY + maxY) / 2),
-      length: round2(Math.max(0.5, maxX - minX)),
-      width: round2(Math.max(0.5, maxY - minY)),
-      corner_radius: 0,
-      polygon_points: _outPts.map(([px, py]) => [round2(px), round2(py)]),
-      sketch_clipped: true,
-      notes: `${f.notes || ''}（轮廓超出本面边界：边界外仅延伸 ${_ext.toFixed(1)}mm 用于清角，3D 由 CSG 裁剪）`,
-    };
-  };
-
-  const buildBossFeatureForEntity = (ent: SketchEntity, idxSuffix: string): FeatureItem | null => {
-    if (ent.kind === 'centerline') return null;
-    const fid = `f_sk_boss_${Date.now().toString().slice(-5)}_${idxSuffix}`;
-    const h = Math.max(0.5, extrudeBossHeight);
-    if (ent.kind === 'circle' && ent.diameter) {
-      return {
-        id: fid,
-        name: `圆柱凸台 Ø${round1(ent.diameter)}×高${round1(h)}`,
-        type: 'boss',
-        boss_shape: 'circle',
-        x: round2(ent.cx ?? lx / 2),
-        y: round2(ent.cy ?? ly / 2),
-        diameter: round2(ent.diameter),
-        depth: round2(h),
-        through: false,
-        corner_radius: 0,
-        hole_strategy: 'auto',
-        wall_finish_allowance: 0.15,
-        floor_finish_allowance: 0.1,
-        chamfer: 0,
-        enabled: true,
-        notes: '由 2D 圆草图向上拉伸凸台',
-      };
-    }
-    if ((ent.kind === 'rect' || ent.kind === 'slot') && ent.width && ent.height) {
-      return {
-        id: fid,
-        name: `矩形凸台 ${round1(ent.width)}×${round1(ent.height)}×高${round1(h)}`,
-        type: 'boss',
-        boss_shape: 'rect',
-        x: round2(ent.cx ?? lx / 2),
-        y: round2(ent.cy ?? ly / 2),
-        length: round2(ent.width),
-        width: round2(ent.height),
-        depth: round2(h),
-        through: false,
-        corner_radius: round2(ent.corner_radius ?? 0),
-        hole_strategy: 'auto',
-        wall_finish_allowance: 0.15,
-        floor_finish_allowance: 0.1,
-        chamfer: 0,
-        enabled: true,
-        notes: '由 2D 矩形草图向上拉伸凸台',
-      };
-    }
-    if (ent.kind === 'polygon' && ent.points && ent.points.length >= 3) {
-      const xs = ent.points.map((p) => p[0]);
-      const ys = ent.points.map((p) => p[1]);
-      return {
-        id: fid,
-        name: `异形凸台 高${round1(h)}`,
-        type: 'boss',
-        boss_shape: 'polygon',
-        x: round2((Math.min(...xs) + Math.max(...xs)) / 2),
-        y: round2((Math.min(...ys) + Math.max(...ys)) / 2),
-        length: round2(Math.max(4, Math.max(...xs) - Math.min(...xs))),
-        width: round2(Math.max(4, Math.max(...ys) - Math.min(...ys))),
-        depth: round2(h),
-        through: false,
-        corner_radius: 0,
-        hole_strategy: 'auto',
-        wall_finish_allowance: 0.15,
-        floor_finish_allowance: 0.1,
-        chamfer: 0,
-        polygon_points: ent.points,
-        enabled: true,
-        notes: '由 2D 多边形草图向上拉伸凸台',
-      };
-    }
-    if (ent.kind === 'arc' || ent.kind === 'line') {
-      const loop = findClosedLoopPolygon([ent.id], sketches);
-      const pts = loop?.points ?? (ent.kind === 'arc' ? arcToClosedPolygon(ent, arcExtrudeMode, arcSlotWidth) : null);
-      if (pts && pts.length >= 3) {
-        const xs = pts.map((p) => p[0]);
-        const ys = pts.map((p) => p[1]);
-        const label = loop
-          ? `线弧闭合凸台 高${round1(h)}`
-          : arcExtrudeMode === 'slot'
-            ? `圆弧凸筋 宽${round1(arcSlotWidth)}×高${round1(h)}`
-            : `弓形凸台 高${round1(h)}`;
-        return {
-          id: fid,
-          name: label,
-          type: 'boss',
-          boss_shape: 'polygon',
-          x: round2((Math.min(...xs) + Math.max(...xs)) / 2),
-          y: round2((Math.min(...ys) + Math.max(...ys)) / 2),
-          length: round2(Math.max(4, Math.max(...xs) - Math.min(...xs))),
-          width: round2(Math.max(4, Math.max(...ys) - Math.min(...ys))),
-          depth: round2(h),
-          through: false,
-          corner_radius: 0,
-          hole_strategy: 'auto',
-          wall_finish_allowance: 0.15,
-          floor_finish_allowance: 0.1,
-          chamfer: 0,
-          polygon_points: pts,
-          enabled: true,
-          notes: '由 2D 圆弧/线弧草图向上拉伸凸台',
-        };
-      }
-    }
-    return null;
-  };
+  const buildBossFeatureForEntity = (ent: SketchEntity, idxSuffix: string): FeatureItem | null =>
+    buildBossFeatureForEntityUtil({
+      ent,
+      idxSuffix,
+      lx,
+      ly,
+      sketches,
+      extrudeBossHeight,
+      arcExtrudeMode,
+      arcSlotWidth,
+    });
 
   const handleExtrudeCut = (targetsOverride?: SketchEntity[]) => {
     const targets = targetsOverride ?? selectedExtrudable;
@@ -1468,16 +1193,6 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
 
 
   // 闭合轮廓 → 点列（圆/矩形/多边形；供放样等用）
-  const closedEntityPoints = (ent: SketchEntity): number[][] | null => {
-    if (ent.kind === 'polygon' && ent.points && ent.points.length >= 3) return ent.points.map((q) => [q[0], q[1]]);
-    if (ent.kind === 'rect' && ent.cx != null && ent.cy != null && ent.width && ent.height)
-      return rectToPolygonPoints(ent.cx, ent.cy, ent.width, ent.height);
-    if (ent.kind === 'circle' && ent.cx != null && ent.cy != null && ent.diameter) {
-      return circlePolygonPoints(ent.cx, ent.cy, ent.diameter / 2);
-    }
-    return null;
-  };
-
   // 放样（Loft）：多选 2 个闭合轮廓 → 上下渐变放样实体（凸台向上 / 切除向下）
   const handleLoftSelected = (mode: 'add' | 'cut') => {
     const ents = selectedExtrudable.slice(0, 2);
@@ -2539,394 +2254,55 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
 
   return (
     <div className="absolute inset-0 z-30 flex flex-col bg-[#f2f5fa] select-none">
-      {/* 顶部双排紧凑 CAD 工具栏（浅冷灰配色与 3D 视口自然衔接，告别从浅蹦到黑） */}
-      <div className="bg-[#eef2f7] border-b border-slate-300/80 text-slate-800 shrink-0">
-        {/* 第一排：核心绘图工具 + 撤销/重做 + 完成草图 */}
-        <div className="px-2 py-1 flex items-center justify-between gap-1.5">
-          <div className="flex flex-wrap items-center gap-0.5 min-w-0">
-            <span className="px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-700 text-[11px] font-semibold mr-0.5">
-              2D 草图
-            </span>
-            {sketchPlane && (
-              <span
-                title={`当前草图基准面：${sketchPlane.label}（Z=${sketchPlane.zOffset}mm）`}
-                className="px-1.5 py-0.5 rounded bg-white border border-slate-300 text-slate-700 text-[11px] font-medium mr-0.5 max-w-[160px] truncate"
-              >
-                面：{sketchPlane.label}
-                {sketchPlane.planeWidth && sketchPlane.planeHeight
-                  ? ` · ${sketchPlane.planeWidth}×${sketchPlane.planeHeight} (${hAxis}–${vAxis})`
-                  : ''}
-              </span>
-            )}
-            {(
-              [
-                { id: 'select', label: '选择', icon: MousePointer2 },
-                { id: 'line', label: '直线', icon: Slash },
-                { id: 'arc', label: '圆弧(A)', icon: Spline },
-                { id: 'centerline', label: '中心线', icon: Minus },
-                { id: 'rect', label: '矩形', icon: Square },
-                { id: 'circle', label: '圆', icon: Circle },
-                { id: 'slot', label: '直槽', icon: RectangleHorizontal },
-                { id: 'polygon', label: '多边形', icon: Hexagon },
-                { id: 'reg_poly', label: `正${regPolySides}边形`, icon: Pentagon },
-                { id: 'dimension', label: '尺寸(D)', icon: Ruler },
-              ] as Array<{ id: SketchTool; label: string; icon: React.ComponentType<{ className?: string }> }>
-            ).map((item) => {
-              const Icon = item.icon;
-              const active = tool === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setTool(item.id);
-                    setActiveOp('none');
-                    setDragStart(null);
-                    setPolyPts([]);
-                    setArcDraft(null);
-                    setCornerPickFirstLineId(null);
-                    setDimPick1(null);
-                    setDimPick2(null);
-                  }}
-                  className={`h-6 px-1.5 rounded text-[11px] font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
-                    active
-                      ? 'bg-[#2563eb] text-white shadow-sm'
-                      : 'text-slate-700 hover:bg-white hover:text-slate-900'
-                  }`}
-                >
-                  <Icon className="w-3 h-3" />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-            <select
-              aria-label="草图几何约束"
-              title="先选图元：固定/水平/垂直选1个；其余选2个图元（SolveSpace 联立求解）"
-              className="h-6 px-1.5 rounded bg-white border border-slate-300 text-slate-700 text-[11px]"
-              value=""
-              onChange={(e) => {
-                const v = e.target.value;
-                e.target.value = '';
-                if (v) void applySketchConstraint(v);
-              }}
-            >
-              <option value="">约束…</option>
-              <option value="fix">固定</option>
-              <option value="horizontal">水平</option>
-              <option value="vertical">垂直</option>
-              <option value="parallel">平行</option>
-              <option value="perpendicular">垂直90°</option>
-              <option value="equal_length">等长</option>
-              <option value="concentric">同心</option>
-              <option value="coincident">重合</option>
-              <option value="midpoint">中点重合</option>
-              <option value="tangent">相切</option>
-            </select>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            <div className="flex items-center gap-0.5">
-              <button
-                type="button"
-                disabled={undoStack.length === 0}
-                onClick={handleUndo}
-                title="撤销草图操作 (Ctrl/Cmd+Z)"
-                className="h-6 w-6 rounded bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-35 text-slate-700 flex items-center justify-center"
-              >
-                <Undo2 className="w-3 h-3" />
-              </button>
-              <button
-                type="button"
-                disabled={redoStack.length === 0}
-                onClick={handleRedo}
-                title="重做草图操作 (Ctrl/Cmd+Shift+Z)"
-                className="h-6 w-6 rounded bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-35 text-slate-700 flex items-center justify-center"
-              >
-                <Redo2 className="w-3 h-3" />
-              </button>
-            </div>
-            <label
-              title="勾选后：点击「拉伸为零件本体 / 拉伸切除 / 拉伸凸台」后立即切回 3D 查看实体效果"
-              className="hidden lg:inline-flex items-center gap-1 text-[11px] text-slate-600 cursor-pointer select-none whitespace-nowrap"
-            >
-              <input
-                type="checkbox"
-                checked={autoExitOnExtrude}
-                onChange={(e) => setAutoExitOnExtrude(e.target.checked)}
-                className="accent-emerald-500 rounded"
-              />
-              <span>拉伸后回3D</span>
-            </label>
-            <button
-              type="button"
-              onClick={onExitSketch}
-              className="h-6 px-2.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold inline-flex items-center gap-1 shadow-sm shrink-0 whitespace-nowrap"
-            >
-              <Check className="w-3 h-3" />
-              <span>完成草图 · 回 3D</span>
-            </button>
-          </div>
-        </div>
-
-        {/* 第二排：修改与阵列工具 */}
-        <div className="px-2 py-1 bg-[#f6f8fb] border-t border-slate-200 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
-          <div className="flex flex-wrap items-center gap-1">
-            {(
-              [
-                { id: 'mirror', label: '镜像', icon: FlipHorizontal2, tip: '交互式镜像：先选镜像元素，再在画布点击任意中心线或直线作为对称轴' },
-                { id: 'rect_pattern', label: '矩形阵列', icon: Grid2x2, tip: '按行/列间距生成矩形孔/槽阵列' },
-                { id: 'circular_pattern', label: '圆形阵列', icon: Orbit, tip: '围绕中心做法兰盘圆周均布阵列' },
-                { id: 'offset', label: '偏移', icon: Maximize2, tip: '对选中矩形/圆/多边形或零件外框内外等距偏移' },
-                { id: 'move_rotate', label: '移动/旋转', icon: Move, tip: '精确按数值平移或旋转图元（支持复制）' },
-              ] as Array<{ id: SketchOpMode; label: string; icon: React.ComponentType<{ className?: string }>; tip: string }>
-            ).map((op) => {
-              const Icon = op.icon;
-              const isAct = activeOp === op.id;
-              return (
-                <button
-                  key={op.id}
-                  type="button"
-                  title={op.tip}
-                  onClick={() => openOpPanel(op.id)}
-                  className={`h-6 px-1.5 rounded inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
-                    isAct
-                      ? 'bg-[#2563eb] text-white font-medium'
-                      : 'bg-white border border-slate-200 hover:bg-slate-100 text-slate-700'
-                  }`}
-                >
-                  <Icon className="w-3 h-3" />
-                  <span>{op.label}</span>
-                </button>
-              );
-            })}
-
-            <div className="h-3.5 w-px bg-slate-300 mx-0.5" />
-
-            {/* 草图单角/两线倒圆角 R、倒斜角 C、剪刀修剪 Trim、构造线切换 X、适应画布 */}
-            <div className="inline-flex items-center rounded bg-white border border-slate-200 overflow-hidden">
-              <button
-                type="button"
-                title="草图圆角 (F)：单击矩形/多边形单个顶点，或依次单击两条相交直线生成相切圆弧"
-                onClick={() => {
-                  setTool(tool === 'fillet_2d' ? 'select' : 'fillet_2d');
-                  setActiveOp('none');
-                  setArcDraft(null);
-                  setCornerPickFirstLineId(null);
-                  if (tool !== 'fillet_2d') showToast(`草图圆角 R${sketchFilletSize}：点绿色顶点，或依次点两条直线`);
-                }}
-                className={`h-6 px-1.5 inline-flex items-center gap-1 whitespace-nowrap ${
-                  tool === 'fillet_2d' ? 'bg-emerald-600 text-white font-semibold' : 'text-emerald-700 hover:bg-emerald-50'
-                }`}
-              >
-                <Spline className="w-3 h-3" />
-                <span>草图圆角R</span>
-              </button>
-              <input
-                type="number"
-                min={0.5}
-                max={60}
-                step={0.5}
-                value={sketchFilletSize}
-                onChange={(e) => setSketchFilletSize(Math.max(0.5, Number(e.target.value) || 2))}
-                title="草图单角/两线圆角半径 R (mm)"
-                className="w-9 h-6 bg-slate-50 text-right pr-1 num-mono text-emerald-700 text-[11px] focus:outline-none border-l border-slate-200"
-              />
-            </div>
-
-            <div className="inline-flex items-center rounded bg-white border border-slate-200 overflow-hidden">
-              <button
-                type="button"
-                title="草图倒斜角：单击矩形/多边形单个顶点，或依次单击两条相交直线生成 45° 斜角"
-                onClick={() => {
-                  setTool(tool === 'chamfer_2d' ? 'select' : 'chamfer_2d');
-                  setActiveOp('none');
-                  setArcDraft(null);
-                  setCornerPickFirstLineId(null);
-                  if (tool !== 'chamfer_2d') showToast(`草图倒斜角 C${sketchChamferSize}：点绿色顶点，或依次点两条直线`);
-                }}
-                className={`h-6 px-1.5 inline-flex items-center gap-1 whitespace-nowrap ${
-                  tool === 'chamfer_2d' ? 'bg-amber-600 text-white font-semibold' : 'text-amber-700 hover:bg-amber-50'
-                }`}
-              >
-                <span>倒斜角C</span>
-              </button>
-              <input
-                type="number"
-                min={0.5}
-                max={40}
-                step={0.5}
-                value={sketchChamferSize}
-                onChange={(e) => setSketchChamferSize(Math.max(0.5, Number(e.target.value) || 1))}
-                title="草图倒斜角距离 C (mm)"
-                className="w-8 h-6 bg-slate-50 text-right pr-1 num-mono text-slate-900 text-[11px] focus:outline-none border-l border-slate-200"
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setTool(tool === 'trim' ? 'select' : 'trim');
-                setActiveOp('none');
-                setArcDraft(null);
-                setCornerPickFirstLineId(null);
-                if (tool !== 'trim') showToast('剪刀修剪 (T)：单击直线多余线段按交点剪断');
-              }}
-              title="剪刀修剪 (T)：单击相交线段的多余部分将其剪除"
-              className={`h-6 px-1.5 rounded inline-flex items-center gap-1 whitespace-nowrap ${
-                tool === 'trim' ? 'bg-rose-600 text-white font-semibold' : 'bg-white border border-rose-200 hover:bg-rose-50 text-rose-700'
-              }`}
-            >
-              <Scissors className="w-3 h-3" />
-              <span>修剪</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={selectedIds.length === 0}
-              onClick={() => {
-                if (selectedIds.length === 0) return;
-                const picked = sketches.filter((s) => selectedIds.includes(s.id));
-                const allConst = picked.every((s) => Boolean(s.construction));
-                commitSketches(sketches.map((s) => (selectedIds.includes(s.id) ? { ...s, construction: !allConst } : s)));
-                showToast(!allConst ? '已切换为构造辅助线（虚线，不参与拉伸）' : '已恢复为实线轮廓');
-              }}
-              title="构造线切换 (X)：选中图元后在「实线轮廓 ↔ 虚线构造辅助线」间切换"
-              className="h-6 px-1.5 rounded bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-35 text-slate-700 inline-flex items-center gap-1 whitespace-nowrap"
-            >
-              <span>构造线(X)</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={addCrossCenterlines}
-              title="在零件正中心一键添加水平+竖直十字中心线"
-              className="h-6 px-1.5 rounded bg-white border border-slate-200 hover:bg-amber-50 text-amber-700 inline-flex items-center gap-1 whitespace-nowrap"
-            >
-              <Crosshair className="w-3 h-3" />
-              <span>+十字线</span>
-            </button>
-
-            <div className="h-3.5 w-px bg-slate-300 mx-0.5" />
-            <input
-              ref={dxfFileRef}
-              type="file"
-              accept=".dxf"
-              className="hidden"
-              onChange={async (e) => {
-                const file = e.target.files?.[0];
-                e.target.value = '';
-                if (!file) return;
-                try {
-                  const res = await importSketchDxf(file);
-                  const added = res.entities || [];
-                  if (added.length === 0) {
-                    showToast('DXF 文件里未解析到支持的图元（LINE/CIRCLE/ARC/LWPOLYLINE）');
-                    return;
-                  }
-                  commitSketches([...sketches, ...added]);
-                  showToast(`已导入 ${added.length} 个 DXF 图元`);
-                } catch (err) {
-                  showToast(err instanceof Error ? err.message : '导入 DXF 失败');
-                }
-              }}
-            />
-            <button
-              type="button"
-              onClick={() => dxfFileRef.current?.click()}
-              title="从本地导入标准 .dxf 图纸（基于 ezdxf）"
-              className="h-6 px-1.5 rounded bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 inline-flex items-center gap-1 whitespace-nowrap"
-            >
-              <Upload className="w-3 h-3 text-slate-500" />
-              <span>导入DXF</span>
-            </button>
-            <button
-              type="button"
-              disabled={sketches.length === 0}
-              onClick={async () => {
-                try {
-                  const blob = await exportSketchDxf({ ...part, sketch_entities: sketches });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = `${part.id || 'aicnc'}_sketch.dxf`;
-                  a.click();
-                  URL.revokeObjectURL(url);
-                  showToast(`已导出 ${sketches.length} 个草图图元为 .dxf`);
-                } catch (err) {
-                  showToast(err instanceof Error ? err.message : '导出 DXF 失败');
-                }
-              }}
-              title="将当前 2D 草图导出为标准 R2010 .dxf 文件（可用 CAD / 激光切割软件打开）"
-              className="h-6 px-1.5 rounded bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-35 text-slate-700 inline-flex items-center gap-1 whitespace-nowrap"
-            >
-              <Download className="w-3 h-3 text-slate-500" />
-              <span>导出DXF</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setMultiSelectMode((v) => !v)}
-              title="开启后连续点击多个草图图元即可批量镜像、阵列或一次拉伸切除"
-              className={`h-6 px-1.5 rounded inline-flex items-center gap-1 whitespace-nowrap ${
-                multiSelectMode ? 'bg-[#2563eb] text-white' : 'bg-white border border-slate-200 hover:bg-slate-100 text-slate-700'
-              }`}
-            >
-              {multiSelectMode ? <CheckSquare className="w-3 h-3" /> : <MousePointerClick className="w-3 h-3" />}
-              <span>{multiSelectMode ? '多选中' : '多选'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={fitViewToPart}
-              title="适应画布居中显示（支持触控板两指平移、双指捏合缩放、按住空格+左键拖动平移）"
-              className="h-6 px-1.5 rounded bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 inline-flex items-center gap-1 whitespace-nowrap"
-            >
-              <LocateFixed className="w-3 h-3" />
-              <span>居中</span>
-            </button>
-
-            <select
-              value={snapStep}
-              onChange={(e) => setSnapStep(Number(e.target.value))}
-              title="网格捕捉步距"
-              className="h-6 px-1 rounded bg-white border border-slate-200 text-[11px] text-slate-700"
-            >
-              <option value={0.5}>捕捉 0.5mm</option>
-              <option value={1}>捕捉 1mm</option>
-              <option value={5}>捕捉 5mm</option>
-            </select>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <label className="inline-flex items-center gap-1 text-slate-700 bg-white border border-slate-200 rounded px-1.5 h-6">
-              <span>外倒圆R</span>
-              <input
-                type="number"
-                min={0}
-                max={Math.min(lx, ly) * 0.25}
-                step={0.5}
-                value={part.edge_fillet ?? 0}
-                onChange={(e) =>
-                  onChangePart({ ...part, edge_fillet: Math.max(0, Number(e.target.value) || 0), corner_fillets: {} })
-                }
-                className="w-9 bg-transparent text-right num-mono text-slate-900 focus:outline-none"
-              />
-            </label>
-            <label className="inline-flex items-center gap-1 text-slate-700 bg-white border border-slate-200 rounded px-1.5 h-6">
-              <span>外倒斜角C</span>
-              <input
-                type="number"
-                min={0}
-                max={3.5}
-                step={0.2}
-                value={part.edge_chamfer ?? 0}
-                onChange={(e) => handleChangeEdgeChamfer(Number(e.target.value) || 0)}
-                className="w-9 bg-transparent text-right num-mono text-slate-900 focus:outline-none"
-              />
-            </label>
-          </div>
-        </div>
-      </div>
+      <SketchToolbar
+        part={part}
+        sketches={sketches}
+        sketchPlane={sketchPlane}
+        hAxis={hAxis}
+        vAxis={vAxis}
+        lx={lx}
+        ly={ly}
+        tool={tool}
+        setTool={setTool}
+        activeOp={activeOp}
+        setActiveOp={setActiveOp}
+        regPolySides={regPolySides}
+        selectedIds={selectedIds}
+        undoCount={undoStack.length}
+        redoCount={redoStack.length}
+        autoExitOnExtrude={autoExitOnExtrude}
+        setAutoExitOnExtrude={setAutoExitOnExtrude}
+        sketchFilletSize={sketchFilletSize}
+        setSketchFilletSize={setSketchFilletSize}
+        sketchChamferSize={sketchChamferSize}
+        setSketchChamferSize={setSketchChamferSize}
+        multiSelectMode={multiSelectMode}
+        setMultiSelectMode={setMultiSelectMode}
+        snapStep={snapStep}
+        setSnapStep={setSnapStep}
+        dxfFileRef={dxfFileRef}
+        onResetDrawDrafts={() => {
+          setDragStart(null);
+          setPolyPts([]);
+          setArcDraft(null);
+          setCornerPickFirstLineId(null);
+          setDimPick1(null);
+          setDimPick2(null);
+        }}
+        onApplyConstraint={(kind) => {
+          void applySketchConstraint(kind);
+        }}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        onExitSketch={onExitSketch}
+        onOpenOpPanel={openOpPanel}
+        onCommitSketches={commitSketches}
+        onAddCrossCenterlines={addCrossCenterlines}
+        onFitView={fitViewToPart}
+        onChangePart={onChangePart}
+        onChangeEdgeChamfer={handleChangeEdgeChamfer}
+        showToast={showToast}
+      />
 
       {/* 主体：无限缩放 CAD 矢量画板 + 悬浮参数/操作面板 */}
       <div className="relative flex-1 min-h-0 overflow-hidden">
@@ -3873,57 +3249,22 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
           </g>
         </svg>
 
-        {/* 尺寸数值内联编辑浮窗（修改后实时同步草图 + 3D 模型 + CAM 刀路） */}
         {editingDimId && (() => {
           const curDim = dimensions.find((d) => d.id === editingDimId);
           const curVis = curDim ? computeDimensionVisual(curDim, part, sketches, strokeUnit) : null;
           if (!curDim || !curVis) return null;
           return (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleApplyDimensionEdit(curDim.id, editingDimDraft);
+            <SketchDimEditPopover
+              title={curVis.title}
+              draft={editingDimDraft}
+              setDraft={setEditingDimDraft}
+              onSubmit={() => handleApplyDimensionEdit(curDim.id, editingDimDraft)}
+              onDelete={() => {
+                setDimensions((prev) => prev.filter((d) => d.id !== curDim.id));
+                setEditingDimId(null);
               }}
-              className="absolute top-12 left-1/2 -translate-x-1/2 z-40 w-max max-w-[calc(100%-24px)] flex items-center gap-2 px-3 py-2 rounded-lg bg-[#181b20] text-white border border-blue-500/60 shadow-2xl text-xs"
-            >
-              <Ruler className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-              <span className="text-[11px] text-slate-300 max-w-[180px] min-w-0 truncate">{curVis.title}</span>
-              <input
-                type="number"
-                step="0.1"
-                min="0.5"
-                autoFocus
-                value={editingDimDraft}
-                onChange={(e) => setEditingDimDraft(e.target.value)}
-                onFocus={(e) => e.target.select()}
-                className="w-24 shrink-0 h-7 px-2 rounded bg-white text-slate-900 num-mono font-semibold text-xs focus:outline-none focus:ring-2 focus:ring-blue-400"
-              />
-              <span className="text-[11px] text-slate-400 shrink-0 whitespace-nowrap">mm</span>
-              <button
-                type="submit"
-                className="h-7 px-2.5 shrink-0 whitespace-nowrap rounded bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-[11px] font-medium"
-              >
-                确定同步
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDimensions((prev) => prev.filter((d) => d.id !== curDim.id));
-                  setEditingDimId(null);
-                }}
-                className="h-7 px-2 shrink-0 whitespace-nowrap rounded bg-red-500/20 hover:bg-red-500/35 text-red-200 text-[11px]"
-                title="移除这条尺寸标注"
-              >
-                删标注
-              </button>
-              <button
-                type="button"
-                onClick={() => setEditingDimId(null)}
-                className="h-7 px-2 shrink-0 whitespace-nowrap rounded hover:bg-slate-700 text-slate-300 text-[11px]"
-              >
-                取消
-              </button>
-            </form>
+              onCancel={() => setEditingDimId(null)}
+            />
           );
         })()}
 
@@ -3985,667 +3326,91 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
           </div>
         )}
 
-        {/* 右上角：交互式 CAD 修改操作面板（镜像 / 矩形阵列 / 圆形阵列 / 偏移 / 移动旋转） */}
-        {activeOp !== 'none' && (
-          <div className="absolute top-2.5 right-2.5 w-68 max-w-[272px] bg-white/98 backdrop-blur border border-cyan-400/70 rounded-md shadow-2xl p-2.5 space-y-2 text-xs">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
-              <span className="font-semibold text-slate-900 text-[11.5px]">
-                {activeOp === 'mirror'
-                  ? '镜像对称（预览绿色虚线）'
-                  : activeOp === 'rect_pattern'
-                    ? '矩形阵列'
-                    : activeOp === 'circular_pattern'
-                      ? '圆形/法兰均布阵列'
-                      : activeOp === 'offset'
-                        ? '等距偏移'
-                        : '移动 / 旋转图元'}
-              </span>
-              <button
-                type="button"
-                onClick={() => setActiveOp('none')}
-                className="text-[11px] text-slate-400 hover:text-slate-700"
-              >
-                关闭
-              </button>
-            </div>
+        <SketchOpPanel
+          activeOp={activeOp}
+          setActiveOp={setActiveOp}
+          lx={lx}
+          ly={ly}
+          sketches={sketches}
+          selectedEntities={selectedEntities}
+          mirrorPickStage={mirrorPickStage}
+          setMirrorPickStage={setMirrorPickStage}
+          mirrorSourceIds={mirrorSourceIds}
+          mirrorAxisId={mirrorAxisId}
+          setMirrorAxisId={setMirrorAxisId}
+          resolvedMirrorAxis={resolvedMirrorAxis}
+          opPreviewEntities={opPreviewEntities}
+          rectPatOpts={rectPatOpts}
+          setRectPatOpts={setRectPatOpts}
+          circPatOpts={circPatOpts}
+          setCircPatOpts={setCircPatOpts}
+          offsetDist={offsetDist}
+          setOffsetDist={setOffsetDist}
+          moveRotOpts={moveRotOpts}
+          setMoveRotOpts={setMoveRotOpts}
+          onConfirm={handleConfirmActiveOp}
+        />
 
-            {activeOp === 'mirror' && (
-              <div className="space-y-2">
-                <div className="grid grid-cols-2 gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setMirrorPickStage('elements')}
-                    className={`h-7 px-1.5 rounded text-[11px] font-medium border ${
-                      mirrorPickStage === 'elements'
-                        ? 'bg-blue-600 border-blue-600 text-white'
-                        : 'bg-slate-50 border-slate-200 text-slate-700'
-                    }`}
-                  >
-                    1. 选元素 ({mirrorSourceIds.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMirrorPickStage('axis')}
-                    className={`h-7 px-1.5 rounded text-[11px] font-medium border ${
-                      mirrorPickStage === 'axis'
-                        ? 'bg-amber-600 border-amber-600 text-white'
-                        : 'bg-slate-50 border-slate-200 text-slate-700'
-                    }`}
-                  >
-                    2. 选中心线/轴
-                  </button>
-                </div>
-                <p className="text-[11px] text-slate-500 leading-snug">
-                  {mirrorPickStage === 'elements'
-                    ? '在画布上点击要镜像的图元（圆/矩形/槽/直线），可多选。'
-                    : '在画布上直接点击任意中心线或直线作为对称轴，或点下方预设轴：'}
-                </p>
-                <div className="flex flex-wrap gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setMirrorAxisId('axis_v_center')}
-                    className={`px-2 py-0.5 rounded text-[11px] border ${
-                      mirrorAxisId === 'axis_v_center' ? 'bg-amber-50 border-amber-400 text-amber-800 font-medium' : 'border-slate-200 text-slate-600'
-                    }`}
-                  >
-                    竖直中轴 (X={round1(lx / 2)})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMirrorAxisId('axis_h_center')}
-                    className={`px-2 py-0.5 rounded text-[11px] border ${
-                      mirrorAxisId === 'axis_h_center' ? 'bg-amber-50 border-amber-400 text-amber-800 font-medium' : 'border-slate-200 text-slate-600'
-                    }`}
-                  >
-                    水平中轴 (Y={round1(ly / 2)})
-                  </button>
-                  {sketches
-                    .filter((s) => s.kind === 'centerline' || s.kind === 'line')
-                    .map((cl) => (
-                      <button
-                        key={cl.id}
-                        type="button"
-                        onClick={() => setMirrorAxisId(cl.id)}
-                        className={`px-2 py-0.5 rounded text-[11px] border truncate max-w-[120px] ${
-                          mirrorAxisId === cl.id ? 'bg-amber-50 border-amber-400 text-amber-800 font-medium' : 'border-slate-200 text-slate-600'
-                        }`}
-                      >
-                        {cl.label || cl.id}
-                      </button>
-                    ))}
-                </div>
-                <div className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2 py-1">
-                  当前轴：{resolvedMirrorAxis.label} · 预览 {opPreviewEntities.length} 个镜像件
-                </div>
-              </div>
-            )}
-
-            {activeOp === 'rect_pattern' && (
-              <div className="space-y-1.5">
-                {selectedEntities.length === 0 && (
-                  <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1">
-                    请先在画布点击要阵列的图元（圆/矩形/槽）。
-                  </p>
-                )}
-                <div className="grid grid-cols-2 gap-1.5">
-                  <label>
-                    <span className="text-[11px] text-slate-500">X 方向数量</span>
-                    <input type="number" min={1} max={12} value={rectPatOpts.nx} onChange={(e) => setRectPatOpts({ ...rectPatOpts, nx: Math.max(1, Number(e.target.value) || 1) })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                  </label>
-                  <label>
-                    <span className="text-[11px] text-slate-500">Y 方向数量</span>
-                    <input type="number" min={1} max={12} value={rectPatOpts.ny} onChange={(e) => setRectPatOpts({ ...rectPatOpts, ny: Math.max(1, Number(e.target.value) || 1) })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                  </label>
-                  <label>
-                    <span className="text-[11px] text-slate-500">X 间距 (mm)</span>
-                    <input type="number" step={1} value={rectPatOpts.dx} onChange={(e) => setRectPatOpts({ ...rectPatOpts, dx: Number(e.target.value) || 0 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                  </label>
-                  <label>
-                    <span className="text-[11px] text-slate-500">Y 间距 (mm)</span>
-                    <input type="number" step={1} value={rectPatOpts.dy} onChange={(e) => setRectPatOpts({ ...rectPatOpts, dy: Number(e.target.value) || 0 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                  </label>
-                </div>
-                <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
-                  <input type="checkbox" checked={rectPatOpts.symmetric} onChange={(e) => setRectPatOpts({ ...rectPatOpts, symmetric: e.target.checked })} />
-                  <span>以原图元为中心双向对称阵列</span>
-                </label>
-              </div>
-            )}
-
-            {activeOp === 'circular_pattern' && (
-              <div className="space-y-1.5">
-                {selectedEntities.length === 0 && (
-                  <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1">
-                    请先点击一个偏心图元（例如圆）作为法兰首孔。
-                  </p>
-                )}
-                <div className="grid grid-cols-2 gap-1.5">
-                  <label>
-                    <span className="text-[11px] text-slate-500">圆周数量</span>
-                    <input type="number" min={2} max={24} value={circPatOpts.count} onChange={(e) => setCircPatOpts({ ...circPatOpts, count: Math.max(2, Number(e.target.value) || 2) })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                  </label>
-                  <label>
-                    <span className="text-[11px] text-slate-500">总角度 (°)</span>
-                    <input type="number" min={15} max={360} step={15} value={circPatOpts.totalAngleDeg} onChange={(e) => setCircPatOpts({ ...circPatOpts, totalAngleDeg: Number(e.target.value) || 360 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                  </label>
-                  <label>
-                    <span className="text-[11px] text-slate-500">旋转中心 X</span>
-                    <input type="number" step={0.5} value={circPatOpts.cx} onChange={(e) => setCircPatOpts({ ...circPatOpts, cx: Number(e.target.value) || 0 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                  </label>
-                  <label>
-                    <span className="text-[11px] text-slate-500">旋转中心 Y</span>
-                    <input type="number" step={0.5} value={circPatOpts.cy} onChange={(e) => setCircPatOpts({ ...circPatOpts, cy: Number(e.target.value) || 0 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                  </label>
-                </div>
-              </div>
-            )}
-
-            {activeOp === 'offset' && (
-              <div className="space-y-1.5">
-                <div className="text-[11px] text-slate-500">
-                  {selectedEntities.length > 0
-                    ? `对已选 ${selectedEntities.length} 个图元做等距偏移（负值内缩 / 正值外扩）`
-                    : '未选图元时将直接对零件外框做等距偏移（快速画内型腔草图）'}
-                </div>
-                <label className="block">
-                  <span className="text-[11px] text-slate-500">偏移距离 (mm)</span>
-                  <input type="number" step={1} value={offsetDist} onChange={(e) => setOffsetDist(Number(e.target.value) || 0)} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                </label>
-              </div>
-            )}
-
-            {activeOp === 'move_rotate' && (
-              <div className="space-y-1.5">
-                <div className="grid grid-cols-3 gap-1">
-                  <label>
-                    <span className="text-[11px] text-slate-500">ΔX</span>
-                    <input type="number" step={1} value={moveRotOpts.dx} onChange={(e) => setMoveRotOpts({ ...moveRotOpts, dx: Number(e.target.value) || 0 })} className="w-full h-7 px-1 rounded border border-slate-300 num-mono text-[11px]" />
-                  </label>
-                  <label>
-                    <span className="text-[11px] text-slate-500">ΔY</span>
-                    <input type="number" step={1} value={moveRotOpts.dy} onChange={(e) => setMoveRotOpts({ ...moveRotOpts, dy: Number(e.target.value) || 0 })} className="w-full h-7 px-1 rounded border border-slate-300 num-mono text-[11px]" />
-                  </label>
-                  <label>
-                    <span className="text-[11px] text-slate-500">旋转 °</span>
-                    <input type="number" step={15} value={moveRotOpts.angleDeg} onChange={(e) => setMoveRotOpts({ ...moveRotOpts, angleDeg: Number(e.target.value) || 0 })} className="w-full h-7 px-1 rounded border border-slate-300 num-mono text-[11px]" />
-                  </label>
-                </div>
-                <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
-                  <input type="checkbox" checked={moveRotOpts.copy} onChange={(e) => setMoveRotOpts({ ...moveRotOpts, copy: e.target.checked })} />
-                  <span>保留原图元（复制移动/旋转）</span>
-                </label>
-              </div>
-            )}
-
-            <div className="flex items-center gap-1.5 pt-1">
-              <button
-                type="button"
-                disabled={opPreviewEntities.length === 0}
-                onClick={handleConfirmActiveOp}
-                className="flex-1 h-7 rounded bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-300 text-white text-[11px] font-semibold"
-              >
-                确认生成 ({opPreviewEntities.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveOp('none')}
-                className="h-7 px-2.5 rounded border border-slate-300 text-slate-600 hover:bg-slate-100 text-[11px]"
-              >
-                取消
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* 右上角：多选批量操作 & 批量拉伸切除/凸台面板 */}
         {activeOp === 'none' && selectedIds.length > 1 && (
-          <div className="absolute top-2.5 right-2.5 w-64 bg-white/95 backdrop-blur border border-slate-300 rounded-md shadow-xl p-2.5 space-y-2 text-xs">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
-              <span className="font-semibold text-slate-900 text-[11.5px]">
-                已多选 {selectedIds.length} 个草图图元
-              </span>
-              <button
-                type="button"
-                onClick={deleteSelected}
-                title="批量删除选中图元"
-                className="p-1 rounded text-slate-400 hover:text-red-600 hover:bg-red-50"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <div className="flex flex-wrap gap-1">
-              <button type="button" onClick={() => openOpPanel('mirror')} className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-medium">
-                批量镜像
-              </button>
-              <button type="button" onClick={() => openOpPanel('rect_pattern')} className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-medium">
-                矩形阵列
-              </button>
-              <button type="button" onClick={() => openOpPanel('circular_pattern')} className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-medium">
-                圆形阵列
-              </button>
-            </div>
-            {selectedExtrudable.length > 0 && (
-              <div className="pt-1.5 border-t border-slate-200 space-y-2">
-                <div className="grid grid-cols-2 gap-1.5">
-                  <label>
-                    <span className="text-[11px] text-slate-500">批量切深 (mm)</span>
-                    <input type="number" step={0.5} min={0.5} max={part.thickness_z} value={extrudeDepth} onChange={(e) => setExtrudeDepth(Number(e.target.value) || 5)} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                  </label>
-                  {!isSidePlane && (
-                  <label>
-                    <span className="text-[11px] text-slate-500">凸台高 (mm)</span>
-                    <input type="number" step={0.5} min={0.5} value={extrudeBossHeight} onChange={(e) => setExtrudeBossHeight(Number(e.target.value) || 4)} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                  </label>
-                  )}
-                </div>
-                <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
-                  <input type="checkbox" checked={extrudeThrough} onChange={(e) => setExtrudeThrough(e.target.checked)} />
-                  <span>全部打穿为通孔（深 {part.thickness_z}mm）</span>
-                </label>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => handleExtrudeCut()}
-                    className="h-7 rounded bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-[11px] font-medium inline-flex items-center justify-center gap-1"
-                  >
-                    <ArrowDownToLine className="w-3 h-3" />
-                    <span>批量拉伸切除 ({selectedExtrudable.length})</span>
-                  </button>
-                  {!isSidePlane && (
-                  <button
-                    type="button"
-                    onClick={() => handleExtrudeBoss()}
-                    className="h-7 rounded bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-medium inline-flex items-center justify-center gap-1"
-                  >
-                    <ArrowUpFromLine className="w-3 h-3" />
-                    <span>批量凸台</span>
-                  </button>
-                  )}
-                </div>
-              </div>
-            )}
-            {selectedExtrudable.length === 2 && (
-              <div className="pt-1.5 border-t border-slate-200 space-y-1">
-                <div className="text-[11px] font-semibold text-slate-700">放样（Loft）· 两个闭合轮廓渐变</div>
-                <div className="flex items-center gap-1 text-[11px] text-slate-600">
-                  <span>放样高度</span>
-                  <input
-                    type="number"
-                    step={0.5}
-                    min={1}
-                    value={loftHeight}
-                    onChange={(e) => setLoftHeight(Number(e.target.value) || 10)}
-                    className="w-16 h-6 px-1.5 rounded border border-slate-300 num-mono text-[11px]"
-                  />
-                  <span>mm（凸台向上 / 切除向下）</span>
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => handleLoftSelected('cut')}
-                    className="h-7 rounded bg-[#0f766e] hover:bg-[#115e59] text-white text-[11px] font-medium"
-                  >
-                    放样切除
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleLoftSelected('add')}
-                    className="h-7 rounded bg-[#b45309] hover:bg-[#92400e] text-white text-[11px] font-medium"
-                  >
-                    放样凸台
-                  </button>
-                </div>
-                <div className="text-[11px] text-slate-400">先选的轮廓在 z=0，后选的在上/下方 h 处</div>
-              </div>
-            )}
-          </div>
+          <SketchMultiSelectPanel
+            selectedCount={selectedIds.length}
+            selectedExtrudableCount={selectedExtrudable.length}
+            thicknessZ={part.thickness_z}
+            isSidePlane={isSidePlane}
+            extrudeDepth={extrudeDepth}
+            setExtrudeDepth={setExtrudeDepth}
+            extrudeBossHeight={extrudeBossHeight}
+            setExtrudeBossHeight={setExtrudeBossHeight}
+            extrudeThrough={extrudeThrough}
+            setExtrudeThrough={setExtrudeThrough}
+            loftHeight={loftHeight}
+            setLoftHeight={setLoftHeight}
+            onDeleteSelected={deleteSelected}
+            onOpenOpPanel={openOpPanel}
+            onExtrudeCut={handleExtrudeCut}
+            onExtrudeBoss={handleExtrudeBoss}
+            onLoftSelected={handleLoftSelected}
+          />
         )}
 
-        {/* 右上角：单选图元精确尺寸编辑 + 一键拉伸切除 / 拉伸凸台面板 */}
         {activeOp === 'none' && selectedIds.length === 1 && selectedEntity && (
-          <div className="absolute top-2.5 right-2.5 w-64 bg-white/95 backdrop-blur border border-slate-300 rounded-md shadow-xl p-2.5 space-y-2 text-xs">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
-              <span className="font-semibold text-slate-900 text-[11.5px]">
-                {selectedEntity.kind === 'centerline'
-                  ? '中心线（构造线）'
-                  : selectedEntity.kind === 'line'
-                    ? '草图直线'
-                    : selectedEntity.kind === 'circle'
-                      ? '草图圆'
-                      : selectedEntity.kind === 'rect'
-                        ? '草图矩形'
-                        : selectedEntity.kind === 'slot'
-                          ? '草图直槽口'
-                          : '草图多边形'}
-              </span>
-              <button
-                type="button"
-                onClick={deleteSelected}
-                title="删除此草图图元"
-                className="p-1 rounded text-slate-400 hover:text-red-600 hover:bg-red-50"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {(selectedEntity.kind === 'line' || selectedEntity.kind === 'centerline') && (
-              <div className="space-y-1.5">
-                <div className="grid grid-cols-2 gap-1.5">
-                  <label>
-                    <span className="text-[11px] text-slate-500">起点 X1</span>
-                    <input type="number" step={0.5} value={selectedEntity.x1 ?? 0} onChange={(e) => patchSelected({ x1: Number(e.target.value) || 0 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                  </label>
-                  <label>
-                    <span className="text-[11px] text-slate-500">起点 Y1</span>
-                    <input type="number" step={0.5} value={selectedEntity.y1 ?? 0} onChange={(e) => patchSelected({ y1: Number(e.target.value) || 0 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                  </label>
-                  <label>
-                    <span className="text-[11px] text-slate-500">终点 X2</span>
-                    <input type="number" step={0.5} value={selectedEntity.x2 ?? 0} onChange={(e) => patchSelected({ x2: Number(e.target.value) || 0 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                  </label>
-                  <label>
-                    <span className="text-[11px] text-slate-500">终点 Y2</span>
-                    <input type="number" step={0.5} value={selectedEntity.y2 ?? 0} onChange={(e) => patchSelected({ y2: Number(e.target.value) || 0 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                  </label>
-                </div>
-                <div className="flex items-center justify-between text-[11px] text-slate-600 bg-slate-50 rounded px-2 py-1">
-                  <span className="num-mono">
-                    长度：{round2(Math.hypot((selectedEntity.x2 ?? 0) - (selectedEntity.x1 ?? 0), (selectedEntity.y2 ?? 0) - (selectedEntity.y1 ?? 0)))} mm
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleToggleConstruction(selectedEntity)}
-                    className="text-blue-600 hover:underline font-medium"
-                  >
-                    {selectedEntity.kind === 'centerline' ? '转为实线' : '转为中心线'}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {selectedEntity.kind === 'circle' && (
-              <div className="grid grid-cols-3 gap-1.5">
-                <label>
-                  <span className="text-[11px] text-slate-500">中心 X</span>
-                  <input type="number" step={0.5} value={selectedEntity.cx ?? 0} onChange={(e) => patchSelected({ cx: Number(e.target.value) || 0 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                </label>
-                <label>
-                  <span className="text-[11px] text-slate-500">中心 Y</span>
-                  <input type="number" step={0.5} value={selectedEntity.cy ?? 0} onChange={(e) => patchSelected({ cy: Number(e.target.value) || 0 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                </label>
-                <label>
-                  <span className="text-[11px] text-slate-500">直径 Ø</span>
-                  <input type="number" step={0.5} min={1} value={selectedEntity.diameter ?? 10} onChange={(e) => patchSelected({ diameter: Math.max(1, Number(e.target.value) || 1) })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                </label>
-              </div>
-            )}
-
-            {(selectedEntity.kind === 'rect' || selectedEntity.kind === 'slot') && (
-              <div className="grid grid-cols-2 gap-1.5">
-                <label>
-                  <span className="text-[11px] text-slate-500">中心 X</span>
-                  <input type="number" step={0.5} value={selectedEntity.cx ?? 0} onChange={(e) => patchSelected({ cx: Number(e.target.value) || 0 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                </label>
-                <label>
-                  <span className="text-[11px] text-slate-500">中心 Y</span>
-                  <input type="number" step={0.5} value={selectedEntity.cy ?? 0} onChange={(e) => patchSelected({ cy: Number(e.target.value) || 0 })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                </label>
-                <label>
-                  <span className="text-[11px] text-slate-500">宽 W (mm)</span>
-                  <input type="number" step={0.5} min={2} value={selectedEntity.width ?? 20} onChange={(e) => patchSelected({ width: Math.max(2, Number(e.target.value) || 2) })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                </label>
-                <label>
-                  <span className="text-[11px] text-slate-500">高 H (mm)</span>
-                  <input type="number" step={0.5} min={2} value={selectedEntity.height ?? 16} onChange={(e) => patchSelected({ height: Math.max(2, Number(e.target.value) || 2) })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                </label>
-                {selectedEntity.kind === 'rect' && (
-                  <label className="col-span-2">
-                    <span className="text-[11px] text-slate-500">内圆角 R (mm)</span>
-                    <input type="number" step={0.5} min={0} value={selectedEntity.corner_radius ?? 0} onChange={(e) => patchSelected({ corner_radius: Math.max(0, Number(e.target.value) || 0) })} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                  </label>
-                )}
-              </div>
-            )}
-
-            {dfmRTooSmall && (
-              <div className="rounded bg-amber-50 border border-amber-200 p-1.5 text-[11px] text-amber-900 space-y-1">
-                <div className="flex items-start gap-1">
-                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-                  <span>
-                    内圆角 R{selectedEntity.corner_radius} 小于刀库最小钢用刀半径 R{minSteelToolRadius}，无法清角。
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => patchSelected({ corner_radius: minSteelToolRadius + 0.5 })}
-                  className="px-2 py-0.5 rounded bg-amber-600 text-white text-[11px] font-medium"
-                >
-                  一键改为 R{minSteelToolRadius + 0.5}
-                </button>
-              </div>
-            )}
-
-            {/* 快捷镜像 / 阵列 / 偏移入口 */}
-            {selectedEntity.kind !== 'centerline' && selectedEntity.kind !== 'line' && (
-              <div className="grid grid-cols-4 gap-1">
-                <button type="button" onClick={() => openOpPanel('mirror')} className="h-6 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-medium text-slate-700">镜像</button>
-                <button type="button" onClick={() => openOpPanel('rect_pattern')} className="h-6 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-medium text-slate-700">矩阵</button>
-                <button type="button" onClick={() => openOpPanel('circular_pattern')} className="h-6 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-medium text-slate-700">圆阵</button>
-                <button type="button" onClick={() => openOpPanel('offset')} className="h-6 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-medium text-slate-700">偏移</button>
-              </div>
-            )}
-
-            {(selectedEntity.kind === 'line' || selectedEntity.kind === 'arc' || selectedEntity.kind === 'centerline') && (
-              <div className="pt-1.5 border-t border-slate-200 space-y-1">
-                <div className="text-[11px] font-semibold text-slate-700">沿路径扫掠圆管（Sweep）</div>
-                <div className="flex items-center gap-1 text-[11px] text-slate-600">
-                  <span>管径 Ø</span>
-                  <input
-                    type="number"
-                    step={0.5}
-                    min={0.5}
-                    max={60}
-                    value={sweepDiameter}
-                    onChange={(e) => setSweepDiameter(Number(e.target.value) || 8)}
-                    className="w-16 h-6 px-1.5 rounded border border-slate-300 num-mono text-[11px]"
-                  />
-                  <span>mm · 沿所选直线/圆弧路径扫一圈</span>
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => handleSweepSelected(selectedEntity, 'cut')}
-                    className="h-7 rounded bg-[#0f766e] hover:bg-[#115e59] text-white text-[11px] font-medium"
-                  >
-                    扫掠切除
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSweepSelected(selectedEntity, 'add')}
-                    className="h-7 rounded bg-[#b45309] hover:bg-[#92400e] text-white text-[11px] font-medium"
-                  >
-                    扫掠凸台
-                  </button>
-                </div>
-                <div className="text-[11px] text-slate-400">建模特征，3 轴刀路不生成</div>
-              </div>
-            )}
-            {selectedEntity.kind !== 'centerline' &&
-              (selectedEntity.kind !== 'line' || Boolean(selectedClosedLoop)) && (
-              <div className="pt-1.5 border-t border-slate-200 space-y-2">
-                <div className="text-[11px] font-semibold text-slate-700">草图转 3D 实体特征</div>
-                {selectedClosedLoop && (selectedEntity.kind === 'arc' || selectedEntity.kind === 'line') && (
-                  <div className="rounded bg-emerald-50 border border-emerald-200 px-2 py-1 text-[11px] text-emerald-800 font-medium">
-                    已识别闭合线弧轮廓（{selectedClosedLoop.memberIds.length} 段），将自动整体拉伸
-                  </div>
-                )}
-                {selectedEntity.kind === 'arc' && !selectedClosedLoop && (
-                  <div className="space-y-1.5 rounded bg-sky-50/80 border border-sky-200 p-1.5">
-                    <div className="grid grid-cols-2 gap-1">
-                      <button
-                        type="button"
-                        onClick={() => setArcExtrudeMode('slot')}
-                        className={`h-6 rounded text-[11px] font-medium transition-colors ${
-                          arcExtrudeMode === 'slot'
-                            ? 'bg-sky-600 text-white'
-                            : 'bg-white border border-sky-200 text-slate-600 hover:bg-sky-50'
-                        }`}
-                      >
-                        圆弧开槽/凸筋
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setArcExtrudeMode('chord')}
-                        className={`h-6 rounded text-[11px] font-medium transition-colors ${
-                          arcExtrudeMode === 'chord'
-                            ? 'bg-sky-600 text-white'
-                            : 'bg-white border border-sky-200 text-slate-600 hover:bg-sky-50'
-                        }`}
-                      >
-                        弓形弦线闭合
-                      </button>
-                    </div>
-                    {arcExtrudeMode === 'slot' && (
-                      <label className="flex items-center justify-between gap-2 text-[11px] text-slate-600">
-                        <span>圆弧槽宽 / 筋宽 (mm)</span>
-                        <input
-                          type="number"
-                          step={0.5}
-                          min={2}
-                          max={40}
-                          value={arcSlotWidth}
-                          onChange={(e) => setArcSlotWidth(Math.max(2, Number(e.target.value) || 6))}
-                          className="w-16 h-6 px-1.5 rounded border border-sky-300 bg-white num-mono text-right text-[11px]"
-                        />
-                      </label>
-                    )}
-                  </div>
-                )}
-                <div className="grid grid-cols-2 gap-1.5">
-                  <label>
-                    <span className="text-[11px] text-slate-500">切除深 (mm)</span>
-                    <input type="number" step={0.5} min={0.5} max={part.thickness_z} value={extrudeDepth} onChange={(e) => setExtrudeDepth(Number(e.target.value) || 5)} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                  </label>
-                  {!isSidePlane && (
-                  <label>
-                    <span className="text-[11px] text-slate-500">凸台高 (mm)</span>
-                    <input type="number" step={0.5} min={0.5} value={extrudeBossHeight} onChange={(e) => setExtrudeBossHeight(Number(e.target.value) || 4)} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                  </label>
-                  )}
-                </div>
-                {selectedEntity.kind === 'circle' && (
-                  <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
-                    <input type="checkbox" checked={extrudeThrough} onChange={(e) => setExtrudeThrough(e.target.checked)} />
-                    <span>打穿为通孔（深 {part.thickness_z}mm）</span>
-                  </label>
-                )}
-                {selectedEntity.kind === 'polygon' && (
-                  <label className="block">
-                    <span className="text-[11px] text-slate-500">切除型腔内 R 角</span>
-                    <input type="number" step={0.5} min={0} value={extrudeCornerR} onChange={(e) => setExtrudeCornerR(Number(e.target.value) || 3)} className="w-full h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]" />
-                  </label>
-                )}
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => handleExtrudeCut([selectedEntity])}
-                    className="h-7 rounded bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-[11px] font-medium inline-flex items-center justify-center gap-1"
-                  >
-                    <ArrowDownToLine className="w-3 h-3" />
-                    <span>拉伸切除</span>
-                  </button>
-                  {!isSidePlane && (
-                  <button
-                    type="button"
-                    onClick={() => handleExtrudeBoss([selectedEntity])}
-                    className="h-7 rounded bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-medium inline-flex items-center justify-center gap-1"
-                  >
-                    <ArrowUpFromLine className="w-3 h-3" />
-                    <span>拉伸凸台</span>
-                  </button>
-                  )}
-                </div>
-                {isSidePlane && (
-                  <div className="rounded border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] text-slate-600">
-                    侧面草图只支持向内「拉伸切除」（凹）；侧面凸台已停用。
-                  </div>
-                )}
-                <div className="pt-1.5 border-t border-slate-200 space-y-1">
-                  <div className="flex items-center gap-1 text-[11px] text-slate-600">
-                    <span>旋转 360° · 竖直轴 X =</span>
-                    <input
-                      type="number"
-                      step={1}
-                      value={revolveAxisX}
-                      onChange={(e) => setRevolveAxisX(Number(e.target.value) || 0)}
-                      className="w-16 h-6 px-1.5 rounded border border-slate-300 num-mono text-[11px]"
-                    />
-                    <span>mm</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => handleRevolveSelected(selectedEntity, 'cut')}
-                      className="h-7 rounded bg-[#0f766e] hover:bg-[#115e59] text-white text-[11px] font-medium"
-                    >
-                      旋转切除
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleRevolveSelected(selectedEntity, 'add')}
-                      className="h-7 rounded bg-[#b45309] hover:bg-[#92400e] text-white text-[11px] font-medium"
-                    >
-                      旋转凸台
-                    </button>
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    闭合轮廓绕竖直轴转一圈 → 环状 3D 体（建模特征，3 轴刀路不生成）
-                  </div>
-                </div>
-                {!hasExistingBody && (selectedEntity.kind === 'rect' ||
-                  selectedEntity.kind === 'circle' ||
-                  selectedEntity.kind === 'polygon' ||
-                  selectedEntity.kind === 'slot' ||
-                  selectedEntity.kind === 'arc' ||
-                  Boolean(selectedClosedLoop)) && (
-                  <div className="flex items-center gap-1.5 pt-0.5">
-                    <input
-                      type="number"
-                      min={2}
-                      step={1}
-                      value={extrudeBodyThickness}
-                      onChange={(e) => setExtrudeBodyThickness(Math.max(2, Number(e.target.value) || 20))}
-                      title="拉伸生成零件本体的厚度 (mm)"
-                      className="w-14 h-7 px-1.5 rounded border border-slate-300 num-mono text-[11px]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleExtrudeBaseBody()}
-                      className="flex-1 h-7 rounded bg-slate-800 hover:bg-slate-900 text-white text-[11px] font-medium inline-flex items-center justify-center gap-1"
-                    >
-                      <Box className="w-3 h-3" />
-                      <span>拉伸为零件本体</span>
-                    </button>
-                  </div>
-                )}
-                {hasExistingBody && !isSidePlane && (
-                  <div className="mt-1.5 rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] leading-relaxed text-amber-800">
-                    当前已有 3D 本体 → 混合设计请用上面「拉伸凸台」<b>加料（并集）</b> 或「拉伸切除」<b>去料（差集）</b>，会保留原法兰；
-                    「拉伸为零件本体」会覆盖原外形，已隐藏（如需重新做本体请用「空白草图起步」）。
-                  </div>
-                )}
-                {selectedEntity.kind === 'polygon' && (
-                  <button
-                    type="button"
-                    onClick={handleSetAsOuterOutline}
-                    className="w-full h-7 rounded bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-medium"
-                  >
-                    设为零件自由异形外轮廓
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
+          <SketchSingleEntityPanel
+            selectedEntity={selectedEntity}
+            selectedClosedLoop={selectedClosedLoop}
+            thicknessZ={part.thickness_z}
+            hasExistingBody={hasExistingBody}
+            isSidePlane={isSidePlane}
+            dfmRTooSmall={Boolean(dfmRTooSmall)}
+            minSteelToolRadius={minSteelToolRadius}
+            arcExtrudeMode={arcExtrudeMode}
+            setArcExtrudeMode={setArcExtrudeMode}
+            arcSlotWidth={arcSlotWidth}
+            setArcSlotWidth={setArcSlotWidth}
+            extrudeDepth={extrudeDepth}
+            setExtrudeDepth={setExtrudeDepth}
+            extrudeBossHeight={extrudeBossHeight}
+            setExtrudeBossHeight={setExtrudeBossHeight}
+            extrudeThrough={extrudeThrough}
+            setExtrudeThrough={setExtrudeThrough}
+            extrudeCornerR={extrudeCornerR}
+            setExtrudeCornerR={setExtrudeCornerR}
+            extrudeBodyThickness={extrudeBodyThickness}
+            setExtrudeBodyThickness={setExtrudeBodyThickness}
+            sweepDiameter={sweepDiameter}
+            setSweepDiameter={setSweepDiameter}
+            revolveAxisX={revolveAxisX}
+            setRevolveAxisX={setRevolveAxisX}
+            onDeleteSelected={deleteSelected}
+            onPatchSelected={patchSelected}
+            onToggleConstruction={handleToggleConstruction}
+            onOpenOpPanel={openOpPanel}
+            onSweepSelected={handleSweepSelected}
+            onRevolveSelected={handleRevolveSelected}
+            onExtrudeCut={handleExtrudeCut}
+            onExtrudeBoss={handleExtrudeBoss}
+            onExtrudeBaseBody={handleExtrudeBaseBody}
+            onSetAsOuterOutline={handleSetAsOuterOutline}
+          />
         )}
 
         {/* 快捷键轻量反馈 Toast */}
@@ -4655,72 +3420,15 @@ export const SketchCanvas2D: React.FC<SketchCanvas2DProps> = ({
           </div>
         )}
 
-        {/* 底部内嵌 AI 全能草图联动条（默认折叠成小按钮，避免遮挡右侧草图参数面板） */}
-        {!aiBarOpen ? (
-          <button
-            type="button"
-            onClick={() => setAiBarOpen(true)}
-            className="absolute bottom-3 left-3 z-30 h-7 px-2.5 rounded-md bg-[#181b20]/95 border border-[#303744] shadow-xl text-[11px] text-blue-200 flex items-center gap-1 hover:bg-[#232a36]"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-blue-400" />
-            AI 草图助手（点击展开）
-          </button>
-        ) : (
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 w-[min(740px,calc(100%-24px))] bg-[#181b20]/95 backdrop-blur-md border border-[#303744] rounded-md shadow-2xl p-2 space-y-1.5 text-slate-100">
-          {aiNotice && (
-            <div className="px-2 py-1 rounded bg-[#232934] border border-blue-500/30 text-[11px] text-blue-200 flex items-center justify-between gap-2">
-              <span className="truncate" title={aiNotice.actions?.join('；')}>
-                {aiNotice.text}
-                {aiNotice.actions && aiNotice.actions.length > 0 ? `（已执行 ${aiNotice.actions.length} 步操作）` : ''}
-              </span>
-              <span className="num-mono text-[11px] text-slate-400 shrink-0">{aiNotice.provider}</span>
-            </div>
-          )}
-          <div className="flex items-center gap-1.5">
-            <Sparkles className="w-4 h-4 text-blue-400 shrink-0 ml-1" />
-            <input
-              type="text"
-              value={aiPrompt}
-              onChange={(e) => setAiPrompt(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleRunAISketch();
-              }}
-              placeholder="用大白话指挥 AI 自动调用全套草图工具：镜像 / 圆形阵列 / 矩形阵列 / 偏移 / 直线 / 正六边形 / 拉伸切除..."
-              className="flex-1 h-7 px-2 rounded bg-[#232830] border border-[#353d4a] text-[11.5px] text-white placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
-            />
-            <button
-              type="button"
-              disabled={aiLoading || !aiPrompt.trim()}
-              onClick={() => handleRunAISketch()}
-              className="h-7 px-3 rounded bg-[#2563eb] hover:bg-blue-500 disabled:bg-slate-600 text-white text-[11px] font-medium inline-flex items-center gap-1 shrink-0"
-            >
-              {aiLoading ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
-              <span>AI 自动操作</span>
-            </button>
-          </div>
-          <div className="flex flex-wrap items-center gap-1 text-[11px]">
-            {[
-              '加十字中心线并把当前选中/已有圆镜像对称',
-              '围绕中心做 6 个 Ø8 分度圆 56 法兰圆形阵列并拉伸通孔',
-              '外框向内偏移 10mm 画矩形并拉伸切除深 8 R4',
-              '四角 2×2 矩形阵列 Ø10 通孔（间距 60×44）',
-            ].map((chip) => (
-              <button
-                key={chip}
-                type="button"
-                disabled={aiLoading}
-                onClick={() => handleRunAISketch(chip)}
-                className="px-2 py-0.5 rounded bg-[#252b36] hover:bg-[#313a48] text-slate-300 transition-colors"
-              >
-                {chip}
-              </button>
-            ))}
-          </div>
-          <div className="flex justify-end">
-            <button type="button" onClick={() => setAiBarOpen(false)} className="text-[11px] text-slate-400 hover:text-white">收起 ✕</button>
-          </div>
-        </div>
-        )}
+        <SketchAIBar
+          open={aiBarOpen}
+          setOpen={setAiBarOpen}
+          aiPrompt={aiPrompt}
+          setAiPrompt={setAiPrompt}
+          aiLoading={aiLoading}
+          aiNotice={aiNotice}
+          onRun={handleRunAISketch}
+        />
 
         {/* 空白草图起步引导提示条 */}
         {part.has_body === false && selectedIds.length === 0 && activeOp === 'none' && (

@@ -23,6 +23,27 @@ from typing import Any, Optional
 from app.models.schemas import FeatureItem, PartModel
 from app.services.ai_geometry_guard import _infer_has_body
 
+# 单一权威源：供全局 AI 助手等模块自动感知当前支持的建模 DSL 原语
+SUPPORTED_DSL_OPS: tuple[str, ...] = (
+    "create_plate",
+    "add_hole_pattern",
+    "add_pocket",
+    "add_slot",
+    "add_boss",
+    "add_engrave_text",
+    "add_shell",
+    "add_freeform",
+    "add_revolve",
+    "add_sweep",
+    "add_loft",
+    "set_part_edges",
+    "modify_feature",
+    "delete_feature",
+    "set_cam_override",
+    "scale_part",
+    "clear_document",
+)
+
 
 def _unique_id(prefix: str, used: set[str]) -> str:
     idx = 1
@@ -31,6 +52,50 @@ def _unique_id(prefix: str, used: set[str]) -> str:
     fid = f"{prefix}_{idx}"
     used.add(fid)
     return fid
+
+
+def scale_part_uniformly(part: PartModel, factor: float) -> PartModel:
+    """等比例缩放整个工件、毛坯、外边圆角/倒角、全部特征与 2D 草图图元。"""
+    s = float(factor)
+    if not (0.1 <= s <= 10.0) or abs(s - 1.0) < 1e-6:
+        return part
+    r3 = lambda v: round(float(v) * s, 3)
+    out = part.model_copy(deep=True)
+    out.length_x = max(5.0, r3(out.length_x))
+    out.width_y = max(5.0, r3(out.width_y))
+    out.thickness_z = max(0.5, r3(out.thickness_z))
+    out.stock_x = max(out.length_x, r3(out.stock_x))
+    out.stock_y = max(out.width_y, r3(out.stock_y))
+    out.stock_z = max(out.thickness_z, r3(out.stock_z))
+    out.stock_top_allowance = r3(out.stock_top_allowance) if out.stock_top_allowance else 0.0
+    if out.stock_diameter is not None:
+        out.stock_diameter = r3(out.stock_diameter)
+    out.edge_fillet = r3(out.edge_fillet) if out.edge_fillet else 0.0
+    out.top_fillet = r3(out.top_fillet) if out.top_fillet else 0.0
+    out.edge_chamfer = r3(out.edge_chamfer) if out.edge_chamfer else 0.0
+    if out.corner_fillets:
+        out.corner_fillets = {k: r3(v) for k, v in out.corner_fillets.items()}
+    if out.top_edge_fillets:
+        out.top_edge_fillets = {k: r3(v) for k, v in out.top_edge_fillets.items()}
+    if out.outline_points:
+        out.outline_points = [[r3(p[0]), r3(p[1])] for p in out.outline_points if len(p) >= 2]
+    for f in out.features:
+        f.x = r3(f.x)
+        f.y = r3(f.y)
+        for fld in ("diameter", "length", "width", "depth", "corner_radius", "chamfer", "top_fillet", "bottom_chamfer", "bottom_fillet", "engrave_font_size"):
+            val = getattr(f, fld, None)
+            if val is not None and val != 0:
+                setattr(f, fld, r3(val))
+        if f.polygon_points:
+            f.polygon_points = [[r3(p[0]), r3(p[1])] for p in f.polygon_points if len(p) >= 2]
+    for e in out.sketch_entities:
+        for fld in ("x1", "y1", "x2", "y2", "mid_x", "mid_y", "cx", "cy", "radius", "width", "height", "diameter", "corner_radius"):
+            val = getattr(e, fld, None)
+            if val is not None and val != 0:
+                setattr(e, fld, r3(val))
+        if e.points:
+            e.points = [[r3(p[0]), r3(p[1])] for p in e.points if len(p) >= 2]
+    return out
 
 
 def _norm_hole_strategy(raw_val: Any) -> str:
@@ -183,6 +248,9 @@ def apply_ai_dsl_ops(
                             through=through,
                             thread_spec=raw.get("thread_spec"),
                             chamfer=float(raw.get("chamfer", 0.0) or 0.0),
+                            top_fillet=float(raw.get("top_fillet", 0.0) or 0.0),
+                            bottom_chamfer=float(raw.get("bottom_chamfer", 0.0) or 0.0) if through else 0.0,
+                            bottom_fillet=float(raw.get("bottom_fillet", 0.0) or 0.0) if through else 0.0,
                             hole_strategy=_norm_hole_strategy(raw.get("hole_strategy")),
                             enabled=True,
                         )
@@ -253,24 +321,37 @@ def apply_ai_dsl_ops(
 
             elif op == "modify_feature":
                 fid = str(raw.get("feature_id") or "")
-                target = next((f for f in part.features if f.id == fid), None)
-                if target is None:
-                    errors.append(f"op[{i}] modify_feature: 未找到特征 {fid}")
+                ftype = str(raw.get("feature_type") or "")
+                fname = str(raw.get("feature_name") or "")
+                if fid:
+                    targets = [f for f in part.features if f.id == fid]
+                elif ftype or fname:
+                    targets = [
+                        f for f in part.features
+                        if (not ftype or f.type == ftype) and (not fname or fname in f.name)
+                    ]
+                else:
+                    targets = []
+                if not targets:
+                    errors.append(f"op[{i}] modify_feature: 未找到特征 {fid or ftype or fname}")
                     continue
-                if "dx" in raw:
-                    target.x = round(target.x + float(raw["dx"]), 3)
-                if "dy" in raw:
-                    target.y = round(target.y + float(raw["dy"]), 3)
-                for field in ("x", "y", "diameter", "length", "width", "depth", "corner_radius", "chamfer", "top_fillet"):
-                    if field in raw and raw[field] is not None:
-                        setattr(target, field, float(raw[field]))
-                for field in ("through", "enabled"):
-                    if field in raw and raw[field] is not None:
-                        setattr(target, field, bool(raw[field]))
-                for field in ("name", "thread_spec", "hole_strategy", "slot_strategy", "pocket_strategy", "preferred_tool_id"):
-                    if field in raw and raw[field] is not None:
-                        setattr(target, field, str(raw[field]))
-                notes.append(f"已修改特征 {target.name}（{fid}）")
+                for target in targets:
+                    if "dx" in raw:
+                        target.x = round(target.x + float(raw["dx"]), 3)
+                    if "dy" in raw:
+                        target.y = round(target.y + float(raw["dy"]), 3)
+                    for field in ("x", "y", "diameter", "length", "width", "depth", "corner_radius", "chamfer", "top_fillet", "bottom_chamfer", "bottom_fillet"):
+                        if field in raw and raw[field] is not None:
+                            setattr(target, field, float(raw[field]))
+                    for field in ("through", "enabled"):
+                        if field in raw and raw[field] is not None:
+                            setattr(target, field, bool(raw[field]))
+                    for field in ("name", "thread_spec", "hole_strategy", "slot_strategy", "pocket_strategy", "preferred_tool_id"):
+                        if field in raw and raw[field] is not None:
+                            setattr(target, field, str(raw[field]))
+                notes.append(
+                    f"已修改特征 {targets[0].name}（{fid}）" if len(targets) == 1 else f"已批量修改 {len(targets)} 个特征"
+                )
 
             elif op == "delete_feature":
                 fid = str(raw.get("feature_id") or "")
@@ -289,6 +370,14 @@ def apply_ai_dsl_ops(
                     continue
                 cam_overrides.append(dict(raw))
                 notes.append(f"已记录工艺覆盖参数（{fid}）")
+
+            elif op == "scale_part":
+                factor = float(raw.get("factor", raw.get("scale", 1.0)))
+                if not (0.1 <= factor <= 10.0):
+                    errors.append(f"op[{i}] scale_part: 缩放倍数超出安全范围 0.1~10 ({factor})")
+                    continue
+                part = scale_part_uniformly(part, factor)
+                notes.append(f"已将整个模型等比例缩放 ×{factor:g}（含全部特征/孔径/深度/圆角/草图）")
 
             elif op == "clear_document":
                 part.features = []
@@ -425,6 +514,8 @@ def apply_ai_dsl_ops(
                     errors.append(f"op[{i}] add_revolve: 剖面至少需要 3 个顶点")
                     continue
                 fid = _unique_id("f_dsl_rv", used_ids)
+                _rv_op = str(raw.get("revolve_op") or "add").lower()
+                _rv_axis = str(raw.get("revolve_axis") or "y").lower()
                 part.features.append(
                     FeatureItem(
                         id=fid,
@@ -434,6 +525,10 @@ def apply_ai_dsl_ops(
                         y=float(raw.get("y", part.width_y / 2.0)),
                         depth=max(0.5, float(raw.get("depth", part.thickness_z))),
                         polygon_points=pts,
+                        revolve_op="cut" if _rv_op == "cut" else "add",
+                        revolve_axis="x" if _rv_axis == "x" else "y",
+                        revolve_axis_pos=float(raw["revolve_axis_pos"]) if raw.get("revolve_axis_pos") is not None else None,
+                        revolve_angle=float(raw["revolve_angle"]) if raw.get("revolve_angle") is not None else 360.0,
                         enabled=True,
                     )
                 )
@@ -448,6 +543,7 @@ def apply_ai_dsl_ops(
                     continue
                 diam = max(0.5, float(raw.get("sweep_diameter", raw.get("diameter", 6.0))))
                 fid = _unique_id("f_dsl_sw", used_ids)
+                _sw_op = str(raw.get("sweep_op") or "add").lower()
                 part.features.append(
                     FeatureItem(
                         id=fid,
@@ -457,6 +553,9 @@ def apply_ai_dsl_ops(
                         y=part.width_y / 2.0,
                         diameter=diam,
                         depth=diam,
+                        sweep_op="cut" if _sw_op == "cut" else "add",
+                        sweep_diameter=diam,
+                        sweep_path=path,
                         enabled=True,
                     )
                 )
@@ -464,12 +563,19 @@ def apply_ai_dsl_ops(
                 notes.append(f"已添加扫掠特征（Ø{diam:g}）")
 
             elif op == "add_loft":
-                secs = raw.get("loft_sections") or []
+                secs_raw = raw.get("loft_sections") or []
+                secs = [
+                    [[float(p[0]), float(p[1])] for p in sec if isinstance(p, (list, tuple)) and len(p) >= 2]
+                    for sec in secs_raw
+                    if isinstance(sec, (list, tuple))
+                ]
+                secs = [s for s in secs if len(s) >= 3]
                 if len(secs) < 2:
-                    errors.append(f"op[{i}] add_loft: 放样至少需要 2 个截面")
+                    errors.append(f"op[{i}] add_loft: 放样至少需要 2 个截面（每截面≥3顶点）")
                     continue
                 h = max(0.5, float(raw.get("loft_height", raw.get("depth", 10.0))))
                 fid = _unique_id("f_dsl_lf", used_ids)
+                _lf_op = str(raw.get("loft_op") or "add").lower()
                 part.features.append(
                     FeatureItem(
                         id=fid,
@@ -478,6 +584,9 @@ def apply_ai_dsl_ops(
                         x=part.length_x / 2.0,
                         y=part.width_y / 2.0,
                         depth=h,
+                        loft_op="cut" if _lf_op == "cut" else "add",
+                        loft_height=h,
+                        loft_sections=secs,
                         enabled=True,
                     )
                 )

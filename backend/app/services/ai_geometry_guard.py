@@ -307,8 +307,8 @@ def _detect_prompt_ambiguity(
     p = (prompt or "").strip()
     if not p:
         return None
-    # 若本身是明确澄清后的指令或撤销/删除指令，直接放行
-    if any(k in p for k in ("撤销", "撤回", "重做", "清空", "删掉", "删除", "明确按")):
+    # 若本身是明确澄清后的指令、撤销/删除指令、或用户明确表示“你定/按默认”，直接放行
+    if any(k in p for k in ("撤销", "撤回", "重做", "清空", "删掉", "删除", "明确按", "你定", "按默认", "默认就行", "随便", "直接做")):
         return None
 
     # 歧义 1：多孔 + 模糊“边缘距离 / 边距 / 距离边缘 X mm”
@@ -359,25 +359,109 @@ def _detect_prompt_ambiguity(
             ],
         )
 
-    # 歧义 2：仅说“倒角 X mm”，未指明 C 45° 斜角还是 R 圆润圆角
-    m_bevel = re.search(r"倒角\s*(\d+(?:\.\d+)?)\s*(?:mm|毫米)?", p)
-    has_bevel_kind = bool(
-        re.search(r"([CcRr]\s*\d|斜角|45|圆角|圆润|弧角|沉孔|倒圆|圆弧)", p)
+    # 歧义 2：倒角相关歧义（盲孔要求底面/正反面倒角、没给尺寸/形状、或给了尺寸没给 C/R）
+    _is_cancel_bevel = bool(re.search(r"取消|去掉|删掉|不要|清零|归零", p))
+    _mentions_bevel = bool(re.search(r"倒角|倒斜角|倒圆角", p)) and not _is_cancel_bevel
+    if _mentions_bevel:
+        _want_bottom = bool(re.search(r"正反面|正反两面|双面|两面|上下两面|上下都|底面|反面|背面|底部", p))
+        # 2a. 物理冲突：要求对孔做底面/正反面倒角，但当前零件的孔里存在盲孔（底面未贯通）
+        if _want_bottom and current_part is not None:
+            _active_holes = [f for f in current_part.features if f.enabled and f.type == "hole"]
+            _blind_holes = [
+                h for h in _active_holes
+                if not h.through and h.depth < current_part.thickness_z - 0.5
+            ]
+            if _active_holes and _blind_holes and len(_blind_holes) == len(_active_holes):
+                return ClarificationPrompt(
+                    question="当前零件的圆孔都是盲孔（未打穿），反面没有孔口。你希望怎么处理？",
+                    options=[
+                        ClarificationOption(
+                            label="改成通孔并正反面都倒角（推荐）",
+                            description="把圆孔设为贯通全板厚，同时给正面和底面孔口倒角",
+                            resolved_prompt=f"{p}（明确按：先把圆孔改为通孔，再正反面同时倒45°直斜角 C1.0）",
+                        ),
+                        ClarificationOption(
+                            label="保持盲孔，仅正面（顶面）倒角",
+                            description="不改孔深，只对正面顶口倒角去毛刺",
+                            resolved_prompt=f"{p}（明确按：保持盲孔不变，仅对正面顶口倒45°直斜角 C1.0）",
+                        ),
+                    ],
+                )
+
+        # 2b. 说了“倒角 X mm”但未指明 C 45° 斜角还是 R 圆润圆角
+        m_bevel = re.search(r"倒角\s*(\d+(?:\.\d+)?)\s*(?:mm|毫米)?", p)
+        has_bevel_kind = bool(
+            re.search(r"([CcRr]\s*\d|斜角|45|圆角|圆润|弧角|沉孔|倒圆|圆弧)", p)
+        )
+        if m_bevel and not has_bevel_kind:
+            bv = m_bevel.group(1)
+            return ClarificationPrompt(
+                question=f"你说的「倒角 {bv} mm」需要哪种加工形状？",
+                options=[
+                    ClarificationOption(
+                        label=f"45° 直斜角（C{bv}）",
+                        description="标准机械 45° 斜面去毛刺，用倒角刀加工",
+                        resolved_prompt=f"{p}（明确按：45°直斜角 C{bv}）",
+                    ),
+                    ClarificationOption(
+                        label=f"圆润圆弧角（R{bv}）",
+                        description="光滑顺手的圆弧过渡，自动配球头刀精修",
+                        resolved_prompt=f"{p}（明确按：圆润圆角 R{bv}）",
+                    ),
+                ],
+            )
+
+        # 2c. 只说了“倒角”但既没给倒角尺寸、也没给 C/R 规格
+        has_any_bevel_size = bool(re.search(r"(?:[CcRr]\s*\d|\d+(?:\.\d+)?\s*(?:mm|毫米))", p))
+        if not has_any_bevel_size and not has_bevel_kind:
+            return ClarificationPrompt(
+                question="你希望倒多大的角、什么形状？点选即可直接执行：",
+                options=[
+                    ClarificationOption(
+                        label="45° 直斜角 C0.5（常规去毛刺，推荐）",
+                        description="机械加工最常用去毛刺规格，手感不割手、不影响配合尺寸",
+                        resolved_prompt=f"{p}（明确按：45°直斜角 C0.5）",
+                    ),
+                    ClarificationOption(
+                        label="45° 直斜角 C1.0（明显斜角）",
+                        description="清晰可见的 1mm 45° 倒角，适合装配导向与结构件",
+                        resolved_prompt=f"{p}（明确按：45°直斜角 C1.0）",
+                    ),
+                    ClarificationOption(
+                        label="圆润倒圆角 R1.0（圆弧过渡）",
+                        description="光滑圆弧倒角，适合外观件或防刮手场景",
+                        resolved_prompt=f"{p}（明确按：圆润圆角 R1.0）",
+                    ),
+                ],
+            )
+
+    # 歧义 3：在已有零件上明确要求打/钻具体规格的孔（带孔径或数量），但既没说通孔/打穿，也没给深度或螺纹规格
+    _add_hole_m = re.search(r"(?:打|钻|加|挖|开|新增|添加)\s*[0-9一二两三四五六七八九十]*\s*个?[^，。；]{0,14}?孔", p)
+    _has_hole_size_or_multi = bool(
+        re.search(r"(?:Ø|φ|Φ|直径|孔径)\s*\d|[2-9两二三四五六七八九十]\s*个[^，。；]{0,8}?孔", p)
     )
-    if m_bevel and not has_bevel_kind:
-        bv = m_bevel.group(1)
+    _has_hole_depth_spec = bool(
+        re.search(r"通孔|贯通|打穿|穿孔|穿透|盲孔|深|沉孔|螺纹|攻丝|联动|镜像|复制|阵列|\bM\d|步进电机|NEMA", p, re.IGNORECASE)
+    )
+    if current_part is not None and _add_hole_m and _has_hole_size_or_multi and not _has_hole_depth_spec and not re.search(r"倒角|倒圆", p):
+        half_z = round((current_part.thickness_z if current_part else 20.0) * 0.5, 1)
         return ClarificationPrompt(
-            question=f"你说的「倒角 {bv} mm」需要哪种加工形状？",
+            question="这些圆孔需要打穿（通孔）还是做成盲孔？点选即可直接生成：",
             options=[
                 ClarificationOption(
-                    label=f"45° 直斜角（C{bv}）",
-                    description="标准机械 45° 斜面去毛刺，用倒角刀加工",
-                    resolved_prompt=f"{p}（明确按：45°直斜角 C{bv}）",
+                    label="通孔（直接打穿，推荐）",
+                    description="贯穿整个板厚，适合过螺栓或定位销",
+                    resolved_prompt=f"{p}（明确按：通孔，贯穿整个板厚）",
                 ),
                 ClarificationOption(
-                    label=f"圆润圆弧角（R{bv}）",
-                    description="光滑顺手的圆弧过渡，自动配球头刀精修",
-                    resolved_prompt=f"{p}（明确按：圆润圆角 R{bv}）",
+                    label=f"盲孔（深 {half_z:g} mm）",
+                    description=f"不打穿底面，孔深取板厚一半（{half_z:g}mm）",
+                    resolved_prompt=f"{p}（明确按：盲孔，深 {half_z:g}mm）",
+                ),
+                ClarificationOption(
+                    label="浅盲孔（深 5 mm）",
+                    description="浅定位孔/沉头让位，孔深 5mm",
+                    resolved_prompt=f"{p}（明确按：盲孔，深 5mm）",
                 ),
             ],
         )
@@ -791,6 +875,31 @@ def self_check_part_against_prompt(part: PartModel, prompt: str) -> list[str]:
     _want_n = _requested_feature_count(txt)
     if _want_n and len(part.features) < _want_n:
         issues.append(f"要求至少 {_want_n} 个特征，实际只有 {len(part.features)} 个")
+
+    # 7) 正反面 / 底面孔口倒角核对（杜绝“底面没倒却显示自检通过”）
+    _cancel_b = bool(re.search(r"取消|去掉|删掉|不要|清零|归零", txt))
+    _want_b = bool(re.search(r"倒角|倒斜角|倒圆角|倒\s*[CcRr]\s*\d|去毛刺", txt)) and not _cancel_b
+    if _want_b and holes:
+        _want_both = bool(re.search(r"正反面|正反两面|双面|两面|上下两面|上下都", txt))
+        _want_bot = _want_both or bool(re.search(r"底面|反面|背面|底部", txt))
+        if _want_bot:
+            _has_bot = any((h.bottom_chamfer or 0.0) >= 0.15 or (h.bottom_fillet or 0.0) >= 0.15 for h in holes)
+            if not _has_bot:
+                issues.append("要求反面/正反面倒角，但模型未写入底面倒角（bottom_chamfer/bottom_fillet 仍为 0）")
+            if _want_both:
+                _has_top = any((h.chamfer or 0.0) >= 0.15 or (h.top_fillet or 0.0) >= 0.15 for h in holes)
+                if not _has_top:
+                    issues.append("要求正反面倒角，但模型未写入正面（顶面）倒角")
+        elif "孔" in txt:
+            _has_any_h = any(
+                (h.chamfer or 0.0) >= 0.15
+                or (h.top_fillet or 0.0) >= 0.15
+                or (h.bottom_chamfer or 0.0) >= 0.15
+                or (h.bottom_fillet or 0.0) >= 0.15
+                for h in holes
+            )
+            if not _has_any_h:
+                issues.append("要求给孔倒角，但所有孔的倒角参数仍为 0")
 
     return issues
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Plus, Trash2, X } from 'lucide-react';
+import { Pencil, Plus, Trash2, X } from 'lucide-react';
 import type { SpindleDirection, ToolItem, ToolType } from '../types/cnc';
 import { ToolDiagramSVG } from './ToolDiagramSVG';
 
@@ -58,6 +58,7 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
     lead_angle_deg: 45,
     tip_diameter: 0.2,
   });
+  const [editingToolId, setEditingToolId] = useState<string | null>(null);
 
   useEffect(() => {
     const dlg = dialogRef.current;
@@ -66,7 +67,56 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
     else if (!open && dlg.open) dlg.close();
   }, [open]);
 
+  const handleStartEdit = (t: ToolItem) => {
+    setEditingToolId(t.id);
+    setNewTool({
+      name: t.name,
+      type: t.type,
+      diameter: t.diameter,
+      shank_diameter: t.shank_diameter ?? t.diameter,
+      corner_radius: t.corner_radius ?? 0,
+      flutes: t.flutes,
+      flute_length: t.flute_length,
+      stickout: t.stickout,
+      suitable_for_steel: t.suitable_for_steel,
+      spindle_direction: t.spindle_direction ?? 'M03',
+      v_angle_deg: t.v_angle_deg ?? 60,
+      lead_angle_deg: t.lead_angle_deg ?? 45,
+      tip_diameter: t.tip_diameter ?? 0.2,
+    });
+  };
+
   const handleAdd = () => {
+    if (editingToolId) {
+      onChangeTools(
+        tools.map((t) =>
+          t.id === editingToolId
+            ? {
+                ...t,
+                name: newTool.name || `Ø${newTool.diameter} 刀具`,
+                type: newTool.type,
+                diameter: newTool.diameter,
+                shank_diameter: newTool.shank_diameter,
+                corner_radius: newTool.type === 'face_mill' || newTool.type === 'end_mill' ? newTool.corner_radius : 0,
+                flutes: newTool.flutes,
+                flute_length: newTool.flute_length,
+                stickout: newTool.stickout,
+                coating: newTool.suitable_for_steel ? (t.coating || 'AlTiN') : '无涂层',
+                suitable_for_steel: newTool.suitable_for_steel,
+                spindle_direction: newTool.spindle_direction,
+                lead_angle_deg:
+                  newTool.type === 'face_mill' || newTool.type === 'drill' || newTool.type === 'center_drill'
+                    ? newTool.lead_angle_deg
+                    : undefined,
+                v_angle_deg: newTool.type === 'v_bit' || newTool.type === 'chamfer_mill' ? newTool.v_angle_deg : undefined,
+                tip_diameter: newTool.type === 'v_bit' ? newTool.tip_diameter : undefined,
+              }
+            : t,
+        ),
+      );
+      setEditingToolId(null);
+      return;
+    }
     const nextNum = Math.max(0, ...tools.map((t) => t.t_number)) + 1;
     const item: ToolItem = {
       id: `t_custom_${Date.now()}`,
@@ -158,7 +208,11 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => applyPresetSelection((t) => t.t_number === 4)}
+                onClick={() => {
+                  const em6 = tools.find((t) => t.type === 'end_mill' && Math.abs(t.diameter - 6) < 0.2)
+                    ?? tools.find((t) => t.type === 'end_mill');
+                  applyPresetSelection((t) => Boolean(em6 && t.id === em6.id));
+                }}
                 className="px-2 py-0.5 rounded border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-[11px] text-blue-800 font-medium"
                 title="只用一把 Ø6 立铣刀完成飞面、螺旋镗孔、型腔与外轮廓（0 换刀）"
               >
@@ -166,15 +220,29 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => applyPresetSelection((t) => [4, 8, 9].includes(t.t_number))}
+                onClick={() => {
+                  const em6 = tools.find((t) => t.type === 'end_mill' && Math.abs(t.diameter - 6) < 0.2) ?? tools.find((t) => t.type === 'end_mill');
+                  const ch = tools.find((t) => t.type === 'chamfer_mill');
+                  const ball = tools.find((t) => t.type === 'ball_mill');
+                  const ids = new Set([em6?.id, ch?.id, ball?.id].filter(Boolean));
+                  applyPresetSelection((t) => ids.has(t.id));
+                }}
                 className="px-2 py-0.5 rounded border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100 text-[11px] text-emerald-800 font-medium"
-                title="桌面机最推荐：Ø6立铣 + 90°倒角 + Ø4球头圆角"
+                title="桌面机最推荐：Ø6立铣 + 90°倒角 + 球头圆角"
               >
                 桌面极简（Ø6+倒角+球头）
               </button>
               <button
                 type="button"
-                onClick={() => applyPresetSelection((t) => [1, 3, 4, 8, 9].includes(t.t_number))}
+                onClick={() => {
+                  const fm = tools.find((t) => t.type === 'face_mill');
+                  const emBig = tools.find((t) => t.type === 'end_mill' && t.diameter >= 10);
+                  const emMid = tools.find((t) => t.type === 'end_mill' && t.diameter >= 5 && t.diameter <= 6.5);
+                  const ch = tools.find((t) => t.type === 'chamfer_mill');
+                  const ball = tools.find((t) => t.type === 'ball_mill');
+                  const ids = new Set([fm?.id, emBig?.id, emMid?.id, ch?.id, ball?.id].filter(Boolean));
+                  applyPresetSelection((t) => ids.has(t.id));
+                }}
                 className="px-2 py-0.5 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] text-slate-700"
               >
                 工业常用（飞面+Ø10+Ø6+倒角）
@@ -260,7 +328,15 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
                         {t.suitable_for_steel ? 'A3钢可用' : '仅铝/塑料'}
                       </span>
                     </td>
-                    <td className="py-1.5 px-2.5 text-right">
+                    <td className="py-1.5 px-2.5 text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => handleStartEdit(t)}
+                        className="p-1 rounded text-slate-400 hover:text-blue-600 hover:bg-blue-50 mr-0.5"
+                        title="编辑此刀具参数"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleRemove(t.id)}
@@ -282,9 +358,21 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
             <div className="px-3 py-2 bg-[#f1f5f9] border-b border-[#e2e8f0] flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <span className="w-1 h-3.5 rounded-full bg-[#2563eb]" />
-                <span className="font-semibold text-slate-800 text-xs">录入一把实体刀具（实时生成 3D 刀具与防撞校验）</span>
+                <span className="font-semibold text-slate-800 text-xs">
+                  {editingToolId ? '正在编辑刀具参数（点击下方保存生效）' : '录入一把实体刀具（实时生成 3D 刀具与防撞校验）'}
+                </span>
               </div>
-              <span className="text-[11px] text-slate-500">支持任意刃数 / 粗柄径 / 锥角与主偏角</span>
+              {editingToolId ? (
+                <button
+                  type="button"
+                  onClick={() => setEditingToolId(null)}
+                  className="text-[11px] text-blue-600 hover:underline"
+                >
+                  取消编辑，切回新增
+                </button>
+              ) : (
+                <span className="text-[11px] text-slate-500">支持任意刃数 / 粗柄径 / 锥角与主偏角</span>
+              )}
             </div>
 
             <div className="p-3 grid grid-cols-1 md:grid-cols-12 gap-3 items-stretch">
@@ -503,7 +591,7 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
                     className="h-7 px-3 rounded bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-xs font-medium inline-flex items-center gap-1 shadow-xs"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    添加到刀库
+                    {editingToolId ? '保存修改' : '添加到刀库'}
                   </button>
                 </div>
               </div>

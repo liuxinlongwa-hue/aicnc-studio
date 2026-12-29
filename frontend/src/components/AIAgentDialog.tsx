@@ -54,6 +54,7 @@ export const AIAgentDialog: React.FC<AIAgentDialogProps> = ({
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<AgentPlanResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const [replyText, setReplyText] = useState('');
 
   useEffect(() => {
     const dlg = dialogRef.current;
@@ -69,14 +70,15 @@ export const AIAgentDialog: React.FC<AIAgentDialogProps> = ({
     }
   }, [open]);
 
-  const runAgent = async () => {
-    if (!part || loading) return;
+  const runAgent = async (overrideGoal?: string) => {
+    const activeGoal = (overrideGoal ?? goal).trim();
+    if (!part || loading || !activeGoal) return;
     setLoading(true);
     setResult(null);
     setErrorMsg('');
     try {
       const res = await runAiAgent({
-        goal: goal.trim(),
+        goal: activeGoal,
         part,
         machine_id: machineId,
         custom_machine: customMachine ?? null,
@@ -114,7 +116,7 @@ export const AIAgentDialog: React.FC<AIAgentDialogProps> = ({
                 AI 多步工艺 Agent · 自主规划 (Beta)
               </h1>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                计划 → 修改 → CAM 安检复核 → 再修正，最多 5 轮；只生成候选方案，**必须你点击「应用方案」**。
+                计划 → 修改 → CAM 安检复核 → 再修正，最多 5 轮；只生成候选方案，<strong className="font-semibold text-slate-700">必须由你点击「应用方案」</strong>才会生效。
               </p>
             </div>
           </div>
@@ -141,7 +143,7 @@ export const AIAgentDialog: React.FC<AIAgentDialogProps> = ({
             </select>
             <button
               type="button"
-              onClick={runAgent}
+              onClick={() => void runAgent()}
               disabled={loading || !part}
               className="ml-auto h-8 px-3 rounded-md bg-blue-700 hover:bg-blue-800 disabled:bg-slate-300 text-white text-xs font-medium inline-flex items-center gap-1.5"
             >
@@ -167,10 +169,42 @@ export const AIAgentDialog: React.FC<AIAgentDialogProps> = ({
                   {result.summary}
                 </div>
                 <div className="text-[11px] opacity-80 mt-1">
-                  {result.provider_label} · {result.rounds} 轮 · 最终 can_export = {String(result.can_export)}
+                  {result.provider_label} · 已执行 {result.rounds} 轮 · 安检状态：{result.can_export ? '已通过，可安全导出' : '仍有拦截项待人工确认'}
                 </div>
                 {result.question && (
-                  <div className="mt-1 text-[11px] font-medium">需要你确认：{result.question}</div>
+                  <div className="mt-2 space-y-1.5 border-t border-amber-200/80 pt-2">
+                    <div className="text-[11px] font-medium">需要你确认：{result.question}</div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={replyText}
+                        onChange={(e) => setReplyText(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && replyText.trim()) {
+                            const nextGoal = `${goal.trim()}\n补充确认（回答「${result.question}」）：${replyText.trim()}`;
+                            setGoal(nextGoal);
+                            setReplyText('');
+                            void runAgent(nextGoal);
+                          }
+                        }}
+                        placeholder="直接输入你的回答并继续规划..."
+                        className="flex-1 h-7 px-2 rounded border border-amber-300 bg-white text-xs text-slate-800"
+                      />
+                      <button
+                        type="button"
+                        disabled={!replyText.trim() || loading}
+                        onClick={() => {
+                          const nextGoal = `${goal.trim()}\n补充确认（回答「${result.question}」）：${replyText.trim()}`;
+                          setGoal(nextGoal);
+                          setReplyText('');
+                          void runAgent(nextGoal);
+                        }}
+                        className="h-7 px-2.5 rounded bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 text-white text-[11px] font-medium shrink-0"
+                      >
+                        回复并续跑
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
 

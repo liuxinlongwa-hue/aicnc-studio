@@ -118,6 +118,32 @@ class TestAIDsl(unittest.TestCase):
         )
         self.assertEqual(issues, [])
 
+    def test_scale_part_uniformly_scales_envelope_features_and_sketches(self) -> None:
+        from app.models.schemas import SketchEntity
+
+        part, _, errors, _ = apply_ai_dsl_ops(
+            None,
+            [
+                {"op": "create_plate", "length_x": 100, "width_y": 80, "thickness_z": 10},
+                {"op": "add_hole_pattern", "pattern": "single", "x": 50, "y": 40, "diameter": 10, "depth": 6},
+                {"op": "set_part_edges", "edge_fillet": 4, "top_fillet": 1},
+            ],
+        )
+        self.assertEqual(errors, [])
+        part.sketch_entities.append(SketchEntity(id="c1", kind="circle", cx=20, cy=30, radius=5, diameter=10))
+        scaled, notes, err_s, _ = apply_ai_dsl_ops(part, [{"op": "scale_part", "factor": 2.0}])
+        self.assertEqual(err_s, [])
+        self.assertTrue(notes)
+        self.assertEqual(scaled.length_x, 200.0)
+        self.assertEqual(scaled.width_y, 160.0)
+        self.assertEqual(scaled.thickness_z, 20.0)
+        self.assertEqual(scaled.edge_fillet, 8.0)
+        self.assertEqual(scaled.features[0].x, 100.0)
+        self.assertEqual(scaled.features[0].diameter, 20.0)
+        self.assertEqual(scaled.features[0].depth, 12.0)
+        self.assertEqual(scaled.sketch_entities[0].cx, 40.0)
+        self.assertEqual(scaled.sketch_entities[0].radius, 10.0)
+
 
 if __name__ == "__main__":
     unittest.main()

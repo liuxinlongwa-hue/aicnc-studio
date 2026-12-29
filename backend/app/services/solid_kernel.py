@@ -450,47 +450,57 @@ def build_solid(part: PartModel):
             except Exception:
                 pass
 
-        # 3c. 圆形孔口倒斜角 C 或圆润倒圆角 R（每颗孔独立 try/except 隔离保证拓扑稳定）
+        # 3c. 圆形孔口倒斜角 C 或圆润倒圆角 R（支持顶面 Z=0 与通孔底面 Z=-thickness_z，每颗孔独立 try/except 隔离保证拓扑稳定）
         for hf in part.features:
             if not hf.enabled or hf.type != "hole" or not hf.diameter:
                 continue
             want_hc = hf.chamfer if hf.chamfer > 0.15 else 0.0
             want_hr = hf.top_fillet if hf.top_fillet > 0.15 else 0.0
-            if want_hc <= 0.15 and want_hr <= 0.15:
+            is_through = bool(hf.through) or (hf.depth >= part.thickness_z - 0.15)
+            want_bc = (hf.bottom_chamfer if hf.bottom_chamfer > 0.15 else 0.0) if is_through else 0.0
+            want_br = (hf.bottom_fillet if hf.bottom_fillet > 0.15 else 0.0) if is_through else 0.0
+            if want_hc <= 0.15 and want_hr <= 0.15 and want_bc <= 0.15 and want_br <= 0.15:
                 continue
-            try:
-                e_exp = TopExp_Explorer(solid, TopAbs_EDGE)
-                target_edges = []
-                hr_rad = hf.diameter / 2.0
-                while e_exp.More():
-                    ed = edge_fn(e_exp.Current())
-                    eb = Bnd_Box()
-                    _ocp_add_bbox(ed, eb)
-                    x1, y1, z1, x2, y2, z2 = _ocp_bbox_bounds(eb)
-                    if abs(z1) < 0.15 and abs(z2) < 0.15:
-                        ecx = (x1 + x2) / 2.0
-                        ecy = (y1 + y2) / 2.0
-                        er = max(x2 - x1, y2 - y1) / 2.0
-                        if abs(ecx - hf.x) < 0.8 and abs(ecy - hf.y) < 0.8 and abs(er - hr_rad) < 0.8:
-                            target_edges.append(ed)
-                    e_exp.Next()
-                if target_edges:
-                    if want_hr > 0.15:
-                        mk_hf = BRepFilletAPI_MakeFillet(solid)
-                        for te in target_edges:
-                            mk_hf.Add(min(want_hr, hr_rad * 0.6, hf.depth * 0.6), te)
-                        mk_hf.Build()
-                        if mk_hf.IsDone():
-                            solid = mk_hf.Shape()
-                    elif want_hc > 0.15:
-                        mk_hc = BRepFilletAPI_MakeChamfer(solid)
-                        for te in target_edges:
-                            mk_hc.Add(min(want_hc, hr_rad * 0.6, hf.depth * 0.6), te)
-                        mk_hc.Build()
-                        if mk_hc.IsDone():
-                            solid = mk_hc.Shape()
-            except Exception:
-                pass
+            hr_rad = hf.diameter / 2.0
+            max_bevel_z = (part.thickness_z * 0.42) if ((want_hc > 0.15 or want_hr > 0.15) and (want_bc > 0.15 or want_br > 0.15)) else (hf.depth * 0.6)
+            for _z_target, _w_r, _w_c in (
+                (0.0, want_hr, want_hc),
+                (-part.thickness_z, want_br, want_bc),
+            ):
+                if _w_r <= 0.15 and _w_c <= 0.15:
+                    continue
+                try:
+                    e_exp = TopExp_Explorer(solid, TopAbs_EDGE)
+                    target_edges = []
+                    while e_exp.More():
+                        ed = edge_fn(e_exp.Current())
+                        eb = Bnd_Box()
+                        _ocp_add_bbox(ed, eb)
+                        x1, y1, z1, x2, y2, z2 = _ocp_bbox_bounds(eb)
+                        if abs(z1 - _z_target) < 0.15 and abs(z2 - _z_target) < 0.15:
+                            ecx = (x1 + x2) / 2.0
+                            ecy = (y1 + y2) / 2.0
+                            er = max(x2 - x1, y2 - y1) / 2.0
+                            if abs(ecx - hf.x) < 0.8 and abs(ecy - hf.y) < 0.8 and abs(er - hr_rad) < 0.8:
+                                target_edges.append(ed)
+                        e_exp.Next()
+                    if target_edges:
+                        if _w_r > 0.15:
+                            mk_hf = BRepFilletAPI_MakeFillet(solid)
+                            for te in target_edges:
+                                mk_hf.Add(min(_w_r, hr_rad * 0.6, max_bevel_z), te)
+                            mk_hf.Build()
+                            if mk_hf.IsDone():
+                                solid = mk_hf.Shape()
+                        elif _w_c > 0.15:
+                            mk_hc = BRepFilletAPI_MakeChamfer(solid)
+                            for te in target_edges:
+                                mk_hc.Add(min(_w_c, hr_rad * 0.6, max_bevel_z), te)
+                            mk_hc.Build()
+                            if mk_hc.IsDone():
+                                solid = mk_hc.Shape()
+                except Exception:
+                    pass
         try:
             _BUILD_NOTES[_shape_key(part)] = _notes
         except Exception:

@@ -7,11 +7,13 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: {
+          react: ['react', 'react-dom'],
           three: ['three'],
           ui: ['lucide-react', 'driver.js'],
         },
       },
     },
+    chunkSizeWarningLimit: 600,
   },
   server: {
     host: '127.0.0.1',

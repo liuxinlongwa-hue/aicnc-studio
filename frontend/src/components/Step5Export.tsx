@@ -178,9 +178,13 @@ export const Step5Export: React.FC<Step5ExportProps> = ({
         </div>
       </details>
 
-      {/* 工业后处理与异形毛坯装夹辅助选项 */}
-      <div className="rounded-md border border-[#d5dce6] bg-white p-2.5 space-y-2 text-xs">
-        <div className="text-[11px] font-semibold text-slate-800">后处理与异形装夹辅助</div>
+      {/* 工业后处理与异形毛坯装夹辅助选项（默认折叠，让新手首屏聚焦下载与装夹单） */}
+      <details className="rounded-md border border-[#d5dce6] bg-white p-2.5 text-xs">
+        <summary className="cursor-pointer select-none text-[11px] font-semibold text-slate-800 flex items-center justify-between">
+          <span>高级：后处理与异形装夹辅助（默认已按最优配置）</span>
+          <span className="text-[11px] font-normal text-blue-600">展开设置</span>
+        </summary>
+        <div className="mt-2 space-y-2">
         <div className="space-y-1.5">
           <label className="flex items-center gap-2 cursor-pointer text-[11px] text-slate-700">
             <input type="checkbox" checked={useArcs} onChange={(e) => onChangeUseArcs(e.target.checked)} />
@@ -269,7 +273,8 @@ export const Step5Export: React.FC<Step5ExportProps> = ({
             className="w-20 h-7 px-2 rounded border border-[#cfd7e3] num-mono text-xs text-right"
           />
         </div>
-      </div>
+        </div>
+      </details>
 
       {/* 一键打包导出 */}
       <button

@@ -20,6 +20,38 @@ try:
 except Exception:
     HAS_SHAPELY = False
 
+_STEEL_FAMILY_IDS = frozenset({"a3_steel", "steel_45", "steel_40cr", "ss_304", "ss_316", "ti_tc4"})
+_HARD_ALLOY_IDS = frozenset({"ss_304", "ss_316", "ti_tc4"})
+_ALUMINUM_FAMILY_IDS = frozenset({"al_6061", "al_7075", "al_6063"})
+_PLASTIC_FAMILY_IDS = frozenset({"pom", "acrylic", "peek"})
+_WOOD_FAMILY_IDS = frozenset({"wood_hard", "wood_mdf"})
+
+
+def is_steel_material(material_or_id: MaterialPreset | str) -> bool:
+    mid = material_or_id.id if hasattr(material_or_id, "id") else str(material_or_id)
+    return mid in _STEEL_FAMILY_IDS or mid.startswith(("steel_", "ss_", "ti_"))
+
+
+def is_hard_alloy_material(material_or_id: MaterialPreset | str) -> bool:
+    mid = material_or_id.id if hasattr(material_or_id, "id") else str(material_or_id)
+    return mid in _HARD_ALLOY_IDS or mid.startswith(("ss_", "ti_"))
+
+
+def is_aluminum_material(material_or_id: MaterialPreset | str) -> bool:
+    mid = material_or_id.id if hasattr(material_or_id, "id") else str(material_or_id)
+    return mid in _ALUMINUM_FAMILY_IDS or mid.startswith("al_")
+
+
+def is_plastic_material(material_or_id: MaterialPreset | str) -> bool:
+    mid = material_or_id.id if hasattr(material_or_id, "id") else str(material_or_id)
+    return mid in _PLASTIC_FAMILY_IDS
+
+
+def is_wood_material(material_or_id: MaterialPreset | str) -> bool:
+    mid = material_or_id.id if hasattr(material_or_id, "id") else str(material_or_id)
+    return mid in _WOOD_FAMILY_IDS
+
+
 def _calc_speeds_and_feeds(
     tool: ToolItem,
     material: MaterialPreset,
@@ -38,12 +70,12 @@ def _calc_speeds_and_feeds(
     输出最优粗加工/精加工转速与进给、ap/ae、扭矩负荷，并给出冷却与工艺匹配提醒。
     """
     d = max(tool.diameter, 0.5)
-    is_steel = material.id in ("a3_steel", "steel_45", "ss_304")
-    is_stainless = material.id == "ss_304"
+    is_steel = is_steel_material(material)
+    is_stainless = is_hard_alloy_material(material)
     is_cast_iron = material.id == "cast_iron"
-    is_aluminum = material.id in ("al_6061", "al_7075")
-    is_wood = material.id in ("wood_hard", "wood_mdf")
-    is_plastic = material.id in ("pom", "acrylic")
+    is_aluminum = is_aluminum_material(material)
+    is_wood = is_wood_material(material)
+    is_plastic = is_plastic_material(material)
     is_soft_nonmetal = is_wood or is_plastic
     spindle_t = machine.spindle_type
     coolant_m = machine.coolant_mode
@@ -350,7 +382,7 @@ def _choose_shared_end_mill(
     material: MaterialPreset,
 ) -> Optional[ToolItem]:
     """少换刀核心：扫描当前零件所有铣削/可螺旋镗孔特征，挑出能兼顾最严约束的最大立铣刀作为“一刀通吃”主力刀。"""
-    is_steel = material.id in ("a3_steel", "steel_45", "ss_304")
+    is_steel = is_steel_material(material)
     end_mills = [
         t
         for t in tools
@@ -384,6 +416,33 @@ def _choose_shared_end_mill(
     return min(end_mills, key=lambda t: t.diameter)
 
 
+def _should_reuse_shared_mill(
+    preferred: Optional[ToolItem],
+    feature: FeatureItem,
+    candidates: list[ToolItem],
+    minimize_tool_changes: bool,
+) -> tuple[bool, Optional[str]]:
+    """智能权衡「少换刀」vs「防震刀/防龟速」：
+    当一刀通吃的小刀对深大特征（如 20mm 深外轮廓/大腔）长径比 > 3.2 且刀库有明显更粗的大刀时，
+    拒绝硬用小刀啃大件，自动拆给大刀以兼顾刚性与效率。
+    """
+    if not minimize_tool_changes or preferred is None:
+        return False, None
+    if not any(t.id == preferred.id for t in candidates):
+        return False, None
+    req_depth = float(feature.depth or 0.0) + (1.5 if feature.through else 0.0)
+    if req_depth > preferred.flute_length + 0.5:
+        return False, f"智能分刀：深度 {req_depth:.1f}mm 超出 Ø{preferred.diameter:g} 有效刃长，已改用更稳妥的粗刀。"
+    largest = max(candidates, key=lambda t: t.diameter)
+    if feature.type in ("contour", "boss", "pocket") and largest.diameter >= preferred.diameter * 2.0:
+        if req_depth / max(preferred.diameter, 1.0) > 4.2:
+            return (
+                False,
+                f"智能分刀：加工深度 {req_depth:.1f}mm 用 Ø{preferred.diameter:g} 小刀深径比过大（>{4.2:g}×D，易震刀且耗时暴涨），已自动切换 Ø{largest.diameter:g} 大刀高效加工。",
+            )
+    return True, None
+
+
 def _select_tool_for_feature(
     feature: FeatureItem,
     tools: list[ToolItem],
@@ -395,7 +454,7 @@ def _select_tool_for_feature(
 ) -> tuple[Optional[ToolItem], str, str, list[str]]:
     msgs: list[str] = []
     status = "ok"
-    is_steel = material.id in ("a3_steel", "steel_45", "ss_304")
+    is_steel = is_steel_material(material)
     enabled_tools = [t for t in tools if getattr(t, "enabled", True)]
 
     if override and override.tool_id:
@@ -558,23 +617,21 @@ def _select_tool_for_feature(
         fit_tight = [t for t in end_mills if t.diameter <= r_corner * 2.0 and t.diameter <= min_span]
 
         if fit_ideal:
-            chosen = (
-                preferred_end_mill
-                if (minimize_tool_changes and preferred_end_mill and any(t.id == preferred_end_mill.id for t in fit_ideal))
-                else max(fit_ideal, key=lambda t: t.diameter)
-            )
+            _use_shared, _split_note = _should_reuse_shared_mill(preferred_end_mill, feature, fit_ideal, minimize_tool_changes)
+            chosen = preferred_end_mill if _use_shared and preferred_end_mill is not None else max(fit_ideal, key=lambda t: t.diameter)
+            if _split_note:
+                msgs.append(_split_note)
             st, vmsgs = _validate_tool_against_feature(chosen, feature, machine, material, "pocket_adaptive")
             return chosen, "pocket_adaptive", st, msgs + vmsgs
         if fit_tight:
-            chosen = (
-                preferred_end_mill
-                if (minimize_tool_changes and preferred_end_mill and any(t.id == preferred_end_mill.id for t in fit_tight))
-                else max(fit_tight, key=lambda t: t.diameter)
-            )
+            _use_shared, _split_note = _should_reuse_shared_mill(preferred_end_mill, feature, fit_tight, minimize_tool_changes)
+            chosen = preferred_end_mill if _use_shared and preferred_end_mill is not None else max(fit_tight, key=lambda t: t.diameter)
+            if _split_note:
+                msgs.append(_split_note)
             st, vmsgs = _validate_tool_against_feature(chosen, feature, machine, material, "pocket_adaptive")
             return chosen, "pocket_adaptive", ("warn" if st == "ok" else st), [
                 f"当前刀具 Ø{chosen.diameter:g} 紧贴内圆角 R{r_corner:g}，拐角包角大易震刀，建议适当放大 R 角或换小刀清角。"
-            ] + vmsgs
+            ] + msgs + vmsgs
         if end_mills:
             smallest = min(end_mills, key=lambda t: t.diameter)
             return smallest, "pocket_adaptive", "error", [
@@ -614,13 +671,12 @@ def _select_tool_for_feature(
             if t.type == "end_mill" and (not is_steel or machine.spindle_kw >= 2.5 or t.diameter <= 6.0)
         ]
         if end_mills:
-            chosen = (
-                preferred_end_mill
-                if (minimize_tool_changes and preferred_end_mill and any(t.id == preferred_end_mill.id for t in end_mills))
-                else max(end_mills, key=lambda t: t.diameter)
-            )
+            _use_shared, _split_note = _should_reuse_shared_mill(preferred_end_mill, feature, end_mills, minimize_tool_changes)
+            chosen = preferred_end_mill if _use_shared and preferred_end_mill is not None else max(end_mills, key=lambda t: t.diameter)
+            if _split_note:
+                msgs.append(_split_note)
             st, vmsgs = _validate_tool_against_feature(chosen, feature, machine, material, "boss_mill")
-            return chosen, "boss_mill", st, [f"拉伸凸台外形精修选用 {chosen.name}。"] + vmsgs
+            return chosen, "boss_mill", st, msgs + [f"拉伸凸台外形精修选用 {chosen.name}。"] + vmsgs
         return None, "boss_mill", "error", ["刀库缺少已启用的凸台铣削用立铣刀。"]
 
     if feature.type in ("engrave_text", "engrave_image"):
@@ -645,11 +701,10 @@ def _select_tool_for_feature(
         if t.type == "end_mill" and (not is_steel or machine.spindle_kw >= 2.5 or t.diameter <= 6.0)
     ]
     if end_mills:
-        chosen = (
-            preferred_end_mill
-            if (minimize_tool_changes and preferred_end_mill and any(t.id == preferred_end_mill.id for t in end_mills))
-            else max(end_mills, key=lambda t: t.diameter)
-        )
+        _use_shared, _split_note = _should_reuse_shared_mill(preferred_end_mill, feature, end_mills, minimize_tool_changes)
+        chosen = preferred_end_mill if _use_shared and preferred_end_mill is not None else max(end_mills, key=lambda t: t.diameter)
+        if _split_note:
+            msgs.append(_split_note)
         st, vmsgs = _validate_tool_against_feature(chosen, feature, machine, material, "contour_finish")
         return chosen, "contour_finish", st, msgs + vmsgs
     return None, "contour_finish", "error", ["刀库缺少已启用的外轮廓精修用立铣刀。"]
@@ -694,7 +749,8 @@ def _validate_tool_against_feature(
 ) -> tuple[str, list[str]]:
     msgs: list[str] = []
     status = "ok"
-    is_steel = material.id in ("a3_steel", "steel_45", "ss_304")
+    is_steel = is_steel_material(material)
+    r_corner = float(feature.corner_radius or 0.0)
 
     if is_steel and not tool.suitable_for_steel:
         status = "error"

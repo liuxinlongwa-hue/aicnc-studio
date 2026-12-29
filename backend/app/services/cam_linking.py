@@ -56,24 +56,45 @@ def run_linking_pipeline(
     def _at_safe(z: float) -> bool:
         return abs(z - safe_z) < 0.01
 
+    def _is_vertical(s: ToolpathSegment) -> bool:
+        return abs(s.x1 - s.x2) < 0.01 and abs(s.y1 - s.y2) < 0.01
+
     n = len(cleaned)
-    for i in range(n - 1):
+    i = 0
+    while i < n - 1:
         cur = cleaned[i]
         nxt = cleaned[i + 1]
-        if cur.op_id != nxt.op_id:
+        if cur.op_id != nxt.op_id or cur.kind != "rapid" or nxt.kind != "rapid":
+            i += 1
             continue
+        # 纯垂直抬刀至 safe_z 后紧接水平快移(safe_z)：同步降 cur.z2、nxt.z1、nxt.z2（以及若紧随垂直下刀则同步降 nxt2.z1），杜绝三轴斜拉
         if (
-            cur.kind == "rapid"
+            _is_vertical(cur)
             and _at_safe(cur.z2)
             and cur.z2 > target_clear + 0.05
-            and nxt.kind == "rapid"
             and _at_safe(nxt.z1)
+            and _at_safe(nxt.z2)
             and abs(nxt.x1 - cur.x2) < 0.01
             and abs(nxt.y1 - cur.y2) < 0.01
         ):
             cur.z2 = target_clear
             nxt.z1 = target_clear
+            nxt.z2 = target_clear
+            if (
+                i + 2 < n
+                and cleaned[i + 2].op_id == cur.op_id
+                and _is_vertical(cleaned[i + 2])
+                and _at_safe(cleaned[i + 2].z1)
+                and abs(cleaned[i + 2].x1 - nxt.x2) < 0.01
+                and abs(cleaned[i + 2].y1 - nxt.y2) < 0.01
+            ):
+                cleaned[i + 2].z1 = target_clear
+                i += 2
+            else:
+                i += 1
             lowered += 1
+            continue
+        i += 1
 
     rapid_dist = 0.0
     cut_dist = 0.0

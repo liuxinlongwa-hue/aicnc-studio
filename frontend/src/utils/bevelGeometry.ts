@@ -209,44 +209,100 @@ export function resolvePartTopEdgeTreatments(part: PartModel): PartTopEdgeTreatm
 
 /**
  * 在圆形孔口生成真实 3D 金属圆弧倒圆角或 45° 倒斜角领圈（无悬浮线，带平滑法线）。
- * - center = (0, 0, 0)（Three.js 坐标系：Y=0 为工件顶面）
- * - holePath 在主板上需扩大为 `r + size` 挖除，由此领圈无缝补足孔壁与孔口圆弧/斜面
+ * 支持仅顶面、仅底面（通孔反面）或正反面同时倒角/倒圆角！
+ * - center = (0, 0, 0)（Three.js 坐标系：Y=0 为工件顶面，Y=-thicknessZ 为工件底面）
+ * - holePath 在主板上需扩大为 `r + Math.max(topSize, bottomSize)` 挖除，由此领圈无缝补足孔壁与孔口斜面/圆弧
  */
 export function buildHoleTopEdgeCollarGeometry(params: {
   radius: number;
   depth: number;
   thicknessZ: number;
   through: boolean;
-  kind: 'chamfer' | 'fillet';
-  size: number;
+  kind?: 'chamfer' | 'fillet' | 'none';
+  size?: number;
+  bottomKind?: 'chamfer' | 'fillet' | 'none';
+  bottomSize?: number;
 }): THREE.BufferGeometry {
-  const { radius: r, depth, thicknessZ: lz, through, kind, size: rawSize } = params;
+  const {
+    radius: r,
+    depth,
+    thicknessZ: lz,
+    through,
+    kind = 'none',
+    size: rawSize = 0,
+    bottomKind = 'none',
+    bottomSize: rawBottomSize = 0,
+  } = params;
   const dep = Math.min(lz, Math.max(0.3, depth));
-  const s = Math.max(0.2, Math.min(rawSize, r * 0.65, dep * 0.72, lz * 0.45, 5.0));
-  const skirtH = through || dep >= lz - 0.15 ? lz : dep;
+  const isThrough = through || dep >= lz - 0.15;
+  const skirtH = isThrough ? lz : dep;
 
-  // LatheGeometry 绕 Y 轴旋转：轮廓按顺/逆向保证 +Y 朝上、-r 朝孔内法线朝外
-  const pts: THREE.Vector2[] = [];
-  if (kind === 'fillet') {
-    const steps = 10;
-    // 凸圆弧圆心 (r + s, -s)：θ=0 在 (r+s, 0)，θ=π/2 在 (r, -s)
-    for (let i = 0; i <= steps; i++) {
-      const th = (i / steps) * (Math.PI / 2);
-      pts.push(new THREE.Vector2(r + s - s * Math.sin(th), -s + s * Math.cos(th)));
-    }
-    // 在 (r, -s) 加重复顶点形成圆弧与竖直孔壁的清晰边界线（保留圆弧内部光滑）
-    pts.push(new THREE.Vector2(r, -s));
-  } else {
-    pts.push(new THREE.Vector2(r + s, 0));
-    pts.push(new THREE.Vector2(r, -s));
-    pts.push(new THREE.Vector2(r, -s)); // 保持 45° 倒角面平坦不糊边
+  const clampOne = (val: number) =>
+    val > 0.15 ? Math.max(0.2, Math.min(val, r * 0.65, dep * 0.72, lz * 0.45, 5.0)) : 0;
+
+  let sT = kind !== 'none' ? clampOne(rawSize) : 0;
+  let sB = isThrough && bottomKind !== 'none' ? clampOne(rawBottomSize) : 0;
+
+  // 正反面同时倒角时，保证两斜面不互相穿透（留至少 15% 直孔壁）
+  if (sT > 0 && sB > 0 && sT + sB > skirtH * 0.85) {
+    const scale = (skirtH * 0.85) / (sT + sB);
+    sT *= scale;
+    sB *= scale;
   }
 
-  pts.push(new THREE.Vector2(r, -skirtH));
-  pts.push(new THREE.Vector2(r, -skirtH));
-  pts.push(new THREE.Vector2(r + s, -skirtH));
-  pts.push(new THREE.Vector2(r + s, -skirtH));
-  pts.push(new THREE.Vector2(r + s, 0));
+  const sMax = Math.max(sT, sB, 0.2);
+
+  // LatheGeometry 绕 Y 轴旋转：轮廓按顺向保证顶面 +Y 朝上、孔壁 -r 朝孔内、底面 -Y 朝下
+  const pts: THREE.Vector2[] = [];
+  pts.push(new THREE.Vector2(r + sMax, 0));
+
+  // 1) 顶面孔口过渡
+  if (sT > 0) {
+    if (sMax > sT + 1e-4) {
+      pts.push(new THREE.Vector2(r + sT, 0));
+      pts.push(new THREE.Vector2(r + sT, 0)); // 保持顶面平面与倒角折边清晰
+    }
+    if (kind === 'fillet') {
+      const steps = 10;
+      for (let i = 0; i <= steps; i++) {
+        const th = (i / steps) * (Math.PI / 2);
+        pts.push(new THREE.Vector2(r + sT - sT * Math.sin(th), -sT + sT * Math.cos(th)));
+      }
+      pts.push(new THREE.Vector2(r, -sT));
+    } else {
+      pts.push(new THREE.Vector2(r, -sT));
+      pts.push(new THREE.Vector2(r, -sT)); // 保持 45° 倒角面平坦不糊边
+    }
+  } else {
+    pts.push(new THREE.Vector2(r, 0));
+    pts.push(new THREE.Vector2(r, 0));
+  }
+
+  // 2) 竖直孔壁至底面过渡起点
+  pts.push(new THREE.Vector2(r, -skirtH + sB));
+  pts.push(new THREE.Vector2(r, -skirtH + sB));
+
+  // 3) 底面（反面）孔口过渡
+  if (sB > 0) {
+    if (bottomKind === 'fillet') {
+      const steps = 10;
+      for (let i = 1; i <= steps; i++) {
+        const th = (i / steps) * (Math.PI / 2);
+        pts.push(new THREE.Vector2(r + sB - sB * Math.cos(th), -skirtH + sB - sB * Math.sin(th)));
+      }
+      pts.push(new THREE.Vector2(r + sB, -skirtH));
+    } else {
+      pts.push(new THREE.Vector2(r + sB, -skirtH));
+      pts.push(new THREE.Vector2(r + sB, -skirtH));
+    }
+  }
+
+  // 4) 底面外缘与外侧闭合壁
+  if (sMax > sB + 1e-4 || sB === 0) {
+    pts.push(new THREE.Vector2(r + sMax, -skirtH));
+    pts.push(new THREE.Vector2(r + sMax, -skirtH));
+  }
+  pts.push(new THREE.Vector2(r + sMax, 0));
 
   const geo = new THREE.LatheGeometry(pts, 44);
   geo.computeVertexNormals();

@@ -93,6 +93,63 @@ def _surface_heightfield(part: PartModel, step: float):
     return xs, ys, h
 
 
+def _apply_drop_cutter_offset(xs, ys, h, tool_radius: float, corner_radius: float = 0.0, is_ball_nose: bool = False):
+    """Drop-Cutter 刀具底部包络补偿：将顶面高度场按刀具几何做最大卷积，防止斜面/侧壁过切。
+
+    返回补偿后的刀尖中心高度场 h_cl（与 h 同 shape）。
+    """
+    import numpy as np
+
+    r = max(0.0, float(tool_radius))
+    if r <= 1e-4 or len(xs) < 2 or len(ys) < 2:
+        return h
+    dx = max(1e-4, float(xs[1] - xs[0]))
+    dy = max(1e-4, float(ys[1] - ys[0]))
+    rx = min(24, int(np.ceil(r / dx)))
+    ry = min(24, int(np.ceil(r / dy)))
+    if rx <= 0 and ry <= 0:
+        return h
+
+    ny, nx = h.shape
+    h_cl = np.full_like(h, -1e9)
+    cr = r if is_ball_nose else max(0.0, min(r, float(corner_radius or 0.0)))
+    flat_r = max(0.0, r - cr)
+
+    for dj in range(-ry, ry + 1):
+        oy_mm = dj * dy
+        for di in range(-rx, rx + 1):
+            ox_mm = di * dx
+            dist = float(np.hypot(ox_mm, oy_mm))
+            if dist > r + 1e-6:
+                continue
+            # 刀尖参考点位于刀具底部中心：距离中心 dist 处刀刃抬升量 tool_dz >= 0
+            if cr > 1e-6 and dist > flat_r:
+                dr = min(cr, dist - flat_r)
+                tool_dz = cr - float(np.sqrt(max(0.0, cr * cr - dr * dr)))
+            else:
+                tool_dz = 0.0
+
+            src_y0 = max(0, dj)
+            src_y1 = ny + min(0, dj)
+            dst_y0 = max(0, -dj)
+            dst_y1 = ny - max(0, dj)
+            src_x0 = max(0, di)
+            src_x1 = nx + min(0, di)
+            dst_x0 = max(0, -di)
+            dst_x1 = nx - max(0, di)
+            if src_y1 <= src_y0 or src_x1 <= src_x0:
+                continue
+            src = h[src_y0:src_y1, src_x0:src_x1]
+            valid_src = src > -1e8
+            if not valid_src.any():
+                continue
+            cand = np.where(valid_src, src - tool_dz, -1e9)
+            dst = h_cl[dst_y0:dst_y1, dst_x0:dst_x1]
+            np.maximum(dst, cand, out=dst)
+    # 仅保留原始有效域附近，避免外扩到空白区
+    return np.where(h > -1e8, np.maximum(h, h_cl), h_cl)
+
+
 def _marching_squares_contours(xs, ys, h, z):
     """高度场在指定 Z 平面上的等高线（折线集合）。用于 surface_waterline 等高精加工。"""
     ny, nx = h.shape

@@ -435,6 +435,8 @@ def compile_parametric_spec(
     is_through = (bool(through_raw) and depth >= lz - 0.5) if through_raw is not None else (shape == "hole" and depth >= lz - 0.5)
     chamfer = max(0.0, float(spec.get("chamfer", 0.0)))
     top_fillet = max(0.0, float(spec.get("top_fillet", 0.0)))
+    bottom_chamfer = max(0.0, float(spec.get("bottom_chamfer", 0.0))) if is_through else 0.0
+    bottom_fillet = max(0.0, float(spec.get("bottom_fillet", 0.0))) if is_through else 0.0
     notes = str(spec.get("notes") or "由参数化 CAD 几何内核精确编译")
 
     if shape in (
@@ -619,6 +621,8 @@ def compile_parametric_spec(
                         thread_spec=t_spec if (t_spec in METRIC_TAP_DRILL_MM) else None,
                         chamfer=chamfer,
                         top_fillet=top_fillet,
+                        bottom_chamfer=bottom_chamfer,
+                        bottom_fillet=bottom_fillet,
                         notes=notes,
                     )
                 )
@@ -939,6 +943,10 @@ def apply_atomic_operations(
                     f.chamfer = max(0.0, round(float(op["chamfer"]), 2))
                 if op.get("top_fillet") is not None:
                     f.top_fillet = max(0.0, round(float(op["top_fillet"]), 2))
+                if op.get("bottom_chamfer") is not None:
+                    f.bottom_chamfer = max(0.0, round(float(op["bottom_chamfer"]), 2))
+                if op.get("bottom_fillet") is not None:
+                    f.bottom_fillet = max(0.0, round(float(op["bottom_fillet"]), 2))
                 if op.get("thread_spec") is not None:
                     ts = str(op["thread_spec"]).upper().strip()
                     f.thread_spec = ts if ts in METRIC_TAP_DRILL_MM else None
@@ -1150,5 +1158,27 @@ def verify_and_repair_part_consistency(
                             _h.y = round(_py, 2)
                         repairs.append(f"方阵自检：4 个 Ø{_dia:g} 孔原排成一条线 → 已重排成 {_sqdx:g}×{_sqdy:g} 方阵")
                     break
+
+    # 6. 正反面 / 底面通孔倒角一致性补全（防 AI 嘴上说正反面倒角却只写了正面 chamfer）
+    _cancel_bevel = bool(re.search(r"取消|去掉|删掉|不要|清零|归零", user_prompt or ""))
+    _want_both_sides = bool(re.search(r"正反面|正反两面|双面|两面|上下两面|上下都", combined_text))
+    _want_bottom_side = _want_both_sides or bool(re.search(r"底面|反面|背面|底部", combined_text))
+    _want_bevel = bool(re.search(r"倒角|倒斜角|倒圆角|倒\s*[CcRr]\s*\d|去毛刺", combined_text))
+    if _want_bevel and _want_bottom_side and not _cancel_bevel:
+        _synced_cnt = 0
+        for _hf in part.features:
+            if not _hf.enabled or _hf.type != "hole":
+                continue
+            _is_thru = bool(_hf.through) or (_hf.depth >= part.thickness_z - 0.15)
+            if not _is_thru:
+                continue
+            if _hf.chamfer > 0.15 and _hf.bottom_chamfer <= 0.15:
+                _hf.bottom_chamfer = _hf.chamfer
+                _synced_cnt += 1
+            elif _hf.top_fillet > 0.15 and _hf.bottom_fillet <= 0.15:
+                _hf.bottom_fillet = _hf.top_fillet
+                _synced_cnt += 1
+        if _synced_cnt > 0:
+            repairs.append(f"一致核验已为 {_synced_cnt} 个通孔同步补齐底面（反面）倒角")
 
     return part, repairs

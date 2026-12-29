@@ -1,14 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Loader2, Play, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Loader2, Play, Sparkles, Trash2, X } from 'lucide-react';
 import { runGlobalCommand } from '../api/client';
 import type {
   AgentSettings,
+  AIChatTurn,
   AIProviderConfig,
   GlobalCommandResponse,
   GlobalOption,
   MachineProfile,
   OperationOverride,
+  OperationPlan,
   PartModel,
+  SafetyCheckItem,
   ToolItem,
 } from '../types/cnc';
 
@@ -23,12 +26,17 @@ interface GlobalAIDialogProps {
   overrides: OperationOverride[];
   settings: AgentSettings;
   aiConfig: AIProviderConfig;
+  safetyChecks?: SafetyCheckItem[];
+  operations?: OperationPlan[];
   onApply: (result: GlobalCommandResponse) => void;
 }
 
 const EXAMPLES = [
   '把机床换成 Haas VF-2',
   '把材料换成 6061 铝',
+  '把整个模型等比例放大两倍',
+  '四角加 4 个 Ø6 通孔',
+  '加一把 Ø3 4刃铝用立铣刀',
   '打开高速平滑，并打开圆弧插补',
   '所有孔转速降到 1500、进给 200',
   '通槽两端各延伸 5mm',
@@ -64,6 +72,8 @@ export const GlobalAIDialog: React.FC<GlobalAIDialogProps> = ({
   overrides,
   settings,
   aiConfig,
+  safetyChecks,
+  operations,
   onApply,
 }) => {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -71,6 +81,7 @@ export const GlobalAIDialog: React.FC<GlobalAIDialogProps> = ({
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<GlobalCommandResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const [history, setHistory] = useState<AIChatTurn[]>([]);
   const goalRef = useRef<HTMLTextAreaElement | null>(null);
   const [mentionMenu, setMentionMenu] = useState<{ start: number; query: string } | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
@@ -127,18 +138,36 @@ export const GlobalAIDialog: React.FC<GlobalAIDialogProps> = ({
         mentionItems.push({ kind: 'tool', id: t.id, label: `T${t.t_number} ${t.name}` });
       }
     }
-    for (const m of machines.slice(0, 5)) {
+    for (const m of machines) {
       if (goal.includes('@' + m.name)) mentionItems.push({ kind: 'machine', id: m.id, label: m.name });
     }
-    for (const m of materials.slice(0, 5)) {
+    for (const m of materials) {
       if (goal.includes('@' + m.name)) mentionItems.push({ kind: 'material', id: m.id, label: m.name });
     }
-    for (const f of (part?.features ?? []).slice(0, 5)) {
+    for (const f of (part?.features ?? [])) {
       if (goal.includes('@' + f.name)) mentionItems.push({ kind: 'feature', id: f.id, label: f.name });
     }
     try {
+      const compactSafety = (safetyChecks ?? []).slice(0, 20).map((s) => ({
+        title: s.title,
+        status: s.status,
+        detail: s.detail,
+        suggestion: s.suggestion,
+      }));
+      const compactOps = (operations ?? []).slice(0, 25).map((op) => ({
+        order: op.order,
+        op_label: op.op_label,
+        feature_name: op.feature_name,
+        tool_name: op.tool_name,
+        status: op.status,
+        skipped: Boolean(op.skipped),
+        skip_reason: op.skip_reason ?? '',
+        load_percent: op.load_percent,
+        estimated_seconds: op.estimated_seconds,
+      }));
+      const userText = goal.trim();
       const res = await runGlobalCommand({
-        goal: goal.trim(),
+        goal: userText,
         part,
         machine,
         machines,
@@ -148,8 +177,18 @@ export const GlobalAIDialog: React.FC<GlobalAIDialogProps> = ({
         settings,
         ai_config: aiConfig,
         mentions: mentionItems,
+        chat_history: history.slice(-12),
+        safety_checks: compactSafety,
+        operations_summary: compactOps,
       });
       setResult(res);
+      if (res.used_live_ai) {
+        setHistory((prev) => [
+          ...prev.slice(-10),
+          { role: 'user', content: userText },
+          { role: 'assistant', content: res.summary },
+        ]);
+      }
     } catch (e) {
       setErrorMsg(String(e));
     } finally {
@@ -188,6 +227,23 @@ export const GlobalAIDialog: React.FC<GlobalAIDialogProps> = ({
         (k) => result.settings && result.settings[k] !== settings[k],
       )
     : [];
+
+  const hasApplicableChanges = Boolean(
+    result &&
+      result.used_live_ai &&
+      (result.machine_id ||
+        result.material_id ||
+        result.scale_factor ||
+        result.updated_part ||
+        result.updated_tools ||
+        result.settings ||
+        result.overrides ||
+        result.goto_step ||
+        (result.undo_steps ?? 0) > 0 ||
+        (result.redo_steps ?? 0) > 0 ||
+        result.export_action ||
+        (result.applied_notes?.length ?? 0) > 0),
+  );
 
   return (
     <dialog
@@ -297,6 +353,17 @@ export const GlobalAIDialog: React.FC<GlobalAIDialogProps> = ({
             <span className="text-[11px] text-slate-400">
               刀具: {tools.filter((t) => t.enabled !== false).slice(0, 5).map((t) => 'T' + t.t_number + ' Ø' + t.diameter).join(' · ')}
             </span>
+            {history.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setHistory([])}
+                className="h-7 px-2 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-[11px] text-slate-500 inline-flex items-center gap-1"
+                title="清空多轮对话记忆"
+              >
+                <Trash2 className="w-3 h-3" />
+                清空记忆 ({Math.floor(history.length / 2)})
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void run()}
@@ -321,20 +388,45 @@ export const GlobalAIDialog: React.FC<GlobalAIDialogProps> = ({
                 </div>
                 {result.provider_label && <div className="text-[11px] opacity-75 mt-0.5">{result.provider_label}</div>}
               </div>
+              {(result.warnings ?? []).length > 0 && (
+                <div className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-[11px] text-red-900 space-y-1">
+                  <div className="font-semibold flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                    应用前行程/安全预警
+                  </div>
+                  {(result.warnings ?? []).map((w, idx) => (
+                    <div key={`warn-${idx}`}>· {w}</div>
+                  ))}
+                </div>
+              )}
               {result.used_live_ai && (
                 <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-700 space-y-1">
                   <div className="font-semibold text-slate-800">将应用的更改</div>
                   {result.machine_id && <div>· 机床 → {machines.find((m) => m.id === result.machine_id)?.name || result.machine_id}</div>}
                   {result.material_id && <div>· 材料 → {materials.find((m) => m.id === result.material_id)?.name || result.material_id}</div>}
+                  {result.scale_factor && <div>· 模型等比缩放 → ×{result.scale_factor}（含全部特征/孔径/深度/圆角/草图）</div>}
+                  {(result.part_notes ?? []).map((n, idx) => (
+                    <div key={`pn-${idx}`}>· {n}</div>
+                  ))}
+                  {(result.tool_notes ?? []).map((n, idx) => (
+                    <div key={`tn-${idx}`}>· {n}</div>
+                  ))}
+                  {(result.applied_notes ?? []).map((n, idx) => (
+                    <div key={`an-${idx}`}>· {n}</div>
+                  ))}
                   {settingDiffs.map((k) => (
                     <div key={k}>· {SETTING_LABELS[k]} → {String(result.settings?.[k])}</div>
                   ))}
                   {result.overrides && (
                     <div>· 工艺参数：更新 {result.overrides.length} 个特征的 overrides</div>
                   )}
+                  {(result.undo_steps ?? 0) > 0 && <div>· 撤销最近 {result.undo_steps} 步建模操作</div>}
+                  {(result.redo_steps ?? 0) > 0 && <div>· 重做 {result.redo_steps} 步建模操作</div>}
+                  {result.export_action === 'step' && <div>· 立即导出 STEP 3D 模型</div>}
+                  {result.export_action === 'gcode' && <div>· 跳转至「导出 G 代码」步骤</div>}
                   {result.goto_step && <div>· 跳转到第 {result.goto_step} 步</div>}
-                  {!result.machine_id && !result.material_id && !result.settings && !result.overrides && !result.goto_step && (
-                    <div className="text-slate-500">没有可应用的更改（可能没理解，换个说法试试）</div>
+                  {!hasApplicableChanges && (
+                    <div className="text-slate-500">没有可应用的更改（可能为纯问答解释，或需要换个说法）</div>
                   )}
                 </div>
               )}
@@ -349,7 +441,7 @@ export const GlobalAIDialog: React.FC<GlobalAIDialogProps> = ({
           <button
             type="button"
             onClick={() => result && onApply(result)}
-            disabled={!result || loading || !result.used_live_ai}
+            disabled={!hasApplicableChanges || loading}
             className="h-8 px-3 rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white text-xs font-medium"
           >
             应用全局调整

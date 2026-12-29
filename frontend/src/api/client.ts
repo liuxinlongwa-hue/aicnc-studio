@@ -60,8 +60,37 @@ export function runGlobalCommand(payload: {
   settings: AgentSettings;
   ai_config?: AIProviderConfig | null;
   mentions?: { kind: 'tool' | 'feature' | 'machine' | 'material'; id: string; label?: string }[];
+  chat_history?: AIChatTurn[];
+  safety_checks?: Array<Record<string, unknown>>;
+  operations_summary?: Array<Record<string, unknown>>;
 }): Promise<GlobalCommandResponse> {
   return requestJson<GlobalCommandResponse>(`${API_BASE}/ai/global-command`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface GlobalCapabilityItem {
+  name: string;
+  order: number;
+  description: string;
+  json_spec: string;
+}
+
+/** 获取全局 AI 助手当前已注册的全部能力（与后端注册表自动同步）。 */
+export function fetchGlobalCapabilities(): Promise<{ capabilities: GlobalCapabilityItem[] }> {
+  return requestJson<{ capabilities: GlobalCapabilityItem[] }>(`${API_BASE}/ai/global-capabilities`);
+}
+
+/** 对两个特征执行后端 Shapely 通用布尔运算（union / difference / intersect）。 */
+export function booleanCombineFeatures(payload: {
+  part: PartModel;
+  target_id: string;
+  tool_id: string;
+  mode?: 'union' | 'difference' | 'intersect';
+}): Promise<{ part: PartModel; notes: string[] }> {
+  return requestJson<{ part: PartModel; notes: string[] }>(`${API_BASE}/model/boolean`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -257,30 +286,40 @@ export async function buildPartFromPromptStream(
     tools?: ToolItem[];
   },
   onDelta: (text: string) => void,
+  signal?: AbortSignal,
 ): Promise<TextToCADResponse> {
   const resp = await fetch(`${API_BASE}/ai/build-from-prompt/stream`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
+    signal,
   });
   if (!resp.ok || !resp.body) throw new Error(`HTTP ${resp.status}`);
   const reader = resp.body.getReader();
   const dec = new TextDecoder();
   let buf = '';
   let result: TextToCADResponse | null = null;
+  const handleLine = (line: string) => {
+    if (!line) return;
+    const ev = JSON.parse(line);
+    if (ev.type === 'delta') onDelta(String(ev.text || ''));
+    else if (ev.type === 'result') result = ev.data as TextToCADResponse;
+    else if (ev.type === 'error') throw new Error(String(ev.message || 'AI 流式请求失败'));
+  };
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) break;
+    if (done) {
+      buf += dec.decode();
+      const tail = buf.trim();
+      if (tail) handleLine(tail);
+      break;
+    }
     buf += dec.decode(value, { stream: true });
     let idx: number;
     while ((idx = buf.indexOf('\n')) >= 0) {
       const line = buf.slice(0, idx).trim();
       buf = buf.slice(idx + 1);
-      if (!line) continue;
-      const ev = JSON.parse(line);
-      if (ev.type === 'delta') onDelta(String(ev.text || ''));
-      else if (ev.type === 'result') result = ev.data as TextToCADResponse;
-      else if (ev.type === 'error') throw new Error(String(ev.message || 'AI 流式请求失败'));
+      handleLine(line);
     }
   }
   if (!result) throw new Error('AI 流式响应缺失结果');

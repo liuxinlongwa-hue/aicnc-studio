@@ -7,7 +7,10 @@
 """
 from __future__ import annotations
 
+import logging
 import math
+
+logger = logging.getLogger(__name__)
 
 from app.models.schemas import PartModel, SketchEntity
 
@@ -243,7 +246,8 @@ def _try_solve_with_solvespace(part: PartModel, cons: list):
 
     try:
         flag = slvs.solve()
-    except Exception:
+    except Exception as exc:
+        logger.warning("SolveSpace 求解异常，平滑回退至内置求解器: %s", exc)
         return None
 
     if flag != ResultFlag.OKAY:

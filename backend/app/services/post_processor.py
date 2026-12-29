@@ -466,7 +466,10 @@ def _build_soft_jaw_fixture_file(
     al_mat = MATERIALS["al_6061"]
     lines = _build_header("O9001", "SOFT-JAW / AL-FIXTURE POCKET (5MM DEEP)", machine, al_mat, part, safe_z, 0.0)
     lines.append("( === 异形毛坯专用：先在废铝板或铝软爪上铣出 5mm 深仿形定位槽，放上毛坯即自动定零 === )")
-    lines.append("S6000 M03")
+    sj_rpm = min(machine.max_rpm, max(machine.min_rpm, 6000))
+    sj_feed = min(800, max(250, int(sj_rpm * 0.13)))
+    sj_tool_r = 3.0  # 默认 Ø6 立铣刀内偏 3mm，避免仿形槽铣大一圈导致无法定位
+    lines.append(f"S{sj_rpm} M03")
     if is_simple_controller(machine):
         lines.append("G04 P3.0")
     else:
@@ -475,10 +478,20 @@ def _build_soft_jaw_fixture_file(
     from app.services.cam_engine import compute_origin_offset
     ox, oy = compute_origin_offset(part)
     if part.part_shape == "freeform" and len(part.outline_points) >= 3:
-        pts = [(float(p[0]) - ox, float(p[1]) - oy) for p in part.outline_points]
-        pts.append(pts[0])
+        raw_pts = [(float(p[0]) - ox, float(p[1]) - oy) for p in part.outline_points]
     else:
-        pts = [(-ox, -oy), (part.length_x - ox, -oy), (part.length_x - ox, part.width_y - oy), (-ox, part.width_y - oy), (-ox, -oy)]
+        raw_pts = [(-ox, -oy), (part.length_x - ox, -oy), (part.length_x - ox, part.width_y - oy), (-ox, part.width_y - oy)]
+    pts = list(raw_pts)
+    try:
+        from shapely.geometry import Polygon as _SJPoly
+        _sp = _SJPoly(raw_pts).buffer(-sj_tool_r, join_style=2)
+        if not _sp.is_empty:
+            _sp_one = max(_sp.geoms, key=lambda g: g.area) if hasattr(_sp, "geoms") else _sp
+            if _sp_one.geom_type == "Polygon" and len(_sp_one.exterior.coords) >= 4:
+                pts = [(float(q[0]), float(q[1])) for q in list(_sp_one.exterior.coords)[:-1]]
+    except Exception:
+        pass
+    pts.append(pts[0])
 
     for z in (-2.5, -5.0):
         lines.append(f"( SOFT JAW LAYER Z={_fmt(z, force_dot)} )")
@@ -486,7 +499,7 @@ def _build_soft_jaw_fixture_file(
         lines.append(f"G00 X{_fmt(pts[0][0], force_dot)} Y{_fmt(pts[0][1], force_dot)}")
         lines.append(f"G01 Z{_fmt(z, force_dot)} F250")
         for x, y in pts[1:]:
-            lines.append(f"G01 X{_fmt(x, force_dot)} Y{_fmt(y, force_dot)} F800")
+            lines.append(f"G01 X{_fmt(x, force_dot)} Y{_fmt(y, force_dot)} F{sj_feed}")
         lines.append(f"G00 Z{_fmt(safe_z, force_dot)}")
 
     lines.extend(_build_footer(machine, safe_z, 0.0))
@@ -547,10 +560,12 @@ def _build_flip_op2_file(
         lines.append("G04 P3.0")
     lines.extend(_emit_coolant_on(ref_op.coolant_mode, machine))
 
-    x_min = -r * 0.5 - 2.0
-    x_max = part.length_x + r * 0.5 + 2.0
-    y_min = r * 0.3
-    y_max = part.width_y - r * 0.3
+    from app.services.cam_engine import compute_origin_offset
+    ox_flip, oy_flip = compute_origin_offset(part)
+    x_min = -ox_flip - r * 0.5 - 2.0
+    x_max = part.length_x - ox_flip + r * 0.5 + 2.0
+    y_min = -oy_flip + r * 0.3
+    y_max = part.width_y - oy_flip - r * 0.3
 
     for li in range(1, layers + 1):
         z = -min(cut_amount, li * ap)

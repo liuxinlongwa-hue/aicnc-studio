@@ -153,8 +153,8 @@ function loadSavedWorkspace(): SavedWorkspace | null {
       if (parsed.part) parsed.part = inferHasBody(parsed.part);
       return parsed;
     }
-  } catch {
-    // ignore storage errors
+  } catch (err) {
+    console.warn('[AICNC] 读取本地工作区缓存失败:', err);
   }
   return null;
 }
@@ -163,8 +163,8 @@ function loadSavedAIConfig(): AIProviderConfig {
   try {
     const raw = localStorage.getItem('aicnc_ai_config_v2');
     if (raw) return { ...DEFAULT_AI_CONFIG, ...JSON.parse(raw) };
-  } catch {
-    // ignore storage errors
+  } catch (err) {
+    console.warn('[AICNC] 读取本地工作区缓存失败:', err);
   }
   return DEFAULT_AI_CONFIG;
 }
@@ -299,6 +299,14 @@ export default function App() {
   const [planElapsed, setPlanElapsed] = useState(0);
   const [planError, setPlanError] = useState<string | null>(null);
   const [planReloadNonce, setPlanReloadNonce] = useState(0);
+  const lastConsumedReloadNonceRef = useRef(0);
+
+  // 仅包含影响 CAM 刀路与 G 代码的几何字段签名：避免 2D 草图画构造线/拖点时每笔触发全量 /api/plan
+  const camPartSignature = useMemo(() => {
+    if (!part) return '';
+    const { sketch_entities: _se, sketch_constraints: _sc, sketch_dimensions: _sd, ...camPart } = part;
+    return JSON.stringify(camPart);
+  }, [part]);
 
   const [selectedFeatureIds, setSelectedFeatureIds] = useState<string[]>([]);
   const [selectedGeomRefs, setSelectedGeomRefs] = useState<SelectedGeomRef[]>([]);
@@ -408,8 +416,9 @@ export default function App() {
           autoApplyAI,
         };
         localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(snapshot));
-      } catch {
-        // ignore quota errors
+      } catch (err) {
+        console.warn('[AICNC] 保存本地工作区缓存失败（可能空间不足）:', err);
+        showGlobalToast('本地浏览器自动保存空间已满，建议点击顶栏「保存」下载 .aicnc.json 工程文件备份');
       }
     }, 250);
     return () => window.clearTimeout(timer);
@@ -441,9 +450,11 @@ export default function App() {
 
   // 2. 实时重算工艺 + 刀路 + G 代码 + 安全体检
   useEffect(() => {
-    if (!part) return;
+    const curPart = partRef.current;
+    if (!curPart || !camPartSignature) return;
     let cancelled = false;
     let planController: AbortController | null = null;
+    const shouldBypassCache = planReloadNonce > lastConsumedReloadNonceRef.current;
     const timer = window.setTimeout(async () => {
       planController = new AbortController();
       setPlanLoading(true);
@@ -451,7 +462,7 @@ export default function App() {
       try {
         const activeCustomMachine = customMachines.find((m) => m.id === machineId) ?? null;
         const res = await generatePlan({
-          part,
+          part: curPart,
           machine_id: machineId,
           custom_machine: activeCustomMachine,
           machine_override: machineOverride,
@@ -469,7 +480,10 @@ export default function App() {
           overrides,
           global_cut: globalCut,
           custom_gcode: customGcode,
-        }, { signal: planController.signal, bypassCache: planReloadNonce > 0 });
+        }, { signal: planController.signal, bypassCache: shouldBypassCache });
+        if (shouldBypassCache) {
+          lastConsumedReloadNonceRef.current = planReloadNonce;
+        }
         if (!cancelled) {
           setPlan(res);
           setPlanError(null);
@@ -492,7 +506,7 @@ export default function App() {
       window.clearTimeout(timer);
     };
   }, [
-    part,
+    camPartSignature,
     machineId,
     customMachines,
     machineOverride,
@@ -1511,7 +1525,12 @@ export default function App() {
         setAiParamResult(null);
       }
     }
-    if (res.material_id && part) {
+    if (res.updated_part) {
+      updatePartWithHistory(
+        res.updated_part,
+        res.scale_factor ? `AI 全局：模型等比缩放 ×${res.scale_factor}` : 'AI 全局：更新模型/材料',
+      );
+    } else if (res.material_id && part) {
       updatePartWithHistory({ ...part, material_id: res.material_id }, 'AI 全局：切换材料');
     }
     const s = res.settings;
@@ -1527,10 +1546,22 @@ export default function App() {
       setCutAggressiveness(s.cut_aggressiveness);
       setToolChangeMode(s.tool_change_mode);
     }
+    if (res.updated_tools) setTools(res.updated_tools);
     if (res.overrides) setOverrides(res.overrides);
-    if (res.goto_step) handleSelectTab(res.goto_step);
+    if ((res.undo_steps ?? 0) > 0) {
+      undoSteps(res.undo_steps ?? 0);
+    } else if ((res.redo_steps ?? 0) > 0) {
+      redoSteps(res.redo_steps ?? 0);
+    }
+    if (res.export_action === 'step') {
+      void handleExportStepTop();
+    } else if (res.export_action === 'gcode') {
+      handleSelectTab(5);
+    } else if (res.goto_step) {
+      handleSelectTab(res.goto_step);
+    }
     setGlobalAiOpen(false);
-    showGlobalToast('已应用全局 AI 调整');
+    showGlobalToast(res.warnings?.length ? `已应用全局 AI 调整（注意 ${res.warnings.length} 条行程/安全预警）` : '已应用全局 AI 调整');
   };
 
 
@@ -1555,7 +1586,7 @@ export default function App() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (sketchMode || aiDialogOpen || toolDialogOpen) return;
+      if (sketchMode || aiDialogOpen || toolDialogOpen || agentDialogOpen || globalAiOpen) return;
       if (isEditable(e.target) || isEditable(document.activeElement)) return;
       const curPart = partRef.current;
       if (!curPart) return;
@@ -1678,6 +1709,9 @@ export default function App() {
           (prev) => ({
             ...prev,
             features: prev.features.filter((f) => !delIds.has(f.id)),
+            sketch_entities: (prev.sketch_entities ?? []).filter(
+              (se) => !se.linked_feature_id || !delIds.has(se.linked_feature_id),
+            ),
           }),
           `删除 ${delIds.size} 个特征`,
         );
@@ -1776,8 +1810,8 @@ export default function App() {
   };
 
   const handleChangeOrigin = (mode: OriginMode) => {
-    if (!part) return;
-    setPart({ ...part, origin_mode: mode });
+    if (!part || part.origin_mode === mode) return;
+    updatePartWithHistory((prev) => ({ ...prev, origin_mode: mode }), `切换 G54 原点：${mode}`);
   };
 
   const handleUpdateOverride = (ov: OperationOverride) => {
@@ -1941,6 +1975,8 @@ export default function App() {
       minimizeToolChanges,
       tools,
       overrides,
+      globalCut,
+      customGcode,
       currentStep,
       useArcs,
       useLineNumbers,
@@ -1949,6 +1985,9 @@ export default function App() {
       workRotationDeg,
       includeDryRunTrace,
       includeSoftJawFixture,
+      aiMessages,
+      recentActions,
+      autoApplyAI,
     };
     const jsonText = JSON.stringify(payload, null, 2);
     const filename = `${(part.name || 'aicnc_project').replace(/[\\/:*?"<>|]/g, '_')}.aicnc.json`;
@@ -2018,6 +2057,18 @@ export default function App() {
       if (typeof data.minimizeToolChanges === 'boolean') setMinimizeToolChanges(data.minimizeToolChanges);
       if (Array.isArray(data.tools) && data.tools.length > 0) setTools(data.tools);
       if (Array.isArray(data.overrides)) setOverrides(data.overrides);
+      if (data.globalCut) setGlobalCut(data.globalCut);
+      if (data.customGcode) setCustomGcode(data.customGcode);
+      if (typeof data.useArcs === 'boolean') setUseArcs(data.useArcs);
+      if (typeof data.useLineNumbers === 'boolean') setUseLineNumbers(data.useLineNumbers);
+      if (typeof data.useHsmSmoothing === 'boolean') setUseHsmSmoothing(data.useHsmSmoothing);
+      if (typeof data.includeFlipSetup === 'boolean') setIncludeFlipSetup(data.includeFlipSetup);
+      if (typeof data.workRotationDeg === 'number') setWorkRotationDeg(data.workRotationDeg);
+      if (typeof data.includeDryRunTrace === 'boolean') setIncludeDryRunTrace(data.includeDryRunTrace);
+      if (typeof data.includeSoftJawFixture === 'boolean') setIncludeSoftJawFixture(data.includeSoftJawFixture);
+      if (Array.isArray(data.aiMessages)) setAiMessages(data.aiMessages);
+      if (Array.isArray(data.recentActions)) setRecentActions(data.recentActions);
+      if (typeof data.autoApplyAI === 'boolean') setAutoApplyAI(data.autoApplyAI);
       setSelectedFeatureIds([]);
       setSelectedGeomRefs([]);
       setSketchMode(false);
@@ -2025,7 +2076,8 @@ export default function App() {
       setCurrentStep(1);
       setHasUnsavedChanges(false);
       showGlobalToast(`已加载工程「${data.part.name}」`);
-    } catch {
+    } catch (err) {
+      console.warn('[AICNC] 读取工程文件失败:', err);
       showGlobalToast('读取工程文件失败，请确认是有效的 .aicnc.json 文件');
     }
   };
@@ -2099,6 +2151,7 @@ export default function App() {
           onToggleSelect={handleToggleFeature}
           onToggleEnable={handleToggleEnableFeature}
           onDeleteFeature={handleDeleteFeature}
+          onMoveFeatureOrder={handleMoveFeatureOrder}
           onDeleteStock={handleDeleteStock}
           onDeleteBody={handleDeleteBody}
           onRestoreStock={handleRestoreStock}
@@ -2199,6 +2252,7 @@ export default function App() {
           {/* Fusion 360 风格 2D 参数化草图画板覆盖层（仅在建模阶段点击「2D 草图绘制」或选中某面「在此面新建 2D 草图」开启） */}
           {sketchMode && currentStep === 1 && (
             <div
+              data-sketch-canvas="1"
               className={
                 sketchAnim === 'enter'
                   ? 'sketch-plane-enter absolute inset-0 z-40'
@@ -2207,7 +2261,7 @@ export default function App() {
                     : 'absolute inset-0 z-40'
               }
             >
-            <React.Suspense fallback={null}>
+            <React.Suspense fallback={<div className="h-full w-full flex items-center justify-center bg-[#f1f5f9] text-xs text-slate-500">正在加载 2D 草图画布...</div>}>
             <SketchCanvas2D
               part={part}
               tools={tools}
@@ -2475,8 +2529,8 @@ export default function App() {
           </div>
         </section>
 
-        {/* 右侧精密属性检查器（沉稳冷灰底托起纯白卡片，高级简约层次分明） */}
-        <aside className="w-[396px] xl:w-[444px] shrink-0 bg-[#e6ecf4] border-l border-[#cad4e2] flex flex-col min-h-0">
+        {/* 右侧精密属性检查器（2D 草图模式下自动隐藏释放全宽；1280px 下收窄至 356px 给 3D 视口留足空间） */}
+        <aside className={`${sketchMode ? 'hidden' : 'flex'} w-[356px] 2xl:w-[416px] shrink-0 bg-[#e6ecf4] border-l border-[#cad4e2] flex-col min-h-0`}>
           {/* 阶段标题条（深石墨蓝呼应顶部工作站导航，视觉锚点极清晰） */}
           <div className="relative h-10 px-3.5 border-b border-[#2d3545] bg-[#1f2633] flex items-center gap-2.5 shrink-0">
             <span className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#2563eb] via-[#3b82f6] to-transparent" />
@@ -2632,23 +2686,42 @@ export default function App() {
             )}
           </div>
 
-          {/* 底部单页直达操作栏（任意界面 1 键仿真切削 / 1 键导出 G 代码，不再点上一步/下一步） */}
+          {/* 底部向导主流程 + 快捷导出操作栏（Step 1~3 明确提示下一步，Step 4 播停仿真，Step 5 打包导出） */}
           <div className="px-3 py-2.5 border-t border-[#d5dce6] bg-[#eef0f4] flex items-center justify-between gap-2 shrink-0">
-            <button
-              id="tour-next-btn"
-              type="button"
-              disabled={!plan || (plan.toolpath_segments?.length ?? 0) === 0}
-              onClick={handleQuickToggleSim}
-              className={`h-8 px-3 rounded text-xs font-medium inline-flex items-center gap-1.5 transition-colors shadow-sm ${
-                simPlaying
-                  ? 'bg-amber-600 hover:bg-amber-700 text-white'
-                  : 'bg-[#181b20] hover:bg-slate-800 disabled:bg-slate-300 text-white'
-              }`}
-              title={currentStep === 4 ? '播放/暂停 3D 实时切削仿真' : '直接切换到「仿真与体检」看实时切削'}
-            >
-              {currentStep === 4 && simPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-              <span>{currentStep === 4 ? (simPlaying ? '暂停仿真' : '继续仿真') : '去 3D 切削仿真'}</span>
-            </button>
+            {currentStep <= 3 ? (
+              <button
+                id="tour-next-btn"
+                type="button"
+                onClick={() => handleSelectTab(currentStep + 1)}
+                className="h-8 px-3 rounded text-xs font-medium inline-flex items-center gap-1.5 transition-colors shadow-sm bg-[#181b20] hover:bg-slate-800 text-white"
+                title={`进入第 ${currentStep + 1} 步`}
+              >
+                <span>
+                  {currentStep === 1
+                    ? '下一步：机床与毛坯'
+                    : currentStep === 2
+                      ? '下一步：工艺与刀路'
+                      : '下一步：3D 切削仿真'}
+                </span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            ) : (
+              <button
+                id="tour-next-btn"
+                type="button"
+                disabled={!plan || (plan.toolpath_segments?.length ?? 0) === 0}
+                onClick={handleQuickToggleSim}
+                className={`h-8 px-3 rounded text-xs font-medium inline-flex items-center gap-1.5 transition-colors shadow-sm ${
+                  simPlaying
+                    ? 'bg-amber-600 hover:bg-amber-700 text-white'
+                    : 'bg-[#181b20] hover:bg-slate-800 disabled:bg-slate-300 text-white'
+                }`}
+                title={currentStep === 4 ? '播放/暂停 3D 实时切削仿真' : '返回「仿真与体检」看实时切削'}
+              >
+                {currentStep === 4 && simPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                <span>{currentStep === 4 ? (simPlaying ? '暂停仿真' : '继续仿真') : '去 3D 切削仿真'}</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -2798,6 +2871,8 @@ export default function App() {
           tool_change_mode: toolChangeMode,
         }}
         aiConfig={aiConfig}
+        safetyChecks={plan?.safety_checks}
+        operations={plan?.operations}
         onApply={handleApplyGlobalCommand}
       />
       <ToolLibraryDialog

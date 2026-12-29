@@ -86,6 +86,8 @@ export interface FeatureItem {
   floor_finish_allowance: number;
   chamfer: number;
   top_fillet?: number;
+  bottom_chamfer?: number;
+  bottom_fillet?: number;
   boss_shape?: 'rect' | 'circle' | 'polygon';
   polygon_points?: number[][];
   engrave_text?: string;
@@ -128,7 +130,7 @@ export interface SketchEntity {
 
 export interface SketchConstraint {
   id: string;
-  kind: 'horizontal' | 'vertical' | 'parallel' | 'perpendicular' | 'equal_length' | 'concentric' | 'coincident' | 'tangent';
+  kind: 'horizontal' | 'vertical' | 'parallel' | 'perpendicular' | 'equal_length' | 'concentric' | 'coincident' | 'tangent' | 'fix' | 'midpoint';
   a: string;
   b?: string | null;
 }
@@ -681,6 +683,16 @@ export interface GlobalCommandResponse {
   settings?: AgentSettings | null;
   overrides?: OperationOverride[] | null;
   goto_step?: number | null;
+  scale_factor?: number | null;
+  updated_part?: PartModel | null;
+  part_notes?: string[];
+  updated_tools?: ToolItem[] | null;
+  tool_notes?: string[];
+  undo_steps?: number;
+  redo_steps?: number;
+  export_action?: 'step' | 'gcode' | null;
+  warnings?: string[];
+  applied_notes?: string[];
 }
 
 export interface AgentPlanResponse {

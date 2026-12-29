@@ -178,6 +178,35 @@ export function applyPatchesToPart(basePart: PartModel, patches: FeaturePatch[])
       nextPart.features = nextPart.features.map((feat) => {
         if (feat.id !== patch.feature_id) return feat;
         const updated = { ...feat, [patch.field]: patch.new_value } as FeatureItem;
+        // 移动 x/y 时同步平移 polygon_points 与 engrave_strokes，防止多边形/弯曲槽轮廓留在原位
+        if (patch.field === 'x' || patch.field === 'y') {
+          const dx = patch.field === 'x' ? (Number(patch.new_value) - Number(feat.x || 0)) : 0;
+          const dy = patch.field === 'y' ? (Number(patch.new_value) - Number(feat.y || 0)) : 0;
+          if (Math.abs(dx) > 1e-6 || Math.abs(dy) > 1e-6) {
+            if (Array.isArray(feat.polygon_points) && feat.polygon_points.length > 0) {
+              updated.polygon_points = feat.polygon_points.map((pt) => [
+                Number((pt[0] + dx).toFixed(3)),
+                Number((pt[1] + dy).toFixed(3)),
+              ]);
+            }
+            if (Array.isArray(feat.engrave_strokes) && feat.engrave_strokes.length > 0) {
+              updated.engrave_strokes = feat.engrave_strokes.map((st) =>
+                st.map((pt) =>
+                  pt.length >= 3
+                    ? [Number((pt[0] + dx).toFixed(3)), Number((pt[1] + dy).toFixed(3)), pt[2]]
+                    : [Number((pt[0] + dx).toFixed(3)), Number((pt[1] + dy).toFixed(3))]
+                )
+              );
+            }
+          }
+        }
+        // 修改盲孔深度小于板厚时自动关闭 through，防止“盲孔深度 + 通孔标记”脏状态
+        if (patch.field === 'depth' && feat.type === 'hole') {
+          const newDepth = Number(patch.new_value);
+          if (Number.isFinite(newDepth) && newDepth < nextPart.thickness_z - 0.05) {
+            updated.through = false;
+          }
+        }
         if (patch.field === 'top_fillet' && Number(patch.new_value) > 0) {
           updated.chamfer = 0;
         } else if (patch.field === 'chamfer' && Number(patch.new_value) > 0) {

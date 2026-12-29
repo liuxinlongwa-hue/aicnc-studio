@@ -232,21 +232,21 @@ export const Step4SimulateCheck: React.FC<Step4SimulateCheckProps> = React.memo(
         ))}
       </div>
 
-      {/* 多层 dexel 倒扣体检 */}
+      {/* 3 轴可达性检查（防倒扣漏铣） */}
       <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-3 space-y-1.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-indigo-900">多层 dexel 倒扣体检</span>
+          <span className="text-xs font-semibold text-indigo-900">3 轴可达性检查（防倒扣漏铣）</span>
           <button
             type="button"
             disabled={undercutBusy}
             onClick={runUndercutCheck}
             className="h-6 px-2 rounded border border-indigo-300 bg-white hover:bg-indigo-100 text-[11px] font-medium text-indigo-800 disabled:opacity-50"
           >
-            {undercutBusy ? '分析中…' : (undercutRes ? '重新体检' : '运行倒扣体检')}
+            {undercutBusy ? '分析中…' : (undercutRes ? '重新检查' : '开始检查')}
           </button>
         </div>
         <div className="text-[11px] leading-relaxed text-indigo-900/80">
-          用内核三角网格逐列沿 Z 求交，看有无「同列多层实体 / 悬空」——3 轴自上而下铣不到这些地方。
+          自动检查模型是否存在“上宽下窄”或悬空倒扣结构——普通三轴立铣刀自上而下无法一次加工此类部位。
         </div>
         {undercutRes && (
           <div

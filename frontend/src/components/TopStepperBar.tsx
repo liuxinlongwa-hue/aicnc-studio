@@ -288,6 +288,13 @@ export const TopStepperBar: React.FC<TopStepperBarProps> = React.memo(({
                   : 'text-slate-400 hover:text-slate-100 hover:bg-[#1f242c]'
               }`}
             >
+              <span
+                className={`inline-flex items-center justify-center w-4 h-4 rounded-full text-[10px] font-semibold shrink-0 ${
+                  isActive ? 'bg-[#3b82f6] text-white' : 'bg-[#2a313d] text-slate-400'
+                }`}
+              >
+                {st.num}
+              </span>
               <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-[#3b82f6]' : 'text-slate-400'}`} />
               <span>{st.title}</span>
               {stepStatus?.[st.num] && (

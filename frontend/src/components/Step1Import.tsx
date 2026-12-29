@@ -266,8 +266,11 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
       }
     }
 
-    // 1.6 高频工艺指令（本地快车道，不依赖 LLM 是否认识这些新能力）
+    // 1.6 高频单一短指令（本地快车道）：仅在无复合意图（不含逗号/并列修饰/新增特征要求）时命中，避免劫持 LLM
     {
+      const isSimpleSingleIntent =
+        text.length <= 28 &&
+        !/[，,；;。、]|并且|同时|以及|另外|再加|新增|添加一个|倒角|圆角|刻字|雕刻|型腔|挖槽|开槽|右下|左下|右上|左上/.test(text);
       const finishFast = (nextPart: PartModel, label: string, reply: string) => {
         onAppendAIMessage?.({ role: 'user', text: displayUserText || text, channel: 'model' });
         onChangePart(nextPart, label);
@@ -275,8 +278,8 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
         setPromptText('');
         inFlightPromptRef.current = false;
       };
-      // 42 步进电机（NEMA17）固定板标准模板：4×Ø3.3 孔 31×31 方阵 + 中心 Ø22 让位孔
-      if (/(42|nema\s*17|步进电机)/i.test(text) && /(固定板|安装板|电机板|电机座|安装座|法兰板)/.test(text)) {
+      // 42 步进电机（NEMA17）固定板标准模板：仅纯模板指令命中，带额外定制需求交给 LLM
+      if (isSimpleSingleIntent && /(42|nema\s*17|步进电机)/i.test(text) && /(固定板|安装板|电机板|电机座|安装座|法兰板)/.test(text)) {
         const dm = text.match(/(\d+(?:\.\d+)?)\s*[×xX*]\s*(\d+(?:\.\d+)?)\s*(?:[×xX*]\s*(\d+(?:\.\d+)?))?/);
         let L = 46, W = 46, T = 5;
         if (dm) {
@@ -324,7 +327,7 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
         return;
       }
       const mThread = text.match(/M\s*(\d+(?:\.\d+)?)/i);
-      if (mThread && /(螺纹|攻丝|牙孔)/.test(text)) {
+      if (isSimpleSingleIntent && mThread && /(螺纹|攻丝|牙孔)/.test(text) && !/(加|增|建|打|钻|挖)/.test(text)) {
         const spec = `M${mThread[1]}`;
         const DRILL: Record<string, number> = { M3: 2.5, M4: 3.3, M5: 4.2, M6: 5.0, M8: 6.8, M10: 8.5, M12: 10.2 };
         const drill = DRILL[spec];
@@ -503,8 +506,8 @@ export const Step1Import: React.FC<Step1ImportProps> = ({
       strokes = res.strokes || [];
       if (res.width_mm > 0) realW = res.width_mm;
       if (res.height_mm > 0) realH = res.height_mm;
-    } catch {
-      // 后端异常时仍允许先创建特征，后续规划会兜底生成
+    } catch (err) {
+      console.warn('[AICNC] 文字雕刻轮廓预览失败，将由后续规划兜底:', err);
     }
     const newFeat: FeatureItem = {
       id: `f_eng_txt_${Date.now().toString().slice(-4)}`,

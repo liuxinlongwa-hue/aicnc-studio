@@ -110,6 +110,9 @@ class FeatureItem(BaseModel):
     # 顶部 45° 倒斜角 C / 顶部圆润倒圆角 R (mm)
     chamfer: float = 0.0
     top_fillet: float = 0.0
+    # 底部（反面）45° 倒斜角 C / 底部圆润倒圆角 R (mm)（适用于通孔反面口部）
+    bottom_chamfer: float = 0.0
+    bottom_fillet: float = 0.0
     # 拉伸凸台 / 自由多边形草图扩展字段
     boss_shape: Literal["rect", "circle", "polygon"] = "rect"
     polygon_points: list[list[float]] = Field(default_factory=list)
@@ -604,6 +607,7 @@ class FeatureReviewRequest(BaseModel):
     user_prompt: str = ""
     mode: Literal["review", "modify"] = "review"
     machine_id: str = "mitsubishi_m70_manual"
+    custom_machine: Optional[MachineProfile] = None
     tool_change_mode: ToolChangeMode = "split_by_tool"
     tools: list[ToolItem] = Field(default_factory=list)
     ai_config: Optional[AIProviderConfig] = None
@@ -709,7 +713,10 @@ class AITestResponse(BaseModel):
 class AIOptimizeParamsRequest(BaseModel):
     part: PartModel
     machine_id: str = "mitsubishi_m70_manual"
+    custom_machine: Optional[MachineProfile] = None
     machine_override: Optional[MachineOverride] = None
+    overrides: list[OperationOverride] = Field(default_factory=list)
+    global_cut: Optional[GlobalCutParams] = None
     cut_aggressiveness: CutAggressiveness = "conservative"
     user_note: str = ""
     tools: list[ToolItem] = Field(default_factory=list)
@@ -852,6 +859,9 @@ class GlobalCommandRequest(BaseModel):
     settings: AgentSettings = Field(default_factory=AgentSettings)
     ai_config: Optional[AIProviderConfig] = None
     mentions: list[MentionRef] = Field(default_factory=list)
+    chat_history: list[AIChatTurn] = Field(default_factory=list)
+    safety_checks: list[dict] = Field(default_factory=list)
+    operations_summary: list[dict] = Field(default_factory=list)
 
 
 class GlobalCommandResponse(BaseModel):
@@ -863,3 +873,13 @@ class GlobalCommandResponse(BaseModel):
     settings: Optional[AgentSettings] = None
     overrides: Optional[list[OperationOverride]] = None
     goto_step: Optional[int] = None
+    scale_factor: Optional[float] = None
+    updated_part: Optional[PartModel] = None
+    part_notes: list[str] = Field(default_factory=list)
+    updated_tools: Optional[list[ToolItem]] = None
+    tool_notes: list[str] = Field(default_factory=list)
+    undo_steps: int = 0
+    redo_steps: int = 0
+    export_action: Optional[Literal["step", "gcode"]] = None
+    warnings: list[str] = Field(default_factory=list)
+    applied_notes: list[str] = Field(default_factory=list)

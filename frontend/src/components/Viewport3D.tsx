@@ -2,14 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
-import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 
 // 刀路粗线材质登记表：窗口 resize 时要更新它们的 resolution（否则线宽会错）
 const TP_FAT_LINE_MATS = new Set<LineMaterial>();
 // 按工序分色的调色板
-const TOOLPATH_OP_PALETTE = ['#2563eb', '#0891b2', '#16a34a', '#d97706', '#9333ea', '#dc2626', '#0284c7', '#4d7c0f', '#c026d3', '#0f766e'];
 import { clipPolygonToRect } from '../utils/clipPolygon';
 import {
   VIEWPORT_CAMERA_FAR,
@@ -76,6 +73,21 @@ import {
   getEffectiveCornerFillets,
   getOriginOffset,
 } from '../utils/viewportGeometry';
+import {
+  buildSegTimeline,
+  buildToolByNumberMap,
+  computeDroState,
+  computeSimCursor,
+} from '../utils/viewportSim';
+import {
+  TOOLPATH_OP_PALETTE,
+  createToolpathStyles,
+  emitToolpathBuckets,
+  pushToolpathSlice,
+} from '../utils/viewportToolpath';
+import { ViewportViewCube } from './viewport/ViewportViewCube';
+import { ViewportSimHud } from './viewport/ViewportSimHud';
+import { ViewportToolbar } from './viewport/ViewportToolbar';
 
 
 export type ViewportMode = 'model' | 'toolpath' | 'simulate';
@@ -122,17 +134,6 @@ interface Viewport3DProps {
 type ViewDirection = 'iso' | 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right';
 type NavMode = 'fusion' | 'standard';
 type ShadingMode = 'solid' | 'xray' | 'wireframe';
-
-
-const SEG_KIND_LABELS: Record<string, string> = {
-  rapid: 'G00 快速定位',
-  plunge: 'G01 垂直下刀',
-  cut: 'G01 切削进给',
-  helix: 'G02/G03 螺旋切入',
-  arc_cw: 'G02 顺时针圆弧',
-  arc_ccw: 'G03 逆时针圆弧',
-  engrave: 'G01 精密雕刻',
-};
 
 export const Viewport3D: React.FC<Viewport3DProps> = ({
   part,
@@ -288,42 +289,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const useDexelStock = isSimMode && toolpathSegments.length > 0 && part.has_body !== false;
 
   // 建立刀号 -> 完整实体刀具参数查找表
-  const toolByNumber = useMemo(() => {
-    const map = new Map<number, ToolItem>();
-    for (const t of tools) {
-      map.set(t.t_number, t);
-    }
-    if (plan) {
-      for (const op of plan.operations) {
-        if (op.tool_number > 0 && !map.has(op.tool_number)) {
-          map.set(op.tool_number, {
-            id: op.tool_id || `op_t_${op.tool_number}`,
-            t_number: op.tool_number,
-            name: op.tool_name,
-            type:
-              op.op_type === 'face_mill'
-                ? 'face_mill'
-                : op.op_type === 'peck_drill'
-                  ? 'drill'
-                  : op.op_type === 'engrave_text'
-                    ? 'v_bit'
-                    : op.op_type === 'engrave_image'
-                      ? 'ball_mill'
-                      : 'end_mill',
-            diameter: op.tool_diameter || 6,
-            flutes: 4,
-            flute_length: 20,
-            stickout: 30,
-            material: '硬质合金',
-            coating: 'AlTiN',
-            suitable_for_steel: true,
-            notes: '',
-          });
-        }
-      }
-    }
-    return map;
-  }, [tools, plan]);
+  const toolByNumber = useMemo(() => buildToolByNumberMap(tools, plan), [tools, plan]);
 
   const stateRef = useRef({
     multiSelectMode,
@@ -373,135 +339,19 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   };
 
   // 计算每条刀路段的真实物理耗时（基于三维行程长度 / 实际进给 F，彻底消除“快慢不均、一闪而过”）
-  const segTimeline = useMemo(() => {
-    const n = toolpathSegments.length;
-    const cumTime = new Float64Array(n + 1);
-    const opMap = new Map((plan?.operations ?? []).map((o) => [o.id, o]));
-    let acc = 0;
-    for (let i = 0; i < n; i++) {
-      const s = toolpathSegments[i];
-      const op = opMap.get(s.op_id);
-      let dist = Math.hypot(s.x2 - s.x1, s.y2 - s.y1, s.z2 - s.z1);
-      if ((s.kind === 'arc_cw' || s.kind === 'arc_ccw') && s.i != null && s.j != null) {
-        const cx = s.x1 + s.i;
-        const cy = s.y1 + s.j;
-        const rad = Math.hypot(s.i, s.j);
-        const a1 = Math.atan2(s.y1 - cy, s.x1 - cx);
-        const a2 = Math.atan2(s.y2 - cy, s.x2 - cx);
-        let sweep = a2 - a1;
-        if (s.kind === 'arc_ccw') {
-          if (sweep <= 0.0001) sweep += Math.PI * 2;
-        } else {
-          if (sweep >= -0.0001) sweep -= Math.PI * 2;
-        }
-        dist = Math.hypot(rad * Math.abs(sweep), s.z2 - s.z1);
-      }
-      const feedMmMin =
-        s.kind === 'rapid'
-          ? 2800
-          : s.kind === 'plunge'
-            ? Math.max(30, s.feed ?? op?.feed_z ?? 110)
-            : Math.max(40, s.feed ?? op?.feed_xy ?? 240);
-      const dtSec = Math.max(0.012, (dist / feedMmMin) * 60);
-      acc += dtSec;
-      cumTime[i + 1] = acc;
-    }
-    return { cumTime, totalSec: Math.max(0.1, acc), opMap };
-  }, [toolpathSegments, plan]);
+  const segTimeline = useMemo(() => buildSegTimeline(toolpathSegments, plan), [toolpathSegments, plan]);
 
   // 根据连续进度 simProgress (0..1) 二分查找当前所在刀路段与段内精确插值点 (x, y, z)
-  const simCursor = useMemo(() => {
-    const n = toolpathSegments.length;
-    if (n === 0) return null;
-    const tTarget = Math.max(0, Math.min(1, simProgress)) * segTimeline.totalSec;
-    const cum = segTimeline.cumTime;
-    let lo = 0;
-    let hi = n - 1;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (cum[mid + 1] < tTarget) lo = mid + 1;
-      else hi = mid;
-    }
-    const segIdx = lo;
-    const seg = toolpathSegments[segIdx];
-    const t0 = cum[segIdx];
-    const t1 = cum[segIdx + 1];
-    const frac = t1 > t0 ? Math.max(0, Math.min(1, (tTarget - t0) / (t1 - t0))) : 1;
-
-    let x = seg.x1 + (seg.x2 - seg.x1) * frac;
-    let y = seg.y1 + (seg.y2 - seg.y1) * frac;
-    let z = seg.z1 + (seg.z2 - seg.z1) * frac;
-
-    if ((seg.kind === 'arc_cw' || seg.kind === 'arc_ccw') && seg.i != null && seg.j != null) {
-      const cx = seg.x1 + seg.i;
-      const cy = seg.y1 + seg.j;
-      const rad = Math.hypot(seg.i, seg.j);
-      const a1 = Math.atan2(seg.y1 - cy, seg.x1 - cx);
-      const a2 = Math.atan2(seg.y2 - cy, seg.x2 - cx);
-      let sweep = a2 - a1;
-      if (seg.kind === 'arc_ccw') {
-        if (sweep <= 0.0001) sweep += Math.PI * 2;
-      } else {
-        if (sweep >= -0.0001) sweep -= Math.PI * 2;
-      }
-      const a = a1 + sweep * frac;
-      x = cx + rad * Math.cos(a);
-      y = cy + rad * Math.sin(a);
-    }
-
-    return { segIdx, frac, seg, x, y, z };
-  }, [toolpathSegments, simProgress, segTimeline]);
+  const simCursor = useMemo(
+    () => computeSimCursor(toolpathSegments, simProgress, segTimeline),
+    [toolpathSegments, simProgress, segTimeline],
+  );
 
   // 计算实时 CNC DRO 读数（仅在「仿真与体检」视图激活，建模/工艺视图绝不显示 DRO）
-  const droState = useMemo(() => {
-    if (!isSimMode || !simCursor) return null;
-    const { seg, x, y, z } = simCursor;
-    const op = segTimeline.opMap.get(seg.op_id);
-    const activeTool =
-      (op?.tool_id ? tools.find((t) => t.id === op.tool_id) : undefined) ??
-      toolByNumber.get(seg.tool_number) ??
-      null;
-    const shortSpec = activeTool
-      ? activeTool.type === 'v_bit'
-        ? `${activeTool.v_angle_deg ?? 60}° V尖刀`
-        : activeTool.type === 'ball_mill'
-          ? `R${(activeTool.diameter / 2).toFixed(1)} 球刀`
-          : activeTool.type === 'face_mill'
-            ? `Ø${activeTool.diameter} 面铣盘`
-            : activeTool.type === 'drill'
-              ? `Ø${activeTool.diameter} 麻花钻`
-              : `Ø${activeTool.diameter} 立铣刀`
-      : op?.tool_diameter
-        ? `Ø${op.tool_diameter}`
-        : '';
-
-    const roleSuffix =
-      seg.pass_role === 'corner'
-        ? ' · 拐角减速'
-        : seg.pass_role === 'finish'
-          ? ' · 全刃精修'
-          : seg.pass_role === 'spring'
-            ? ' · 弹簧光刀'
-            : seg.pass_role === 'ramp'
-              ? ' · 斜坡降速'
-              : seg.pass_role === 'lead_in'
-                ? ' · 圆弧切入'
-                : '';
-
-    return {
-      x,
-      y,
-      z,
-      kindLabel: `${SEG_KIND_LABELS[seg.kind] ?? 'G01 切削'}${roleSuffix}`,
-      kind: seg.kind,
-      tNum: op ? `T${String(op.tool_number).padStart(2, '0')}` : `T${String(seg.tool_number || 1).padStart(2, '0')}`,
-      toolName: op?.tool_name ?? activeTool?.name ?? '',
-      shortSpec,
-      rpm: op?.rpm ?? 0,
-      feed: seg.kind === 'rapid' ? 0 : (seg.feed ?? (seg.kind === 'plunge' ? (op?.feed_z ?? 0) : (op?.feed_xy ?? 0))),
-      opName: op?.feature_name ?? '',
-    };
-  }, [isSimMode, simCursor, segTimeline, tools, toolByNumber]);
+  const droState = useMemo(
+    () => (isSimMode ? computeDroState(simCursor, segTimeline, tools, toolByNumber) : null),
+    [isSimMode, simCursor, segTimeline, tools, toolByNumber],
+  );
 
   const hasEngravePaths = useMemo(
     () => toolpathSegments.some((s) => s.kind === 'engrave'),
@@ -593,6 +443,15 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.06;
+    const onWebglContextLost = (ev: Event) => {
+      ev.preventDefault();
+      console.warn('[AICNC] WebGL 上下文已丢失，等待系统恢复...');
+    };
+    const onWebglContextRestored = () => {
+      needsRenderRef.current = true;
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onWebglContextLost, false);
+    renderer.domElement.addEventListener('webglcontextrestored', onWebglContextRestored, false);
     container.appendChild(renderer.domElement);
 
     // 真实物理环境反射贴图（PMREM + RoomEnvironment）：让 A3 钢 / 6061 铝呈现真实机加工金属光泽
@@ -1079,11 +938,13 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       if (
         document.activeElement?.tagName === 'INPUT' ||
         document.activeElement?.tagName === 'TEXTAREA' ||
-        document.activeElement?.tagName === 'SELECT'
+        document.activeElement?.tagName === 'SELECT' ||
+        document.querySelector('[data-sketch-canvas="1"]') ||
+        document.querySelector('dialog[open]')
       ) {
         return;
       }
-      if (!e.metaKey && !e.ctrlKey && !e.altKey && (e.key === 'f' || e.key === 'F')) {
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && (e.key === 'f' || e.key === 'F' || e.key === 'Home')) {
         animateToView('iso');
       }
     };
@@ -1841,12 +1702,40 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       }
 
       const partRad = Math.min(lx, ly) / 2;
-      const getHoleBevelSpec = (hf: FeatureItem): { kind: 'chamfer' | 'fillet'; size: number } | null => {
+      type HoleBevelSpec = {
+        topKind: 'chamfer' | 'fillet' | 'none';
+        topSize: number;
+        bottomKind: 'chamfer' | 'fillet' | 'none';
+        bottomSize: number;
+        maxSize: number;
+      };
+      const getHoleBevelSpec = (hf: FeatureItem): HoleBevelSpec | null => {
         if (!hf.diameter) return null;
         const maxH = Math.min((hf.diameter / 2) * 0.65, Math.min(lz, hf.depth) * 0.65, lz * 0.45, 5.0);
-        if ((hf.top_fillet ?? 0) > 0.15) return { kind: 'fillet', size: Math.min(hf.top_fillet!, maxH) };
-        if ((hf.chamfer ?? 0) > 0.15) return { kind: 'chamfer', size: Math.min(hf.chamfer!, maxH, 3.5) };
-        return null;
+        let topKind: 'chamfer' | 'fillet' | 'none' = 'none';
+        let topSize = 0;
+        if ((hf.top_fillet ?? 0) > 0.15) {
+          topKind = 'fillet';
+          topSize = Math.min(hf.top_fillet!, maxH);
+        } else if ((hf.chamfer ?? 0) > 0.15) {
+          topKind = 'chamfer';
+          topSize = Math.min(hf.chamfer!, maxH, 3.5);
+        }
+        let bottomKind: 'chamfer' | 'fillet' | 'none' = 'none';
+        let bottomSize = 0;
+        const isThrough = Boolean(hf.through) || hf.depth >= lz - 0.15;
+        if (isThrough) {
+          if ((hf.bottom_fillet ?? 0) > 0.15) {
+            bottomKind = 'fillet';
+            bottomSize = Math.min(hf.bottom_fillet!, maxH);
+          } else if ((hf.bottom_chamfer ?? 0) > 0.15) {
+            bottomKind = 'chamfer';
+            bottomSize = Math.min(hf.bottom_chamfer!, maxH, 3.5);
+          }
+        }
+        const maxSize = Math.max(topSize, bottomSize);
+        if (maxSize <= 0.15) return null;
+        return { topKind, topSize, bottomKind, bottomSize, maxSize };
       };
 
       const cavityFloorMat =
@@ -1936,7 +1825,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         topHoleCandidates.push(f);
       }
 
-      const effectiveHoleBevels = new Map<string, { kind: 'chamfer' | 'fillet'; size: number } | null>();
+      const effectiveHoleBevels = new Map<string, HoleBevelSpec | null>();
       for (const h of topHoleCandidates) {
         const r = (h.diameter ?? 8) / 2;
         const rawHb = getHoleBevelSpec(h);
@@ -1945,7 +1834,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           continue;
         }
         // 受限于零件四边距离与相邻圆孔净距的一半，双孔对称均分安全倒角宽度
-        let maxSafe = rawHb.size;
+        let maxSafe = rawHb.maxSize;
         if (!isCircularPart) {
           const edgeMargin = Math.min(h.x - r, lx - (h.x + r), h.y - r, ly - (h.y + r)) - 0.7;
           maxSafe = Math.min(maxSafe, Math.max(0, edgeMargin));
@@ -1958,7 +1847,15 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           maxSafe = Math.min(maxSafe, Math.max(0, (edgeGap - 0.3) / 2));
         }
         if (maxSafe >= 0.25) {
-          effectiveHoleBevels.set(h.id, { kind: rawHb.kind, size: Number(maxSafe.toFixed(2)) });
+          const safeTop = rawHb.topSize > 0.15 ? Number(Math.min(rawHb.topSize, maxSafe).toFixed(2)) : 0;
+          const safeBot = rawHb.bottomSize > 0.15 ? Number(Math.min(rawHb.bottomSize, maxSafe).toFixed(2)) : 0;
+          effectiveHoleBevels.set(h.id, {
+            topKind: safeTop >= 0.2 ? rawHb.topKind : 'none',
+            topSize: safeTop >= 0.2 ? safeTop : 0,
+            bottomKind: safeBot >= 0.2 ? rawHb.bottomKind : 'none',
+            bottomSize: safeBot >= 0.2 ? safeBot : 0,
+            maxSize: Math.max(safeTop, safeBot),
+          });
         } else {
           effectiveHoleBevels.set(h.id, null);
         }
@@ -1968,7 +1865,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       for (const f of topHoleCandidates) {
         const r = (f.diameter ?? 8) / 2;
         const hb = effectiveHoleBevels.get(f.id) ?? null;
-        let effCutR = r + (hb?.size ?? 0);
+        let effCutR = r + (hb?.maxSize ?? 0);
         // 若扩大后的倒角半径仍与已有型腔/圆孔冲突，自动回退到纯孔半径 r，确保孔体 100% 掏透不消失
         if (!insidePartBounds(f.x, f.y, effCutR, effCutR) || overlapsFootprint(f.x, f.y, effCutR, effCutR, true)) {
           effectiveHoleBevels.set(f.id, null);
@@ -2071,7 +1968,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           }
         }
 
-        // 2c. 为带孔口 R/C 倒角的圆孔生成真实 3D 圆弧或 45° 锥面孔口领圈（严格采用对称安全倒角尺寸）
+        // 2c. 为带孔口 R/C 倒角（正面/底面/正反面）的圆孔生成真实 3D 圆弧或 45° 锥面孔口领圈
         for (const h of carvedTopHoles) {
           const hb = effectiveHoleBevels.get(h.id) ?? null;
           if (!hb || !h.diameter) continue;
@@ -2081,8 +1978,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             depth: h.depth,
             thicknessZ: lz,
             through: Boolean(h.through),
-            kind: hb.kind,
-            size: hb.size,
+            kind: hb.topKind,
+            size: hb.topSize,
+            bottomKind: hb.bottomKind,
+            bottomSize: hb.bottomSize,
           });
           const collarMesh = new THREE.Mesh(collarGeo, bodyMat);
           collarMesh.position.set(hx, 0, hz);
@@ -2097,7 +1996,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           if (h.through || dep >= lz - 0.15) continue;
           const r = (h.diameter ?? 8) / 2;
           const hb = effectiveHoleBevels.get(h.id) ?? null;
-          const plugR = r + (hb?.size ?? 0) + 0.04;
+          const plugR = r + (hb?.maxSize ?? 0) + 0.04;
           const plugH = lz - dep;
           const [hx, , hz] = toThree(h.x, h.y, 0);
           const plugGeo = new THREE.CylinderGeometry(plugR, plugR, plugH, 36);
@@ -2647,8 +2546,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         dm.position.set(lx / 2 - ox, dz, oy - ly / 2);
         dm.renderOrder = 1;
         group.add(dm);
-      } catch {
-        /* 忽略单个基准面显示失败 */
+      } catch (err) {
+        console.warn('[AICNC] 基准面渲染失败:', err);
       }
     }
     // ===== 统一建模内核（OpenCASCADE B-Rep 三角化）叠加图层 =====
@@ -4355,19 +4254,16 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
     const total = toolpathSegments.length;
 
-    const styles: Record<string, { color: string; opacity: number }> = {
-      done_cut: { color: isSimMode ? '#10b981' : '#1d6fd6', opacity: 1.0 },
-      done_helix: { color: '#0d9488', opacity: 1.0 },
-      done_plunge: { color: '#d97706', opacity: 1.0 },
-      done_engrave: { color: '#6d28d9', opacity: 1.0 },
-      done_rapid: { color: '#e07a5f', opacity: 0.30 },
-      rem_cut: { color: '#94a3b8', opacity: 0.22 },
-      rem_engrave: { color: '#c4b5fd', opacity: 0.22 },
-      rem_rapid: { color: '#fca5a5', opacity: 0.12 },
-    };
+    const styles = createToolpathStyles(isSimMode);
     const opColorById = new Map<string, string>();
     (plan?.operations ?? []).forEach((o, i) => opColorById.set(o.id, TOOLPATH_OP_PALETTE[i % TOOLPATH_OP_PALETTE.length]));
-    const _tpFlagKey = `${simPathMode}|${showRapidPaths ? 1 : 0}|${colorByOp ? 1 : 0}|${hoverOpId || ''}`;
+    const effectiveHoverOpId =
+      hoverOpId ||
+      (highlightedOpFeatureId
+        ? (plan?.operations ?? []).find((o) => o.feature_id === highlightedOpFeatureId)?.id ?? null
+        : null);
+    const _tpFlagKey = `${simPathMode}|${showRapidPaths ? 1 : 0}|${colorByOp ? 1 : 0}|${effectiveHoverOpId || ''}`;
+    const sliceOpts = { showRapidPaths, hoverOpId: effectiveHoverOpId, colorByOp, opColorById, styles };
 
     const pushSegSlice = (
       s: ToolpathSegment,
@@ -4375,116 +4271,17 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       f1: number,
       isDone: boolean,
       buckets: Record<string, number[]>,
-    ) => {
-      if (f1 <= f0 + 1e-5) return;
-      if (!showRapidPaths && s.kind === 'rapid') return;      // 快移线开关
-      if (hoverOpId && s.op_id !== hoverOpId) return;        // 悬停某道工序 → 只亮它的刀路
-      if ((s.kind === 'arc_cw' || s.kind === 'arc_ccw') && s.i != null && s.j != null) {
-        const cx = s.x1 + s.i;
-        const cy = s.y1 + s.j;
-        const rad = Math.hypot(s.i, s.j);
-        const startA = Math.atan2(s.y1 - cy, s.x1 - cx);
-        const endA = Math.atan2(s.y2 - cy, s.x2 - cx);
-        let sweep = endA - startA;
-        if (s.kind === 'arc_ccw') {
-          if (sweep <= 0.0001) sweep += Math.PI * 2;
-        } else {
-          if (sweep >= -0.0001) sweep -= Math.PI * 2;
-        }
-        // 弦差自适应细分：按「弦高 ≤ 1.5µm」算步数（旧版固定 18/rad 上限 64 → 大圆弧看起来折线）
-        const _chordTol = 0.0015;
-        const _stepAngle = 2 * Math.acos(Math.max(0.5, 1 - _chordTol / Math.max(rad, 0.05)));
-        const steps = Math.max(4, Math.min(256, Math.ceil(Math.abs(sweep * (f1 - f0)) / Math.max(_stepAngle, 1e-3))));
-        const isHelix = Math.abs(s.z2 - s.z1) > 0.01;
-        let target = isDone
-          ? isHelix
-            ? buckets.done_helix
-            : buckets.done_cut
-          : buckets.rem_cut;
-        if (colorByOp) {
-          const oc = opColorById.get(s.op_id || '');
-          if (oc) {
-            const key = `op__${s.op_id}__${isDone ? 'd' : 'r'}`;
-            if (!buckets[key]) buckets[key] = [];
-            styles[key] = { color: oc, opacity: isDone ? 1.0 : 0.32 };
-            target = buckets[key];
-          }
-        }
-        let px = cx + rad * Math.cos(startA + sweep * f0);
-        let py = cy + rad * Math.sin(startA + sweep * f0);
-        let pz = s.z1 + (s.z2 - s.z1) * f0;
-        for (let k = 1; k <= steps; k++) {
-          const f = f0 + (f1 - f0) * (k / steps);
-          const a = startA + sweep * f;
-          const nx = cx + rad * Math.cos(a);
-          const ny = cy + rad * Math.sin(a);
-          const nz = s.z1 + (s.z2 - s.z1) * f;
-          target.push(px, pz, -py, nx, nz, -ny);
-          px = nx;
-          py = ny;
-          pz = nz;
-        }
-        return;
-      }
+    ) => pushToolpathSlice(s, f0, f1, isDone, buckets, sliceOpts);
 
-      const x1 = s.x1 + (s.x2 - s.x1) * f0;
-      const y1 = s.y1 + (s.y2 - s.y1) * f0;
-      const z1 = s.z1 + (s.z2 - s.z1) * f0;
-      const x2 = s.x1 + (s.x2 - s.x1) * f1;
-      const y2 = s.y1 + (s.y2 - s.y1) * f1;
-      const z2 = s.z1 + (s.z2 - s.z1) * f1;
-
-      if (colorByOp) {
-        const oc = opColorById.get(s.op_id || '');
-        if (oc) {
-          const key = `op__${s.op_id}__${isDone ? 'd' : 'r'}`;
-          if (!buckets[key]) buckets[key] = [];
-          styles[key] = { color: oc, opacity: isDone ? 1.0 : 0.32 };
-          buckets[key].push(x1, z1, -y1, x2, z2, -y2);
-          return;
-        }
-      }
-      if (isDone) {
-        if (s.kind === 'helix') buckets.done_helix.push(x1, z1, -y1, x2, z2, -y2);
-        else if (s.kind === 'plunge') buckets.done_plunge.push(x1, z1, -y1, x2, z2, -y2);
-        else if (s.kind === 'engrave') buckets.done_engrave.push(x1, z1, -y1, x2, z2, -y2);
-        else if (s.kind === 'rapid') buckets.done_rapid.push(x1, z1, -y1, x2, z2, -y2);
-        else buckets.done_cut.push(x1, z1, -y1, x2, z2, -y2);
-      } else {
-        if (s.kind === 'engrave') buckets.rem_engrave.push(x1, z1, -y1, x2, z2, -y2);
-        else if (s.kind === 'rapid') buckets.rem_rapid.push(x1, z1, -y1, x2, z2, -y2);
-        else buckets.rem_cut.push(x1, z1, -y1, x2, z2, -y2);
-      }
-    };
-
-    const emitBuckets = (grp: THREE.Group, buckets: Record<string, number[]>) => {
-      for (const [kind, coords] of Object.entries(buckets)) {
-        if (coords.length === 0) continue;
-        // 粗线（LineSegments2）：WebGL 的 LINE 线宽永远 1px（Retina 上又细又断）→ 实例化粗线 + 抗锯齿
-        const geo = new LineSegmentsGeometry();
-        geo.setPositions(coords);
-        const isOverview = !isSimMode;
-        const mat = new LineMaterial({
-          color: new THREE.Color(styles[kind].color),
-          transparent: true,
-          opacity: isOverview ? Math.min(styles[kind].opacity, kind.includes('rapid') ? 0.55 : 0.72) : styles[kind].opacity,
-          linewidth: kind.includes('rapid') ? (isOverview ? 1.0 : 1.4) : (isOverview ? 1.35 : 2.0), // 屏幕像素宽
-          worldUnits: false,
-          depthWrite: false,
-          // 工艺与刀路总览模式下关闭深度测试（像 Fusion 360 一样把刀路清透叠在实体上），
-          // 彻底消除大零件远视距下刀路与顶面/腔底 z-fighting 白条闪动！
-          depthTest: !isOverview,
-          polygonOffset: true,
-          polygonOffsetFactor: -8,
-          polygonOffsetUnits: -8,
-        });
-        mat.resolution.set(mountRef.current?.clientWidth || 1200, Math.max(1, mountRef.current?.clientHeight || 800));
-        TP_FAT_LINE_MATS.add(mat);
-        const lineObj = new LineSegments2(geo, mat);
-        if (isOverview) lineObj.renderOrder = 20;
-        grp.add(lineObj);
-      }
-    };
+    const emitBuckets = (grp: THREE.Group, buckets: Record<string, number[]>) =>
+      emitToolpathBuckets(
+        grp,
+        buckets,
+        styles,
+        isSimMode,
+        { width: mountRef.current?.clientWidth || 1200, height: mountRef.current?.clientHeight || 800 },
+        TP_FAT_LINE_MATS,
+      );
 
     // 模式 A：工艺与刀路 / G代码导出 -> 仅绘制完整静态刀路总览，隐藏动态旋转刀具
     if (!isSimMode) {
@@ -4604,9 +4401,14 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           }
           const diag = rec.fails.map((f) => {
             const mz = _featMinZ.get(f.featureId);
-            return `${f.name}: 刀路最深Z=${mz === undefined ? '无' : mz.toFixed(2)} / 仿真zTop=${f.sampleMaxZ.toFixed(2)}`;
+            return `${f.name}（最深 Z=${mz === undefined ? '未生成' : mz.toFixed(2)}mm，当前仿真残留面 Z=${f.sampleMaxZ.toFixed(2)}mm）`;
           }).join('；');
-          rec.message += `｜诊断：${diag}｜段数=${toolpathSegments.length} 操作=${plan?.operations?.length ?? 0}`;
+          rec.message += `：${diag}`;
+        }
+        if (stockSimRef.current.rapidCrashCount > 0 && stockSimRef.current.lastRapidCrash) {
+          const rc = stockSimRef.current.lastRapidCrash;
+          rec.ok = false;
+          rec.message = `检测到 ${stockSimRef.current.rapidCrashCount} 处快移（G00）撞料风险（位置 X${rc.x} Y${rc.y} Z${rc.z}，毛坯高 Z${rc.stockZ}），请抬高安全高度！` + (rec.message ? `｜${rec.message}` : '');
         }
         setSimReconcile((prev) => (prev && prev.message === rec.message ? prev : rec));
       } else {
@@ -4758,6 +4560,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     showRapidPaths,
     colorByOp,
     hoverOpId,
+    highlightedOpFeatureId,
     simAuditMode,
     simCursor,
     useDexelStock,
@@ -4785,9 +4588,6 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     return () => window.clearTimeout(t);
   }, [replanBusy]);
 
-  const faceStyle =
-    'absolute inset-0 flex items-center justify-center text-[11px] font-semibold tracking-wider text-slate-700 bg-[#f8fafc]/95 border border-slate-400/70 hover:bg-[#2563eb] hover:text-white hover:border-[#1d4ed8] transition-colors cursor-pointer select-none shadow-inner';
-
   return (
     <div id="tour-viewport" className="relative flex-1 h-full overflow-hidden cad-viewport-bg">
       <div ref={mountRef} className="w-full h-full" />
@@ -4801,390 +4601,64 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         </div>
       )}
 
-      {/* 左上角：Fusion 360 风格单行紧凑视口工具栏 */}
-      <div className="absolute top-2.5 left-2.5 right-28 flex flex-wrap items-center gap-1 z-10 pointer-events-none">
-        <div className="flex flex-wrap items-center gap-1 pointer-events-auto">
-          {/* 着色模式分段切换（实体 / 透视 / 线框） */}
-          <div className="inline-flex items-center rounded-lg cad-glass-bar overflow-hidden">
-            {(
-              [
-                { id: 'solid', label: '实体' },
-                { id: 'xray', label: '透视' },
-                { id: 'wireframe', label: '线框' },
-              ] as Array<{ id: ShadingMode; label: string }>
-            ).map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setShadingMode(m.id)}
-                title={
-                  m.id === 'xray'
-                    ? '半透明透视模式：可直接看清盲孔、深型腔和内部螺旋刀路'
-                    : m.id === 'wireframe'
-                      ? '工程线框模式'
-                      : '真实金属实体渲染'
-                }
-                className={`h-7 px-2 text-[11px] font-medium transition-colors ${
-                  shadingMode === m.id
-                    ? 'bg-[#181b20] text-white'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                {m.label}
-              </button>
-            ))}
-          </div>
+      <ViewportToolbar
+        part={part}
+        plan={plan}
+        viewMode={viewMode}
+        isSimMode={isSimMode}
+        shadingMode={shadingMode}
+        setShadingMode={setShadingMode}
+        showKernelMesh={showKernelMesh}
+        setShowKernelMesh={setShowKernelMesh}
+        kernelMeshAvailable={Boolean(kernelMesh?.available)}
+        simPathMode={simPathMode}
+        setSimPathMode={setSimPathMode}
+        showRapidPaths={showRapidPaths}
+        setShowRapidPaths={setShowRapidPaths}
+        colorByOp={colorByOp}
+        setColorByOp={setColorByOp}
+        setHoverOpId={setHoverOpId}
+        simAuditMode={simAuditMode}
+        onToggleSimAudit={() => {
+          const next = !simAuditMode;
+          setSimAuditMode(next);
+          if (stockSimRef.current) {
+            const res = stockSimRef.current.applyDeviationHeatmap(part, next);
+            setSimAuditResult(next ? res : null);
+            needsRenderRef.current = true;
+          }
+        }}
+        showStock={showStock}
+        setShowStock={setShowStock}
+        showConsumedSketches={showConsumedSketches}
+        setShowConsumedSketches={setShowConsumedSketches}
+        pickFilter={pickFilter}
+        setPickFilter={setPickFilter}
+        multiSelectMode={multiSelectMode}
+        setMultiSelectMode={setMultiSelectMode}
+        navMode={navMode}
+        setNavMode={setNavMode}
+        animateToView={animateToView}
+        onOpenSketch={onOpenSketch}
+      />
 
-          {kernelMesh?.available && (
-            <button
-              type="button"
-              onClick={() => setShowKernelMesh((v) => !v)}
-              title="后端 OpenCASCADE 内核实体（B-Rep 三角化）叠加显示 — 核对建模结果与视口是否一致"
-              className={`h-7 px-2 rounded-md border text-[11px] font-medium shadow-sm transition-colors ${
-                showKernelMesh
-                  ? 'bg-sky-600 border-sky-700 text-white'
-                  : 'bg-white/95 border-slate-300/90 text-slate-700 hover:bg-sky-50 hover:text-sky-800'
-              }`}
-            >
-              内核实体
-            </button>
-          )}
-          {/* 仿真模式：刀路精简模式切换 + 一键过切/残留热力体检 */}
-          {isSimMode ? (
-            <>
-              <div
-                className="inline-flex items-center rounded-lg cad-glass-bar overflow-hidden"
-                title="切换仿真刀路显示：近期尾迹（最清爽，只留最近16段切削轨迹）/ 未切预览 / 全部刀路 / 隐藏刀路"
-              >
-                {(
-                  [
-                    { id: 'tail', label: '近期尾迹' },
-                    { id: 'remaining', label: '未切预览' },
-                    { id: 'all', label: '全部刀路' },
-                    { id: 'hidden', label: '隐藏刀路' },
-                  ] as const
-                ).map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setSimPathMode(m.id)}
-                    className={`h-7 px-2 text-[11px] font-medium whitespace-nowrap transition-colors ${
-                      simPathMode === m.id
-                        ? 'bg-[#2563eb] text-white'
-                        : 'text-slate-600 hover:bg-slate-100'
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowRapidPaths((v) => !v)}
-                className={`h-7 px-2 rounded-md border text-[11px] font-medium shadow-sm whitespace-nowrap transition-colors ${showRapidPaths ? 'bg-white/95 border-slate-300/90 text-slate-800' : 'bg-white/70 border-slate-200 text-slate-400'}`}
-                title="显示 / 隐藏 G00 快移红线"
-              >
-                快移线 {showRapidPaths ? '开' : '关'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setColorByOp((v) => !v)}
-                className={`h-7 px-2 rounded-md border text-[11px] font-medium shadow-sm whitespace-nowrap transition-colors ${colorByOp ? 'bg-[#2563eb] border-[#2563eb] text-white' : 'bg-white/95 border-slate-300/90 text-slate-800'}`}
-                title="按工序分色 → 鼠标悬停编号只看那道工序的刀路"
-              >
-                按工序分色
-              </button>
-              {colorByOp && (
-                <div className="flex flex-wrap items-center gap-1 max-w-[560px]">
-                  {(plan?.operations ?? []).map((o, i) => (
-                    <button
-                      key={o.id}
-                      type="button"
-                      onMouseEnter={() => setHoverOpId(o.id)}
-                      onMouseLeave={() => setHoverOpId((cur) => (cur === o.id ? null : cur))}
-                      className="h-6 min-w-6 px-1 rounded border-2 bg-white text-[11px] font-semibold"
-                      style={{ borderColor: TOOLPATH_OP_PALETTE[i % TOOLPATH_OP_PALETTE.length], color: TOOLPATH_OP_PALETTE[i % TOOLPATH_OP_PALETTE.length] }}
-                      title={`${i + 1}. ${o.feature_name} · ${o.op_label}`}
-                    >
-                      {i + 1}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !simAuditMode;
-                  setSimAuditMode(next);
-                  if (stockSimRef.current) {
-                    const res = stockSimRef.current.applyDeviationHeatmap(part, next);
-                    setSimAuditResult(next ? res : null);
-                    needsRenderRef.current = true;
-                  }
-                }}
-                title="一键对比仿真结果与理想成品尺寸：绿色=合格、橙黄=残留漏切、红色=过切危险"
-                className={`h-7 px-2.5 rounded-md border text-[11px] font-semibold shadow-sm whitespace-nowrap transition-colors ${
-                  simAuditMode
-                    ? 'bg-emerald-600 border-emerald-700 text-white'
-                    : 'bg-white/95 border-slate-300/90 text-slate-700 hover:bg-emerald-50 hover:text-emerald-800'
-                }`}
-              >
-                {simAuditMode ? '退出过切/残留体检' : '过切/残留热力体检'}
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={() => setShowRapidPaths((v) => !v)}
-                className={`h-7 px-2 rounded-md border text-[11px] font-medium shadow-sm whitespace-nowrap transition-colors ${showRapidPaths ? 'bg-white/95 border-slate-300/90 text-slate-800' : 'bg-white/70 border-slate-200 text-slate-400'}`}
-                title="显示 / 隐藏 G00 快移红线"
-              >
-                快移线 {showRapidPaths ? '开' : '关'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setColorByOp((v) => !v)}
-                className={`h-7 px-2 rounded-md border text-[11px] font-medium shadow-sm whitespace-nowrap transition-colors ${colorByOp ? 'bg-[#2563eb] border-[#2563eb] text-white' : 'bg-white/95 border-slate-300/90 text-slate-800'}`}
-                title="按工序分色 → 鼠标悬停编号只看那道工序的刀路"
-              >
-                按工序分色
-              </button>
-              {colorByOp && (
-                <div className="flex flex-wrap items-center gap-1 max-w-[560px]">
-                  {(plan?.operations ?? []).map((o, i) => (
-                    <button
-                      key={o.id}
-                      type="button"
-                      onMouseEnter={() => setHoverOpId(o.id)}
-                      onMouseLeave={() => setHoverOpId((cur) => (cur === o.id ? null : cur))}
-                      className="h-6 min-w-6 px-1 rounded border-2 bg-white text-[11px] font-semibold"
-                      style={{ borderColor: TOOLPATH_OP_PALETTE[i % TOOLPATH_OP_PALETTE.length], color: TOOLPATH_OP_PALETTE[i % TOOLPATH_OP_PALETTE.length] }}
-                      title={`${i + 1}. ${o.feature_name} · ${o.op_label}`}
-                    >
-                      {i + 1}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {viewMode === 'model' && onOpenSketch && (
-                <button
-                  type="button"
-                  onClick={onOpenSketch}
-                  className="flex items-center gap-1 h-7 px-2 rounded-md border border-[#2563eb] bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-[11px] font-semibold shadow-sm whitespace-nowrap transition-colors"
-                  title="先在 3D 视口点选一个面，再进入该面的 2D 草图；也可以直接双击那个面。支持画中心线/矩形/圆/槽/多边形并拉伸切除或凸台"
-                >
-                  <PencilRuler className="w-3.5 h-3.5" />
-                  <span>2D 草图</span>
-                </button>
-              )}
-
-              {part.has_stock !== false && (
-                <button
-                  type="button"
-                  onClick={() => setShowStock((v) => !v)}
-                  className={`flex items-center gap-1 h-7 px-2 rounded-md border text-[11px] font-medium shadow-sm whitespace-nowrap transition-colors ${
-                    showStock
-                      ? 'bg-white/95 border-slate-300/90 text-slate-800'
-                      : 'bg-white/70 border-slate-200 text-slate-500'
-                  }`}
-                  title="显示或隐藏半透明原始毛坯尺寸外框"
-                >
-                  <Box className="w-3.5 h-3.5 text-slate-500" />
-                  <span>毛坯框</span>
-                </button>
-              )}
-
-              {(part.sketch_entities ?? []).some((s) => Boolean(s.linked_feature_id)) && (
-                <button
-                  type="button"
-                  onClick={() => setShowConsumedSketches((v) => !v)}
-                  className={`flex items-center gap-1 h-7 px-2 rounded-md border text-[11px] font-medium shadow-sm whitespace-nowrap transition-colors ${
-                    showConsumedSketches
-                      ? 'bg-cyan-50 border-cyan-300 text-cyan-800'
-                      : 'bg-white/80 border-slate-200 text-slate-500 hover:text-slate-800'
-                  }`}
-                  title="显示或隐藏已拉伸成 3D 特征的原 2D 草图轮廓线（默认隐藏保持实体干净）"
-                >
-                  <span>草图线</span>
-                </button>
-              )}
-
-              {/* 3D 选择过滤器：智能 / 面 / 边 / 角（轻松点选面、边、角并多选交由 AI 修改） */}
-              <div
-                className="flex items-center h-7 cad-glass-bar rounded-lg p-0.5 text-[11px]"
-                title="切换 3D 拾取过滤器：智能（自动优先孔/角/边/面）、只选面（可右键新建草图）、只选边（倒斜角C）、只选角（倒圆角R）"
-              >
-                {(
-                  [
-                    { id: 'auto', label: '智能' },
-                    { id: 'face', label: '面' },
-                    { id: 'edge', label: '边' },
-                    { id: 'corner', label: '角' },
-                  ] as Array<{ id: PickFilterMode; label: string }>
-                ).map((pf) => (
-                  <button
-                    key={pf.id}
-                    type="button"
-                    onClick={() => setPickFilter(pf.id)}
-                    className={`h-6 px-1.5 rounded text-[11px] font-medium whitespace-nowrap transition-colors ${
-                      pickFilter === pf.id
-                        ? 'bg-[#2563eb] text-white'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                    }`}
-                  >
-                    {pf.label}
-                  </button>
-                ))}
-              </div>
-
-              <button
-                id="tour-multiselect-btn"
-                type="button"
-                onClick={() => setMultiSelectMode((v) => !v)}
-                className={`flex items-center gap-1 h-7 px-2 rounded-md border text-[11px] font-medium shadow-sm whitespace-nowrap transition-colors ${
-                  multiSelectMode
-                    ? 'bg-[#2563eb] border-[#2563eb] text-white'
-                    : 'bg-white/95 border-slate-300/90 text-slate-700 hover:bg-slate-50'
-                }`}
-                title="开启后可直接连续点击多个面、边、角、孔、型腔，一次性让 AI 批量审查或修改"
-              >
-                {multiSelectMode ? <CheckSquare className="w-3.5 h-3.5" /> : <MousePointerClick className="w-3.5 h-3.5" />}
-                <span>{multiSelectMode ? '多选中' : '多选'}</span>
-              </button>
-            </>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setNavMode((m) => (m === 'fusion' ? 'standard' : 'fusion'))}
-            className="flex items-center gap-1 h-7 px-2 rounded-md border border-slate-300/90 bg-white/95 hover:bg-slate-50 text-[11px] font-medium text-slate-700 shadow-sm whitespace-nowrap"
-            title="Fusion 360 模式：触控板双指平移、Shift+双指旋转、捏合缩放；鼠标中键平移、右键/Shift+中键旋转"
-          >
-            <Compass className="w-3.5 h-3.5 text-blue-600" />
-            <span>{navMode === 'fusion' ? 'Fusion' : '通用'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => animateToView('iso')}
-            className="flex items-center justify-center w-7 h-7 rounded-md border border-slate-300/90 bg-white/95 hover:bg-slate-50 text-slate-700 shadow-sm shrink-0"
-            title="一键居中适配视角（快捷键 F）"
-            aria-label="居中适配视角"
-          >
-            <Maximize2 className="w-3.5 h-3.5 text-slate-600" />
-          </button>
-
-          <div className="hidden 2xl:flex items-center gap-1 h-7 bg-white/85 border border-slate-200 rounded-md px-2 text-[11px] text-slate-600 shadow-sm whitespace-nowrap">
-            <span>点选模型孔/槽/面用 AI 审查</span>
-            <RichTooltip glossaryKey="multi_select_ai" />
-          </div>
-        </div>
-      </div>
-
-      {/* 右上角：Fusion 360 风格 3D ViewCube + 实时联动 XYZ 三轴 */}
-      <div className="absolute top-2.5 right-2.5 z-10 flex flex-col items-end gap-1.5 select-none pointer-events-none">
-        <div className="relative w-[102px] h-[102px] flex items-center justify-center pointer-events-auto">
-          <button
-            type="button"
-            onClick={() => animateToView('iso')}
-            title="回到默认立体等轴视角（Home / F）"
-            className="absolute top-0 left-0 z-20 w-6 h-6 rounded bg-white/95 border border-slate-300 hover:bg-[#2563eb] hover:text-white hover:border-[#1d4ed8] text-slate-600 flex items-center justify-center shadow-sm transition-colors"
-          >
-            <Home className="w-3.5 h-3.5" />
-          </button>
-
-          <div style={{ perspective: '260px', width: 60, height: 60 }}>
-            <div
-              ref={cubeRef}
-              style={{
-                width: '100%',
-                height: '100%',
-                position: 'relative',
-                transformStyle: 'preserve-3d',
-                transform: 'translateZ(-30px)',
-              }}
-            >
-              <button type="button" onClick={() => animateToView('front')} className={faceStyle} style={{ transform: 'rotateY(0deg) translateZ(30px)' }}>前</button>
-              <button type="button" onClick={() => animateToView('back')} className={faceStyle} style={{ transform: 'rotateY(180deg) translateZ(30px)' }}>后</button>
-              <button type="button" onClick={() => animateToView('right')} className={faceStyle} style={{ transform: 'rotateY(90deg) translateZ(30px)' }}>右</button>
-              <button type="button" onClick={() => animateToView('left')} className={faceStyle} style={{ transform: 'rotateY(-90deg) translateZ(30px)' }}>左</button>
-              <button type="button" onClick={() => animateToView('top')} className={faceStyle} style={{ transform: 'rotateX(90deg) translateZ(30px)' }}>顶</button>
-              <button type="button" onClick={() => animateToView('bottom')} className={faceStyle} style={{ transform: 'rotateX(-90deg) translateZ(30px)' }}>底</button>
-            </div>
-          </div>
-
-          <svg
-            viewBox="0 0 48 48"
-            className="absolute -bottom-1 -left-1 w-11 h-11 pointer-events-none drop-shadow-sm"
-            aria-label="XYZ 机床三轴方向"
-          >
-            <circle cx="24" cy="24" r="2.2" fill="#334155" />
-            <line ref={axisXRef} x1="24" y1="24" x2="40" y2="24" stroke="#dc2626" strokeWidth="2" strokeLinecap="round" />
-            <line ref={axisYRef} x1="24" y1="24" x2="24" y2="12" stroke="#16a34a" strokeWidth="2" strokeLinecap="round" />
-            <line ref={axisZRef} x1="24" y1="24" x2="24" y2="8" stroke="#2563eb" strokeWidth="2" strokeLinecap="round" />
-            <text ref={labelXRef} x="44" y="27" fontSize="9.5" fontWeight="700" fill="#dc2626" textAnchor="middle">X</text>
-            <text ref={labelYRef} x="24" y="8" fontSize="9.5" fontWeight="700" fill="#16a34a" textAnchor="middle">Y</text>
-            <text ref={labelZRef} x="24" y="6" fontSize="9.5" fontWeight="700" fill="#2563eb" textAnchor="middle">Z</text>
-          </svg>
-        </div>
-
-        {/* 精密尺寸标牌与刀路图例 */}
-        <div className="bg-white/90 backdrop-blur border border-slate-300/80 rounded px-2 py-0.5 shadow-sm text-[11px] num-mono text-slate-700 whitespace-nowrap pointer-events-none">
-          {part.has_body === false ? (
-            <span className="font-sans text-slate-500">空坐标系（待草图拉伸）</span>
-          ) : part.has_stock === false ? (
-            <>成品 {part.length_x}×{part.width_y}×{part.thickness_z}（无毛坯余量）</>
-          ) : (
-            <>
-              成品 {part.length_x}×{part.width_y}×{part.thickness_z}
-              <span className="mx-1 text-slate-300">|</span>
-              毛坯 {part.stock_x}×{part.stock_y}×{part.stock_z}
-            </>
-          )}
-        </div>
-        {hasThreadHole && (
-          <div className="bg-white/90 backdrop-blur border border-slate-300/80 rounded px-2 py-0.5 shadow-sm text-[11px] text-slate-600 whitespace-nowrap pointer-events-none">
-            <span className="text-teal-700 font-semibold">3/4 圈绿线</span> = 螺纹孔（国标画法）
-          </div>
-        )}
-        {showToolpaths && (
-          <div className="bg-white/95 backdrop-blur border border-slate-300/80 rounded px-2 py-0.5 shadow-sm flex items-center gap-2 text-[11px] text-slate-600 whitespace-nowrap pointer-events-none">
-            {isSimMode ? (
-              <>
-                <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-emerald-500 inline-block" />已切</span>
-                <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-slate-400 inline-block" />未切</span>
-                <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-cyan-500 inline-block" />螺旋</span>
-                {hasEngravePaths && (
-                  <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-violet-600 inline-block" />雕刻</span>
-                )}
-                <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-red-500 inline-block" />快移</span>
-              </>
-            ) : (
-              <>
-                <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-[#2563eb] inline-block" />切削</span>
-                <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-cyan-500 inline-block" />螺旋</span>
-                <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-[#f59e0b] inline-block" />下刀</span>
-                {hasEngravePaths && (
-                  <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-violet-600 inline-block" />雕刻</span>
-                )}
-                <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-red-500 inline-block" />快移</span>
-              </>
-            )}
-            {!!(plan?.warning_paths && plan.warning_paths.length > 0) && (
-              <span className="flex items-center gap-1"><i className="w-2.5 h-0.5 bg-red-600 inline-block" />已跳过(红)</span>
-            )}
-          </div>
-        )}
-        {useDexelStock && (
-          <div className="bg-white/95 backdrop-blur border border-slate-300/80 rounded px-2 py-0.5 shadow-sm flex items-center gap-2 text-[11px] text-slate-600 whitespace-nowrap pointer-events-none">
-            <span className="flex items-center gap-1"><i className="w-2 h-2 rounded-[2px] bg-[#a3adb9] border border-slate-400 inline-block" />毛坯原色</span>
-            <span className="flex items-center gap-1"><i className="w-2 h-2 rounded-[2px] bg-[#38b870] inline-block" />已切削(粗)</span>
-            <span className="flex items-center gap-1"><i className="w-2 h-2 rounded-[2px] bg-[#5cdb8a] inline-block" />精修亮绿</span>
-            <span className="flex items-center gap-1"><i className="w-2 h-2 rounded-[2px] bg-[#299e7a] inline-block" />孔壁</span>
-          </div>
-        )}
-      </div>
+      <ViewportViewCube
+        part={part}
+        plan={plan}
+        cubeRef={cubeRef}
+        axisXRef={axisXRef}
+        axisYRef={axisYRef}
+        axisZRef={axisZRef}
+        labelXRef={labelXRef}
+        labelYRef={labelYRef}
+        labelZRef={labelZRef}
+        animateToView={animateToView}
+        hasThreadHole={hasThreadHole}
+        showToolpaths={showToolpaths}
+        isSimMode={isSimMode}
+        hasEngravePaths={hasEngravePaths}
+        useDexelStock={useDexelStock}
+      />
 
       {/* 悬停 3D 部位标签 */}
       {hoverInfo && (
@@ -5205,257 +4679,37 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         </div>
       )}
 
-      {/* 底部居中：VERICUT / Fusion 风格悬浮精密 CNC DRO 坐标与仿真控制条 */}
-      {droState && selectedFeatureIds.length === 0 && selectedGeomRefs.length === 0 && (
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 bg-[#181b20]/95 backdrop-blur-md text-slate-100 border border-[#303744] rounded-md shadow-2xl px-3 py-1.5 flex items-center gap-3 max-w-[calc(100%-24px)] select-none">
-          {/* 实时 XYZ 数显坐标 */}
-          <div className="flex items-center gap-2.5 num-mono text-[11px] shrink-0">
-            <span className="flex items-center gap-1">
-              <span className="text-red-400 font-bold">X</span>
-              <span className="w-12 text-right">{droState.x.toFixed(2)}</span>
-            </span>
-            <span className="flex items-center gap-1">
-              <span className="text-emerald-400 font-bold">Y</span>
-              <span className="w-12 text-right">{droState.y.toFixed(2)}</span>
-            </span>
-            <span className="flex items-center gap-1">
-              <span className="text-blue-400 font-bold">Z</span>
-              <span className="w-12 text-right">{droState.z.toFixed(2)}</span>
-            </span>
-          </div>
-
-          <div className="h-4 w-px bg-[#303744] shrink-0" />
-
-          {/* 当前真实刀号与几何规格 / 转速 / 进给 */}
-          <div className="hidden lg:flex items-center gap-2 num-mono text-[11px] text-slate-300 shrink-0">
-            <span
-              title={droState.toolName}
-              className="px-1.5 py-0.5 rounded bg-[#262d38] text-amber-300 font-semibold whitespace-nowrap"
-            >
-              {droState.tNum}
-              {droState.shortSpec ? ` · ${droState.shortSpec}` : ''}
-            </span>
-            <span>S{droState.rpm}</span>
-            <span>F{droState.feed}</span>
-            <span className="text-slate-300 font-sans max-w-[180px] truncate">
-              {droState.opName ? `${droState.opName} · ` : ''}{droState.kindLabel}
-            </span>
-          </div>
-
-          {onTogglePlay && onSeekSim && (
-            <>
-              <div className="h-4 w-px bg-[#303744] shrink-0 hidden lg:block" />
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={onTogglePlay}
-                  title={simPlaying ? '暂停仿真' : '播放切削仿真'}
-                  className="w-6 h-6 rounded bg-[#2563eb] hover:bg-blue-500 text-white flex items-center justify-center transition-colors"
-                >
-                  {simPlaying ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                </button>
-                {onResetSim && (
-                  <button
-                    type="button"
-                    onClick={onResetSim}
-                    title="从头回放"
-                    className="w-6 h-6 rounded bg-[#262d38] hover:bg-[#323b49] text-slate-300 flex items-center justify-center transition-colors"
-                  >
-                    <RotateCcw className="w-3 h-3" />
-                  </button>
-                )}
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.0005}
-                  value={simProgress}
-                  onChange={(e) => onSeekSim(Number(e.target.value))}
-                  aria-label="刀路仿真进度"
-                  className="w-24 sm:w-32 accent-blue-500 h-1 cursor-pointer"
-                />
-                <span className="num-mono text-[11px] text-slate-400 w-10 text-right">
-                  {(simProgress * 100).toFixed(1)}%
-                </span>
-                {onChangeSimSpeed && (
-                  <SimSpeedSelect
-                    dark
-                    speed={simSpeed}
-                    onChange={onChangeSimSpeed}
-                    totalEstimatedSeconds={plan?.total_estimated_seconds}
-                  />
-                )}
-              </div>
-            </>
-          )}
-        </div>
-      )}
-
-      {/* 左下角手势速查条（无 DRO 且无选中浮窗时显示） */}
-      {selectedFeatureIds.length === 0 && selectedGeomRefs.length === 0 && !droState && (
-        <div className="absolute bottom-2.5 left-2.5 text-[11px] text-slate-600 cad-glass-bar px-2.5 py-1 rounded-full pointer-events-none flex items-center gap-2">
-          <Eye className="w-3 h-3 text-slate-500 shrink-0" />
-          {navMode === 'fusion' ? (
-            <span>
-              <strong>触控板</strong>：双指平移 · Shift+双指旋转 · 双指捏合缩放
-              <span className="mx-1.5 text-slate-300">|</span>
-              <strong>鼠标</strong>：中键平移 · 右键/Shift+中键旋转 · 滚轮缩放 · F 居中
-              <span className="mx-1.5 text-slate-300">|</span>
-              <strong>快捷键</strong>：⌘/Ctrl+Z/Y 撤销重做 · A/C/V/X 全选复制粘贴
-            </span>
-          ) : (
-            <span>左键拖动旋转 · 右键拖动平移 · 滚轮缩放 · 单击部位选中（Shift 多选）</span>
-          )}
-        </div>
-      )}
-      {/* 空白新建工程 3D 基准面选择浮条（不遮挡中央三基准面，支持直接点 3D 平面或点下方按钮铺平进草图） */}
-      {part.has_body === false && viewMode === 'model' && (onOpenSketchOnPlane || onOpenSketch) && (
-        <div className="absolute bottom-11 left-1/2 -translate-x-1/2 z-10 bg-white/95 backdrop-blur border border-slate-300 rounded-xl shadow-xl px-4 py-2.5 text-center space-y-2 max-w-lg">
-          <div className="text-[11.5px] font-semibold text-slate-900">
-            全新空白工程 · 请在 3D 视口或下方选择基准平面铺平画 2D 草图
-          </div>
-          <div className="flex flex-wrap items-center justify-center gap-1.5">
-            <button
-              type="button"
-              onClick={() =>
-                onOpenSketchOnPlane
-                  ? onOpenSketchOnPlane({
-                      id: 'plane_xy_datum',
-                      label: 'XY 平面 (Z=0)',
-                      zOffset: 0,
-                      boundsX: [0, part.length_x || 100],
-                      boundsY: [0, part.width_y || 80],
-                    })
-                  : onOpenSketch?.()
-              }
-              className="h-7 px-3 rounded-md bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-[11px] font-semibold inline-flex items-center gap-1.5 shadow-xs"
-            >
-              <PencilRuler className="w-3.5 h-3.5" />
-              <span>XY 顶面基准面（推荐）</span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                onOpenSketchOnPlane?.({
-                  id: 'plane_xz_datum',
-                  label: 'XZ 平面 (Y=0)',
-                  zOffset: 0,
-                  boundsX: [0, part.length_x || 100],
-                  boundsY: [0, part.thickness_z || 60],
-                  isSideFace: true,
-                })
-              }
-              className="h-7 px-2.5 rounded-md border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-[11px] font-medium"
-            >
-              XZ 前视面
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                onOpenSketchOnPlane?.({
-                  id: 'plane_yz_datum',
-                  label: 'YZ 平面 (X=0)',
-                  zOffset: 0,
-                  boundsX: [0, part.width_y || 80],
-                  boundsY: [0, part.thickness_z || 60],
-                  isSideFace: true,
-                })
-              }
-              className="h-7 px-2.5 rounded-md border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-[11px] font-medium"
-            >
-              YZ 右视面
-            </button>
-          </div>
-          <div className="text-[11px] text-slate-500">
-            进入 2D 草图后可手动画图、标尺寸或用 AI 编辑草图，也可直接在右侧「大白话建模」一句话生成零件。
-          </div>
-        </div>
-      )}
-
-      {/* 正在 3D 顶面拖动任意组件（雕刻/圆孔/型腔/槽）时的实时智能距离标尺浮标 + 顶部读数汇总 */}
-      {dragHud && (
-        <>
-          {dragHud.labels.map((lbl) => (
-            <div
-              key={lbl.id}
-              style={{ left: `${lbl.x}px`, top: `${lbl.y}px` }}
-              className={`absolute -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none px-1.5 py-0.5 rounded shadow-md num-mono text-[11px] font-semibold whitespace-nowrap border ${
-                lbl.tone === 'peer'
-                  ? 'bg-cyan-950/92 text-cyan-100 border-cyan-400/70'
-                  : 'bg-orange-950/92 text-orange-100 border-orange-400/70'
-              }`}
-            >
-              {lbl.text} mm
-            </div>
-          ))}
-          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-20 pointer-events-none bg-[#181b20]/94 text-white px-3 py-1.5 rounded-md shadow-xl border border-slate-600/80 flex flex-wrap items-center gap-2 text-[11px]">
-            <span className="font-semibold text-blue-300">拖动 {dragHud.label}</span>
-            <span className="num-mono font-bold text-white">
-              X{dragHud.x.toFixed(1)} · Y{dragHud.y.toFixed(1)}
-            </span>
-            <span className="text-slate-500">|</span>
-            <span className="num-mono text-orange-300">
-              左 {dragHud.dLeft.toFixed(1)} · 右 {dragHud.dRight.toFixed(1)} · 底 {dragHud.dBottom.toFixed(1)} · 顶 {dragHud.dTop.toFixed(1)}
-            </span>
-            {dragHud.nearestText && (
-              <>
-                <span className="text-slate-500">|</span>
-                <span className="num-mono text-cyan-300">{dragHud.nearestText}</span>
-              </>
-            )}
-          </div>
-        </>
-      )}
-
-      {/* 仿真过切 / 残留余量热力体检汇总浮条 */}
-      {isSimMode && simAuditMode && simAuditResult && (
-        <div className="absolute top-12 left-2.5 z-20 bg-[#181b20]/94 text-white px-3 py-2 rounded-lg shadow-xl border border-slate-600/80 text-[11px] flex flex-wrap items-center gap-3 pointer-events-none">
-          <span className="font-semibold text-emerald-300">
-            热力体检 · 合格率 {simAuditResult.passRatePct}%
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded-sm bg-[#26c775]" />
-            <span>合格(±0.25mm)</span>
-          </span>
-          <span className="inline-flex items-center gap-1 text-amber-300">
-            <span className="w-2.5 h-2.5 rounded-sm bg-[#f5991f]" />
-            <span>
-              残留/漏切 {simAuditResult.undercutCount > 0 ? `最大+${simAuditResult.maxUndercutMm}mm` : '无'}
-            </span>
-          </span>
-          <span className="inline-flex items-center gap-1 text-red-300">
-            <span className="w-2.5 h-2.5 rounded-sm bg-[#eb2e38]" />
-            <span>
-              过切 {simAuditResult.overcutCount > 0 ? `最大-${simAuditResult.maxOvercutMm}mm` : '0 处'}
-            </span>
-          </span>
-        </div>
-      )}
-
-      {/* 仿真 100% 对账浮条：模型 vs 仿真结果 */}
-      {isSimMode && simReconcile && (
-        <div className={`absolute top-12 left-1/2 -translate-x-1/2 z-20 px-3 py-1.5 rounded-lg shadow-lg border text-[11px] font-medium ${
-          simReconcile.ok
-            ? 'bg-emerald-50/95 border-emerald-300 text-emerald-900 pointer-events-none'
-            : 'bg-amber-50/95 border-amber-400 text-amber-950'
-        }`}>
-          {simReconcile.message}
-          {!simReconcile.ok && replanTimeout && (
-            <div className="text-[11px] text-amber-800 mt-0.5">重算超时（8s 没等到新刀路）→ 请 Ctrl/⌘⇧R 硬刷新页面</div>
-          )}
-          {!simReconcile.ok && onReplan && (
-            <button
-              type="button"
-              onClick={() => { setReplanBusy(true); setReplanTimeout(false); onReplan(); }}
-              disabled={replanBusy}
-              className="ml-2 underline font-semibold hover:text-amber-700 disabled:opacity-50"
-              title="刀路可能是旧版本算的 / 改了参数没重算 → 点此重新生成刀路"
-            >
-              {replanBusy ? '⏳ 重算中…' : '🔄 重新算刀路'}
-            </button>
-          )}
-        </div>
-      )}
+      <ViewportSimHud
+        part={part}
+        plan={plan}
+        viewMode={viewMode}
+        navMode={navMode}
+        isSimMode={isSimMode}
+        simPlaying={simPlaying}
+        simSpeed={simSpeed}
+        simProgress={simProgress}
+        selectedFeatureIds={selectedFeatureIds}
+        selectedGeomRefs={selectedGeomRefs}
+        droState={droState}
+        dragHud={dragHud}
+        simAuditMode={simAuditMode}
+        simAuditResult={simAuditResult}
+        simReconcile={simReconcile}
+        replanBusy={replanBusy}
+        replanTimeout={replanTimeout}
+        onTogglePlay={onTogglePlay}
+        onResetSim={onResetSim}
+        onSeekSim={onSeekSim}
+        onChangeSimSpeed={onChangeSimSpeed}
+        onOpenSketch={onOpenSketch}
+        onOpenSketchOnPlane={onOpenSketchOnPlane}
+        onReplan={onReplan}
+        onTriggerReplan={() => {
+          setReplanBusy(true);
+          setReplanTimeout(false);
+          onReplan?.();
+        }}
+      />
 
       {/* 3D 视口右键上下文菜单 */}
       <ContextMenu menu={ctxMenu} onClose={() => setCtxMenu(null)} />

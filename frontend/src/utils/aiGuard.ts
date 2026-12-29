@@ -27,7 +27,21 @@ export function assessPatchRisk(
       raise('high', `删除特征「${p.feature_name}」`);
       continue;
     }
-    if (scope === 'add_feature') continue;
+    if (scope === 'add_feature') {
+      const nf = p.new_value as Record<string, unknown> | null;
+      if (nf && typeof nf === 'object') {
+        const nx = Number(nf.x ?? 0);
+        const ny = Number(nf.y ?? 0);
+        const nd = Number(nf.depth ?? 0);
+        if (nx < -2 || nx > part.length_x + 2 || ny < -2 || ny > part.width_y + 2) {
+          raise('high', `新增特征「${p.feature_name}」坐标 (${nx}, ${ny}) 超出工件范围`);
+        }
+        if (nd > part.thickness_z * 1.5) {
+          raise('high', `新增特征「${p.feature_name}」深度 ${nd}mm 超过板厚 1.5 倍`);
+        }
+      }
+      continue;
+    }
 
     if (scope === 'part') {
       if (['length_x', 'width_y', 'thickness_z'].includes(p.field)) {
@@ -35,6 +49,13 @@ export function assessPatchRisk(
         const newV = Number(p.new_value);
         if (oldV > 0 && Math.abs(newV - oldV) / oldV > 0.3) {
           raise('high', `${p.field} 变化超过 30%（${oldV} → ${newV}）`);
+        }
+        const m = plan?.machine;
+        if (m) {
+          const lim = p.field === 'length_x' ? m.travel_x : p.field === 'width_y' ? m.travel_y : m.travel_z;
+          if (Number.isFinite(newV) && newV > lim) {
+            raise('high', `${p.field} (${newV}mm) 超出当前机床行程 (${lim}mm)`);
+          }
         }
       }
       if (p.field === 'stock_top_allowance' && Number(p.new_value) > 5) raise('high', '飞面余量 > 5mm');
@@ -44,12 +65,23 @@ export function assessPatchRisk(
     if (scope === 'override') {
       const op = plan?.operations.find((o) => o.feature_id === p.feature_id);
       const machine = plan?.machine;
+      if (p.field === 'tool_id') {
+        if (!op || String(p.new_value) !== op.tool_id) {
+          raise('high', `${p.feature_name} 更换刀具（需确认刀长与刀库一致）`);
+        }
+        continue;
+      }
       const isNum = typeof p.new_value === 'number' || (typeof p.new_value === 'string' && p.new_value !== '');
       const nv = Number(p.new_value);
       if (!isNum || !Number.isFinite(nv)) continue;
+      if (!plan) {
+        raise('medium', `当前尚无刀路基准，调整 ${p.feature_name} 的 ${p.field} 为 ${nv} 建议人工核对`);
+      }
       if (p.field === 'rpm') {
         if (machine && (nv < machine.min_rpm || nv > machine.max_rpm)) {
           raise('high', `${p.feature_name} 转速 ${nv} 超出机床范围 ${machine.min_rpm}~${machine.max_rpm}`);
+        } else if (!machine && (nv < 100 || nv > 30000)) {
+          raise('high', `${p.feature_name} 转速 ${nv} 超出常规安全区间`);
         }
       } else if (p.field === 'feed_xy' || p.field === 'feed_z' || p.field === 'feed_finish' || p.field === 'feed_ramp' || p.field === 'max_feed_xy' || p.field === 'step_down' || p.field === 'step_over') {
         const base = Number((op as unknown as Record<string, unknown> | undefined)?.[p.field] ?? 0);
@@ -63,8 +95,6 @@ export function assessPatchRisk(
         if (nv < 45 || nv > 100) raise('high', `${p.feature_name} 拐角减速百分比超出 45~100 范围`);
       } else if (p.field === 'ramp_angle_deg') {
         if (nv < 0.5 || nv > 45) raise('high', `${p.feature_name} 斜插角度 ${nv}° 超出 0.5~45° 范围`);
-      } else if (p.field === 'tool_id' && op && String(p.new_value) !== op.tool_id) {
-        raise('medium', `${p.feature_name} 更换刀具`);
       }
       continue;
     }

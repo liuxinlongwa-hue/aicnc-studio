@@ -133,14 +133,19 @@ from app.services.cam_tooling import (
     _resolve_cut_direction,
     _select_tool_for_feature,
     _validate_tool_against_feature,
+    is_aluminum_material,
+    is_hard_alloy_material,
+    is_plastic_material,
+    is_steel_material,
+    is_wood_material,
 )
 
 def _drill_straight_limit(material_id: str) -> float:
-    if material_id in ("wood_hard", "wood_mdf", "pom", "acrylic"):
+    if is_wood_material(material_id) or is_plastic_material(material_id):
         return 2.5
-    if material_id.startswith("al_"):
+    if is_aluminum_material(material_id):
         return 2.0
-    if material_id == "ss_304":
+    if is_hard_alloy_material(material_id):
         return 1.0
     return 1.5
 
@@ -149,11 +154,11 @@ def _drill_cycle(d: float, depth: float, material_id: str) -> tuple[str, float]:
     """按深径比与材料决定钻孔循环：浅孔直钻(G81) / 中深孔高速啄钻断屑(G73) / 深孔全退刀排屑(G83)，返回 (模式, 每啄深度 Q)。"""
     d = max(d, 1.0)
     ratio = depth / d
-    if material_id in ("wood_hard", "wood_mdf", "pom", "acrylic"):
+    if is_wood_material(material_id) or is_plastic_material(material_id):
         q_base, full_lim = d * 1.2, 4.0
-    elif material_id.startswith("al_"):
+    elif is_aluminum_material(material_id):
         q_base, full_lim = d * 1.0, 2.5
-    elif material_id == "ss_304":
+    elif is_hard_alloy_material(material_id):
         q_base, full_lim = d * 0.45, 2.5
     elif material_id == "cast_iron":
         q_base, full_lim = d * 0.7, 3.0
@@ -294,2114 +299,106 @@ def _build_operation_toolpath(
         add_seg(kind, (cx + rad, cy, z1), (cx - rad, cy, z_mid), i_off=-rad, j_off=0.0, feed=feed, pass_role=pass_role)
         add_seg(kind, (cx - rad, cy, z_mid), (cx + rad, cy, z2), i_off=rad, j_off=0.0, feed=feed, pass_role=pass_role)
 
-    if op.op_type == "surface_finish":
-        # 3D 自由曲面精加工（Beta）：对导入 STL/STEP 网格的顶面高度场做平行行切。
-        # 仅支持单值顶面（不允许倒扣）；球头刀尖贴面近似，适合 3D 打印件/自由曲面精修。
-        if not _has_surface_mesh(part):
-            return segs
-        step = max(0.25, min(0.8, op.step_over, max(0.25, d * 0.35)))
-        hf = _surface_heightfield(part, step)
-        if hf is None:
-            return segs
-        xs, ys, h = hf
-        prev = (start_xy[0], start_xy[1], safe_z)
-        for j in range(len(ys)):
-            row = h[j]
-            good = row > -1e8
-            i = 0
-            while i < len(xs):
-                if not good[i]:
-                    i += 1
-                    continue
-                i0 = i
-                while i < len(xs) and good[i]:
-                    i += 1
-                i1 = i - 1
-                if i1 - i0 < 1:
-                    continue
-                rng = range(i0, i1 + 1) if j % 2 == 0 else range(i1, i0 - 1, -1)
-                p0 = (float(xs[rng[0]]), float(ys[j]), float(row[rng[0]]))
-                add_seg("rapid", (prev[0], prev[1], safe_z), (p0[0], p0[1], safe_z))
-                add_seg("plunge", (p0[0], p0[1], safe_z), p0, feed=op.feed_z, pass_role="lead_in")
-                prev = p0
-                for k in rng[1:]:
-                    cur = (float(xs[k]), float(ys[j]), float(row[k]))
-                    add_seg("cut", prev, cur, feed=op.feed_xy, pass_role="finish")
-                    prev = cur
-                add_seg("rapid", prev, (prev[0], prev[1], safe_z))
-                prev = (prev[0], prev[1], safe_z)
-        return segs
-
-    if op.op_type == "surface_waterline":
-        # 3D 等高（水线）精加工：沿高度场每个层高的等高轮廓走刀，适合陡壁/侧壁光顺。
-        if not _has_surface_mesh(part):
-            return segs
-        import numpy as np
-        step = max(0.25, min(0.8, op.step_over if op.step_over > 0 else d * 0.35))
-        hf = _surface_heightfield(part, step)
-        if hf is None:
-            return segs
-        xs, ys, h = hf
-        valid = h > -1e8
-        if not valid.any():
-            return segs
-        zmin = float(h[valid].min())
-        zmax = float(h[valid].max())
-        if zmax - zmin < 1e-4:
-            return segs
-        level_step = max(0.15, float(op.step_down or 0.5))
-        nlevels = int(np.ceil((zmax - zmin) / level_step))
-        if nlevels > 240:
-            level_step = (zmax - zmin) / 240.0
-            nlevels = 240
-        prev = (start_xy[0], start_xy[1], safe_z)
-        for k in range(1, nlevels + 1):
-            z = zmax - level_step * k
-            if z < zmin + 0.01:
-                break
-            polylines = _marching_squares_contours(xs, ys, h, z)
-            for chain in polylines:
-                if len(chain) < 2:
-                    continue
-                x0, y0 = chain[0]
-                add_seg("rapid", (prev[0], prev[1], safe_z), (x0, y0, safe_z))
-                add_seg("plunge", (x0, y0, safe_z), (x0, y0, z), feed=op.feed_z, pass_role="lead_in")
-                for a, b in zip(chain, chain[1:]):
-                    add_seg("cut", (a[0], a[1], z), (b[0], b[1], z), feed=feed_finish, pass_role="finish")
-                add_seg("rapid", (chain[-1][0], chain[-1][1], z), (chain[-1][0], chain[-1][1], safe_z))
-                prev = (chain[-1][0], chain[-1][1], safe_z)
-        return segs
-
-    if op.op_type == "surface_rough":
-        # 3D 曲面等高开粗：按层高把毛坯上高于目标曲面的材料用平行行切扫掉，留精修余量。
-        if not _has_surface_mesh(part):
-            return segs
-        step = max(0.4, min(1.5, op.step_over if op.step_over > 0 else d * 0.45))
-        hf = _surface_heightfield(part, step)
-        if hf is None:
-            return segs
-        xs, ys, h = hf
-        valid = h > -1e8
-        if not valid.any():
-            return segs
-        zmin = float(h[valid].min())
-        zmax = float(h[valid].max())
-        allow = max(0.0, float(feature.floor_finish_allowance or 0.0), float(feature.wall_finish_allowance or 0.0))
-        top = zmax + float(part.stock_top_allowance or 0.0)
-        ap = max(0.2, float(op.step_down or 0.5))
-        levels = []
-        z = top - ap
-        while z > zmin + allow + 0.05:
-            levels.append(z)
-            z -= ap
-        if not levels:
-            return segs
-        prev = (start_xy[0], start_xy[1], safe_z)
-        for z in levels:
-            for j in range(len(ys)):
-                row = h[j]
-                good = valid[j] & (row < z - allow)
-                i = 0
-                while i < len(xs):
-                    if not good[i]:
-                        i += 1
-                        continue
-                    i0 = i
-                    while i < len(xs) and good[i]:
-                        i += 1
-                    i1 = i - 1
-                    if i1 - i0 < 1:
-                        continue
-                    rng = range(i0, i1 + 1) if j % 2 == 0 else range(i1, i0 - 1, -1)
-                    p0 = (float(xs[rng[0]]), float(ys[j]), z)
-                    add_seg("rapid", (prev[0], prev[1], safe_z), (p0[0], p0[1], safe_z))
-                    add_seg("plunge", (p0[0], p0[1], safe_z), p0, feed=op.feed_z, pass_role="lead_in")
-                    prev = p0
-                    for kk in rng[1:]:
-                        cur = (float(xs[kk]), float(ys[j]), z)
-                        add_seg("cut", prev, cur, feed=op.feed_xy, pass_role="rough")
-                        prev = cur
-                    add_seg("rapid", prev, (prev[0], prev[1], safe_z))
-                    prev = (prev[0], prev[1], safe_z)
-        return segs
-
-    if op.op_type == "face_mill":
-        # 工业级飞面工艺（绝不直接扎进金属！）：
-        # 1. 在毛坯边缘之外 r + 6mm 的纯空气区快降到 R 平面 (z_top + 2mm)，再在空气中下 Z；
-        # 2. 低速平稳从侧面切入毛坯，全速走完后彻底脱出毛坯外侧 r + 5mm；
-        # 3. 换行时在毛坯外侧以原生 G03/G02 180° 平滑 U 形圆弧过渡（无直角急停刀痕）；
-        # 4. 自动分层 + 末层 0.15~0.20mm 薄精修光面（镜面顶面）。
-        stock_x_min = -ox - (part.stock_x - part.length_x) / 2.0
-        stock_x_max = part.length_x - ox + (part.stock_x - part.length_x) / 2.0
-        stock_y_min = -oy - (part.stock_y - part.width_y) / 2.0
-        stock_y_max = part.width_y - oy + (part.stock_y - part.width_y) / 2.0
-
-        # 整把刀盘外缘完全退出毛坯边界之外（左 6mm / 右 5mm 纯空气区）
-        x_left = stock_x_min - r - 6.0
-        x_right = stock_x_max + r + 5.0
-        # 左侧平稳咬入点（刚接触毛坯边缘前 1mm）
-        x_bite_l = stock_x_min - r + 1.5
-        x_bite_r = stock_x_max + r - 1.5
-
-        # 合理排布 Y 行距（至少覆盖整个毛坯宽度，并避免末行极薄残边）
-        y_first = stock_y_min + min(r * 0.45, ae * 0.45)
-        y_last = stock_y_max - min(r * 0.45, ae * 0.45)
-        if y_last <= y_first + 0.5:
-            y_rows = [(stock_y_min + stock_y_max) / 2.0]
-        else:
-            n_rows = max(2, int(math.ceil((y_last - y_first) / ae)) + 1)
-            y_rows = [y_first + (y_last - y_first) * (i / (n_rows - 1)) for i in range(n_rows)]
-
-        # 分层 Z 深度规划：保守多刀分层 + 末层独立薄精修光刀 (0.15~0.20mm)
-        total_al = max(0.05, z_top - z_bottom)
-        z_levels: list[tuple[float, bool]] = []  # (z_val, is_finish_skim)
-        skim = min(0.18, ap * 0.45) if total_al > 0.32 else 0.0
-        if skim >= 0.08 and total_al > skim + 0.05:
-            rough_span = total_al - skim
-            rough_layers = max(1, int(math.ceil(rough_span / ap)))
-            for li in range(1, rough_layers + 1):
-                z_levels.append((round(z_top - rough_span * (li / rough_layers), 3), False))
-            z_levels.append((round(z_bottom, 3), True))
-        else:
-            layers = max(1, int(math.ceil(total_al / ap)))
-            for li in range(1, layers + 1):
-                z_val = round(max(z_bottom, z_top - total_al * (li / layers)), 3)
-                z_levels.append((z_val, li == layers))
-
-        cur = (start_xy[0], start_xy[1], safe_z)
-        r_plane = round(z_top + 2.0, 3)
-
-        # 凸台避让：顶面飞面遇到凸台（岛）必须断开、抬刀跨过，不能直接从凸台顶扫过去把它整平
-        boss_obstacles: list[tuple[str, float, float, float, float, float]] = []
-        # 多边形凸台障碍要用真实 polygon 外扩刀半径（不是 bbox）：用 bbox 会围出大块三角残料
-        boss_poly_obstacles: list[tuple[object, float]] = []
-        for bf in part.features:
-            if not bf.enabled or bf.type != "boss" or (bf.depth or 0.0) <= 0.1:
-                continue
-            if bf.sketch_plane_is_side:
-                continue  # 侧面凸台不在顶面；不能投影成顶面障碍留下矩形岛（会在顶面看到白块）
-            if bf.boss_shape == "circle" and (bf.diameter or bf.width or bf.length):
-                boss_obstacles.append(("circle", float(bf.x) - ox, float(bf.y) - oy, float(bf.diameter or bf.width or bf.length) / 2.0, 0.0, float(bf.depth or 0.0)))
-            elif bf.polygon_points and len(bf.polygon_points) >= 3:
-                _poly_done = False
-                if HAS_SHAPELY:
-                    try:
-                        _ob_pts = [(float(p[0]) - ox, float(p[1]) - oy) for p in _skip_outline_points(bf)]
-                        _ob_pg = ShapelyPolygon(_ob_pts)
-                        if not _ob_pg.is_valid:
-                            _ob_pg = _ob_pg.buffer(0)
-                        _ob_pg = _ob_pg.buffer(r, join_style="round", quad_segs=round_quad_segs(r))
-                        boss_poly_obstacles.append((_ob_pg, float(bf.depth or 0.0)))
-                        _poly_done = True
-                    except Exception:
-                        _poly_done = False
-                if not _poly_done:
-                    _xs = [float(p[0]) - ox for p in bf.polygon_points]
-                    _ys = [float(p[1]) - oy for p in bf.polygon_points]
-                    boss_obstacles.append(("rect", (min(_xs) + max(_xs)) / 2.0, (min(_ys) + max(_ys)) / 2.0, (max(_xs) - min(_xs)) / 2.0, (max(_ys) - min(_ys)) / 2.0, float(bf.depth or 0.0)))
-            elif bf.length and bf.width:
-                boss_obstacles.append(("rect", float(bf.x) - ox, float(bf.y) - oy, float(bf.length) / 2.0, float(bf.width) / 2.0, float(bf.depth or 0.0)))
-
-        if boss_obstacles or boss_poly_obstacles:
-            cur_xy = (start_xy[0], start_xy[1], safe_z)
-            for z_val, is_fin_layer in z_levels:
-                l_feed = feed_finish if is_fin_layer else feed_rough
-                l_role = "finish" if is_fin_layer else "rough"
-                for ri, y in enumerate(y_rows):
-                    row_blocks: list[tuple[float, float]] = []
-                    for _kind, _bx, _by, _rx, _ry, _bh in boss_obstacles:
-                        if z_val >= _bh - 0.01:
-                            continue  # 这个 z 比凸台顶还高/相等：可以整面飞过，不会切到凸台
-                        if _kind == "circle":
-                            reach = _rx + r + 0.02
-                            _dy = y - _by
-                            if abs(_dy) < reach:
-                                _half = math.sqrt(max(0.0, reach * reach - _dy * _dy))
-                                row_blocks.append((_bx - _half, _bx + _half))
-                        elif abs(y - _by) < _ry + r + 0.02:
-                            row_blocks.append((_bx - _rx - r - 0.02, _bx + _rx + r + 0.02))
-                    for _pg_obs, _bh in boss_poly_obstacles:
-                        if z_val >= _bh - 0.01:
-                            continue
-                        try:
-                            _hit = _pg_obs.intersection(ShapelyLineString([(x_left, y), (x_right, y)]))
-                            if _hit.is_empty:
-                                continue
-                            _hit_parts = list(_hit.geoms) if hasattr(_hit, "geoms") else [_hit]
-                            for _hg in _hit_parts:
-                                if _hg.is_empty:
-                                    continue
-                                _hb = _hg.bounds
-                                if _hb[2] > _hb[0]:
-                                    row_blocks.append((_hb[0], _hb[2]))
-                        except Exception:
-                            continue
-                    row_blocks.sort()
-                    merged: list[list[float]] = []
-                    for a, b in row_blocks:
-                        a = max(a, x_left)
-                        b = min(b, x_right)
-                        if b <= a:
-                            continue
-                        if merged and a <= merged[-1][1]:
-                            merged[-1][1] = max(merged[-1][1], b)
-                        else:
-                            merged.append([a, b])
-                    spans: list[tuple[float, float]] = []
-                    cursor = x_left
-                    for a, b in merged:
-                        if a > cursor + 0.01:
-                            spans.append((cursor, a))
-                        cursor = max(cursor, b)
-                    if cursor < x_right - 0.01:
-                        spans.append((cursor, x_right))
-                    if ri % 2 == 1:
-                        spans = [(b, a) for a, b in reversed(spans)]
-                    for a, b in spans:
-                        if abs(cur_xy[2] - safe_z) > 0.05:
-                            add_seg("rapid", cur_xy, (cur_xy[0], cur_xy[1], safe_z))
-                            cur_xy = (cur_xy[0], cur_xy[1], safe_z)
-                        if math.hypot(cur_xy[0] - a, cur_xy[1] - y) > 0.05:
-                            add_seg("rapid", cur_xy, (a, y, safe_z))
-                            cur_xy = (a, y, safe_z)
-                        add_seg("rapid", cur_xy, (a, y, r_plane))
-                        add_seg("plunge", (a, y, r_plane), (a, y, z_val), feed=op.feed_z, pass_role="lead_in")
-                        add_seg("cut", (a, y, z_val), (b, y, z_val), feed=l_feed, pass_role=l_role)
-                        cur_xy = (b, y, z_val)
-                if abs(cur_xy[2] - safe_z) > 0.05:
-                    add_seg("rapid", cur_xy, (cur_xy[0], cur_xy[1], safe_z))
-                    cur_xy = (cur_xy[0], cur_xy[1], safe_z)
-            return segs
-
-        for z_val, is_fin_layer in z_levels:
-            l_feed = feed_finish if is_fin_layer else feed_rough
-            l_role = "finish" if is_fin_layer else "rough"
-            y0 = y_rows[0]
-            # 1. 安全高度快移至毛坯左侧纯空气进刀点上方 -> 快降 R 平面 -> 空气中慢速下 Z（绝不扎钢！）
-            add_seg("rapid", cur, (x_left, y0, safe_z))
-            add_seg("rapid", (x_left, y0, safe_z), (x_left, y0, r_plane))
-            add_seg("plunge", (x_left, y0, r_plane), (x_left, y0, z_val), feed=op.feed_z, pass_role="lead_in")
-            cur = (x_left, y0, z_val)
-
-            direction = 1
-            for r_idx, y in enumerate(y_rows):
-                if direction == 1:
-                    # 左侧平稳切入毛坯侧缘（lead_in 降速抗初次冲击）-> 全宽飞面至右侧空气区
-                    if x_bite_l > cur[0] + 0.5 and x_bite_l < x_right - 1.0:
-                        add_seg("cut", cur, (x_bite_l, y, z_val), feed=feed_lead_in, pass_role="lead_in")
-                        cur = (x_bite_l, y, z_val)
-                    add_seg("cut", cur, (x_right, y, z_val), feed=l_feed, pass_role=l_role)
-                    cur = (x_right, y, z_val)
-                else:
-                    if x_bite_r < cur[0] - 0.5 and x_bite_r > x_left + 1.0:
-                        add_seg("cut", cur, (x_bite_r, y, z_val), feed=feed_lead_in, pass_role="lead_in")
-                        cur = (x_bite_r, y, z_val)
-                    add_seg("cut", cur, (x_left, y, z_val), feed=l_feed, pass_role=l_role)
-                    cur = (x_left, y, z_val)
-
-                # 换行：在毛坯外部纯空气中走原生 180° 平滑 U 形圆弧（G03 右侧 / G02 左侧）
-                if r_idx + 1 < len(y_rows):
-                    y_next = y_rows[r_idx + 1]
-                    u_r = (y_next - y) / 2.0
-                    if use_arcs and u_r >= 0.5:
-                        arc_k = "arc_ccw" if direction == 1 else "arc_cw"
-                        add_seg(arc_k, cur, (cur[0], y_next, z_val), i_off=0.0, j_off=u_r, feed=feed_lead_in, pass_role="lead_in")
-                    else:
-                        add_seg("cut", cur, (cur[0], y_next, z_val), feed=feed_lead_in, pass_role="lead_in")
-                    cur = (cur[0], y_next, z_val)
-                direction *= -1
-
-            # 本层结束后在毛坯外部纯空气区抬至安全高度
-            add_seg("rapid", cur, (cur[0], cur[1], safe_z))
-            cur = (cur[0], cur[1], safe_z)
-        return segs
-
-    if op.op_type == "peck_drill":
-        mode = op.drill_mode or "full"
-        q = op.peck_q if op.peck_q > 0 else max(1.5, min(3.5, d * 0.35))
-        if math.hypot(fx - start_xy[0], fy - start_xy[1]) > 0.1:
-            add_seg("rapid", (start_xy[0], start_xy[1], safe_z), (fx, fy, safe_z))
-        add_seg("rapid", (fx, fy, safe_z), (fx, fy, 3.0))
-        if mode == "straight":
-            add_seg("plunge", (fx, fy, 3.0), (fx, fy, z_bottom))
-            add_seg("rapid", (fx, fy, z_bottom), (fx, fy, safe_z))
-            return segs
-        z_cur = 0.0
-        first = True
-        while z_cur > z_bottom + 0.01:
-            z_next = max(z_bottom, z_cur - q)
-            if first:
-                start_z = 3.0
-            elif mode == "full":
-                add_seg("rapid", (fx, fy, 3.0), (fx, fy, z_cur + 0.5))
-                start_z = z_cur + 0.5
-            else:
-                start_z = z_cur + 0.8
-            add_seg("plunge", (fx, fy, start_z), (fx, fy, z_next))
-            first = False
-            if z_next > z_bottom + 0.01:
-                add_seg("rapid", (fx, fy, z_next), (fx, fy, 3.0 if mode == "full" else z_next + 0.8))
-            z_cur = z_next
-        add_seg("rapid", (fx, fy, z_cur), (fx, fy, safe_z))
-        return segs
-
-    if op.op_type == "helical_bore":
-        hole_d = feature.diameter or 12.0
-        max_r = max(0.3, (hole_d - d) / 2.0)
-        pitch = max(0.01, ap)
-        total_depth = abs(z_bottom)
-        # 紧贴材料顶面 +0.3mm 起旋（不再从 Z+2.0mm 高空慢转 5~6 圈空气！）
-        has_top_face_op = any(f.enabled and f.type == "top_face" and f.depth > 0.05 for f in part.features)
-        mat_top_z = 0.0 if (has_top_face_op or part.stock_top_allowance <= 0.05) else part.stock_top_allowance
-        ramp_start_z = round(mat_top_z + 0.3, 3)
-        rapid_approach_z = round(max(2.0, ramp_start_z + 1.5), 3)
-
-        if math.hypot(fx - start_xy[0], fy - start_xy[1]) > 0.1:
-            add_seg("rapid", (start_xy[0], start_xy[1], safe_z), (fx, fy, safe_z))
-        add_seg("rapid", (fx, fy, safe_z), (fx, fy, rapid_approach_z))
-        add_seg("plunge", (fx, fy, rapid_approach_z), (fx, fy, ramp_start_z), feed=op.feed_z)
-
-        # 大孔防中心残料孤岛：当孔径 > 1.85 × 刀具直径（例如 Ø30 大孔配 Ø10 立铣刀）时，
-        # 自动采用【分层中心螺旋下刀 + 同心圆由内向外逐圈扩铣】，彻底清空孔心圆柱残料！
-        if hole_d > d * 1.85:
-            _zs = _depth_layer_zs(z_bottom, ap)   # 统一 Z 分层：最后一层一定 = z_bottom
-            layers = len(_zs)
-            inner_r = min(max_r, max(0.4, d * 0.38))
-            radial_step = max(0.05, min(ae, d * 0.55))
-            radii: list[float] = []
-            cur_r = inner_r
-            while cur_r < max_r - 0.05:
-                radii.append(cur_r)
-                cur_r += radial_step
-            radii.append(max_r)
-
-            for li in range(1, layers + 1):
-                z_prev = ramp_start_z if li == 1 else _zs[li - 2]
-                z_layer = _zs[li - 1]
-                # 1. 中心螺旋斜坡下刀至本层深度（自动降速至斜坡进给 feed_ramp 防轴向冲击）
-                add_seg("plunge", (fx, fy, z_prev), (fx + inner_r, fy, z_prev))
-                if use_arcs:
-                    emit_full_circle(fx, fy, inner_r, z_prev, z_layer, ccw=ccw_inner, feed=feed_ramp, pass_role="ramp")
-                    emit_full_circle(fx, fy, inner_r, z_layer, z_layer, ccw=ccw_inner, feed=feed_rough, pass_role="rough")
-                else:
-                    steps = 48
-                    dir_sign = 1.0 if ccw_inner else -1.0
-                    prev = (fx + inner_r, fy, z_prev)
-                    for s in range(1, steps + 1):
-                        t = s / steps
-                        ang = dir_sign * 2.0 * math.pi * t
-                        nxt = (fx + inner_r * math.cos(ang), fy + inner_r * math.sin(ang), z_prev + (z_layer - z_prev) * t)
-                        add_seg("helix", prev, nxt, feed=feed_ramp, pass_role="ramp")
-                        prev = nxt
-                # 2. 同心圆逐圈向外扩铣清空全底面（最外一圈以精修进给光孔壁）
-                prev_r = inner_r
-                for r_idx, rr in enumerate(radii[1:], start=1):
-                    is_outer_fin = (r_idx == len(radii) - 1) and (li == layers)
-                    r_feed = feed_finish if is_outer_fin else feed_rough
-                    r_role = "finish" if is_outer_fin else "rough"
-                    add_seg("cut", (fx + prev_r, fy, z_layer), (fx + rr, fy, z_layer), feed=feed_lead_in, pass_role="lead_in")
-                    if use_arcs:
-                        emit_full_circle(fx, fy, rr, z_layer, z_layer, ccw=ccw_inner, feed=r_feed, pass_role=r_role)
-                    else:
-                        steps = 48
-                        dir_sign = 1.0 if ccw_inner else -1.0
-                        prev = (fx + rr, fy, z_layer)
-                        for s in range(1, steps + 1):
-                            ang = dir_sign * 2.0 * math.pi * (s / steps)
-                            nxt = (fx + rr * math.cos(ang), fy + rr * math.sin(ang), z_layer)
-                            add_seg("cut", prev, nxt, feed=r_feed, pass_role=r_role)
-                            prev = nxt
-                    prev_r = rr
-                # 3. 退回孔心准备下一层或抬刀（避免划伤已精修孔壁）
-                add_seg("cut", (fx + prev_r, fy, z_layer), (fx, fy, z_layer), feed=feed_lead_in, pass_role="lead_in")
-            add_seg("rapid", (fx, fy, z_bottom), (fx, fy, safe_z))
-            return segs
-
-        # 常规单环螺旋镗孔（hole_d <= 1.85 * d，刀刃可完全覆盖孔心无残料）
-        helix_span = ramp_start_z + total_depth
-        turns = max(1, int(math.ceil(helix_span / pitch)))
-        add_seg("plunge", (fx, fy, ramp_start_z), (fx + max_r, fy, ramp_start_z))
-
-        if use_arcs:
-            z_cur = ramp_start_z
-            for ti in range(1, turns + 1):
-                z_next = max(z_bottom, ramp_start_z - helix_span * (ti / turns))
-                emit_full_circle(fx, fy, max_r, z_cur, z_next, ccw=ccw_inner, feed=feed_ramp, pass_role="ramp")
-                z_cur = z_next
-            # 孔底整圆精修消除螺旋底痕（切换精修进给 feed_finish）
-            emit_full_circle(fx, fy, max_r, z_bottom, z_bottom, ccw=ccw_inner, feed=feed_finish, pass_role="finish")
-            # 脱离孔壁回到孔心，防止抬刀留下竖直划痕
-            add_seg("cut", (fx + max_r, fy, z_bottom), (fx, fy, z_bottom), feed=feed_lead_in, pass_role="lead_in")
-        else:
-            steps_per_turn = 48
-            total_steps = turns * steps_per_turn
-            dir_sign = 1.0 if ccw_inner else -1.0
-            prev = (fx + max_r, fy, ramp_start_z)
-            for i in range(1, total_steps + 1):
-                t = i / total_steps
-                angle = dir_sign * 2.0 * math.pi * turns * t
-                z = max(z_bottom, ramp_start_z - helix_span * t)
-                nxt = (fx + max_r * math.cos(angle), fy + max_r * math.sin(angle), z)
-                add_seg("helix", prev, nxt, feed=feed_ramp, pass_role="ramp")
-                prev = nxt
-            add_seg("cut", prev, (fx, fy, z_bottom), feed=feed_lead_in, pass_role="lead_in")
-
-        add_seg("rapid", (fx, fy, z_bottom), (fx, fy, safe_z))
-        return segs
-
-    if op.op_type == "slot_trochoidal":
-        slot_len = max(d + 2.0, feature.length or 36.0)
-        slot_w = max(d + 0.6, feature.width or 7.0)
-        wall_al = feature.wall_finish_allowance if op.anti_witness_mark else 0.0
-        troch_r = max(0.35, (slot_w - d) / 2.0 - wall_al)
-        x_start = fx - (slot_len - d) / 2.0 + troch_r
-        x_end = fx + (slot_len - d) / 2.0 - troch_r
-        layers = max(1, math.ceil(abs(z_bottom) / ap))
-        step_advance = max(0.05, min(ae, 1.2))
-        loops = max(3, int(math.ceil(max(1.0, x_end - x_start) / step_advance)))
-
-        add_seg("rapid", (x_start, fy, safe_z), (x_start, fy, 2.0))
-        for li in range(1, layers + 1):
-            z = max(z_bottom, -li * ap)
-            z_prev = 2.0 if li == 1 else max(z_bottom, -(li - 1) * ap)
-            add_seg("plunge", (x_start, fy, z_prev), (x_start + troch_r, fy, z_prev))
-            if use_arcs:
-                # 起点原生螺旋下刀 + 原生半圆弧摆线前进（将 28,000 行直线压缩至 ~2,500 行原生 G03/G02！）
-                emit_full_circle(x_start, fy, troch_r, z_prev, z, ccw=ccw_inner, feed=feed_ramp, pass_role="ramp")
-                prev_cx = x_start
-                for lp in range(1, loops + 1):
-                    cx = x_start + (x_end - x_start) * (lp / loops)
-                    add_seg("cut", (prev_cx + troch_r, fy, z), (cx + troch_r, fy, z), feed=feed_rough, pass_role="rough")
-                    emit_full_circle(cx, fy, troch_r, z, z, ccw=ccw_inner, feed=feed_rough, pass_role="rough")
-                    prev_cx = cx
-                add_seg("rapid", (prev_cx + troch_r, fy, z), (prev_cx + troch_r, fy, safe_z))
-            else:
-                prev = (x_start + troch_r, fy, z)
-                for lp in range(loops + 1):
-                    cx = x_start + (x_end - x_start) * (lp / max(1, loops))
-                    for s in range(1, 11):
-                        ang = (2.0 * math.pi * (s / 10.0)) * (1.0 if ccw_inner else -1.0)
-                        nxt = (cx + troch_r * math.cos(ang), fy + troch_r * math.sin(ang), z)
-                        add_seg("cut", prev, nxt, feed=feed_rough, pass_role="rough")
-                        prev = nxt
-                add_seg("rapid", prev, (prev[0], prev[1], safe_z))
-
-        # 槽侧壁全刃顺/逆铣精修 + 切向重叠 + 独立精修进给 + 可选 G41/G42 刀补 + 弹簧光刀
-        if op.anti_witness_mark:
-            fin_half_w = max(0.2, (slot_w - d) / 2.0)
-            fin_half_l = max(0.5, (slot_len - d) / 2.0)
-            # 槽端圆角必须按设计 corner_radius 走真实圆弧（腰形槽 corner_radius=槽宽/2 → 全圆端）：
-            # 旧版精修环是纯矩形 → 实际只切出「圆角=刀半径」的方头槽，与设计轮廓 / 仿真 liner 错位，
-            # 槽端留残料或过切、liner 与切削面之间露锯齿。r_path = 设计圆角半径 − 刀半径 = 刀心圆弧半径。
-            r_path = max(0.0, min(fin_half_w, fin_half_l, float(feature.corner_radius or 0.0) - r))
-            use_round = bool(use_arcs and r_path >= 0.25)
-            use_poly_round = bool((not use_arcs) and r_path >= 0.25)
-            passes = 2 if op.spring_pass else 1
-            comp_on = comp_dir_code if op.use_cutter_comp else None
-            comp_off = "G40" if op.use_cutter_comp else None
-            for pass_i in range(passes):
-                p_feed = feed_spring if pass_i == 1 else feed_finish
-                p_corner_feed = feed_spring if pass_i == 1 else feed_corner
-                p_role = "spring" if pass_i == 1 else "finish"
-                add_seg("rapid", (fx, fy, safe_z), (fx, fy, 2.0))
-                add_seg("plunge", (fx, fy, 2.0), (fx, fy, z_bottom))
-                add_seg("cut", (fx, fy, z_bottom), (fx, fy - fin_half_w, z_bottom), comp=comp_on, feed=feed_lead_in, pass_role="lead_in")
-                prev = (fx, fy - fin_half_w, z_bottom)
-                if use_poly_round:
-                    # 控制器禁用 G02/G03（use_arcs=False）时，仍按弦高自适应离散圆角，绝不退回直角方头槽
-                    n_q = max(4, arc_segment_count(r_path, math.pi / 2.0))
-                    if ccw_inner:
-                        corners = [
-                            (fx + fin_half_l - r_path, fy - fin_half_w + r_path, -math.pi / 2.0, math.pi / 2.0),
-                            (fx + fin_half_l - r_path, fy + fin_half_w - r_path, 0.0, math.pi / 2.0),
-                            (fx - fin_half_l + r_path, fy + fin_half_w - r_path, math.pi / 2.0, math.pi / 2.0),
-                            (fx - fin_half_l + r_path, fy - fin_half_w + r_path, math.pi, math.pi / 2.0),
-                        ]
-                        ov_pt = (fx + min(2.5, max(0.3, fin_half_l - r_path) * 0.5), fy - fin_half_w, z_bottom)
-                    else:
-                        corners = [
-                            (fx - fin_half_l + r_path, fy - fin_half_w + r_path, -math.pi / 2.0, -math.pi / 2.0),
-                            (fx - fin_half_l + r_path, fy + fin_half_w - r_path, -math.pi, -math.pi / 2.0),
-                            (fx + fin_half_l - r_path, fy + fin_half_w - r_path, -math.pi * 1.5, -math.pi / 2.0),
-                            (fx + fin_half_l - r_path, fy - fin_half_w + r_path, -math.pi * 2.0, -math.pi / 2.0),
-                        ]
-                        ov_pt = (fx - min(2.5, max(0.3, fin_half_l - r_path) * 0.5), fy - fin_half_w, z_bottom)
-                    for ccx_r, ccy_r, a0_r, sw_r in corners:
-                        c_start = (ccx_r + r_path * math.cos(a0_r), ccy_r + r_path * math.sin(a0_r), z_bottom)
-                        add_seg("cut", prev, c_start, feed=p_feed, pass_role=p_role)
-                        prev = c_start
-                        for k in range(1, n_q + 1):
-                            ang = a0_r + sw_r * (k / n_q)
-                            nxt = (ccx_r + r_path * math.cos(ang), ccy_r + r_path * math.sin(ang), z_bottom)
-                            add_seg("cut", prev, nxt, feed=p_corner_feed, pass_role="corner")
-                            prev = nxt
-                    add_seg("cut", prev, ov_pt, feed=p_feed, pass_role=p_role)
-                    prev = ov_pt
-                elif use_round:
-                    if ccw_inner:
-                        p1 = (fx + fin_half_l - r_path, fy - fin_half_w, z_bottom)
-                        p2 = (fx + fin_half_l, fy - fin_half_w + r_path, z_bottom)
-                        p3 = (fx + fin_half_l, fy + fin_half_w - r_path, z_bottom)
-                        p4 = (fx + fin_half_l - r_path, fy + fin_half_w, z_bottom)
-                        p5 = (fx - fin_half_l + r_path, fy + fin_half_w, z_bottom)
-                        p6 = (fx - fin_half_l, fy + fin_half_w - r_path, z_bottom)
-                        p7 = (fx - fin_half_l, fy - fin_half_w + r_path, z_bottom)
-                        p8 = (fx - fin_half_l + r_path, fy - fin_half_w, z_bottom)
-                        ov_pt = (fx + min(2.5, max(0.3, fin_half_l - r_path) * 0.5), fy - fin_half_w, z_bottom)
-                        add_seg("cut", prev, p1, feed=p_feed, pass_role=p_role)
-                        add_seg("arc_ccw", p1, p2, i_off=0.0, j_off=r_path, feed=p_corner_feed, pass_role="corner")
-                        add_seg("cut", p2, p3, feed=p_feed, pass_role=p_role)
-                        add_seg("arc_ccw", p3, p4, i_off=-r_path, j_off=0.0, feed=p_corner_feed, pass_role="corner")
-                        add_seg("cut", p4, p5, feed=p_feed, pass_role=p_role)
-                        add_seg("arc_ccw", p5, p6, i_off=0.0, j_off=-r_path, feed=p_corner_feed, pass_role="corner")
-                        add_seg("cut", p6, p7, feed=p_feed, pass_role=p_role)
-                        add_seg("arc_ccw", p7, p8, i_off=r_path, j_off=0.0, feed=p_corner_feed, pass_role="corner")
-                        add_seg("cut", p8, ov_pt, feed=p_feed, pass_role=p_role)
-                        prev = ov_pt
-                    else:
-                        p1 = (fx - fin_half_l + r_path, fy - fin_half_w, z_bottom)
-                        p2 = (fx - fin_half_l, fy - fin_half_w + r_path, z_bottom)
-                        p3 = (fx - fin_half_l, fy + fin_half_w - r_path, z_bottom)
-                        p4 = (fx - fin_half_l + r_path, fy + fin_half_w, z_bottom)
-                        p5 = (fx + fin_half_l - r_path, fy + fin_half_w, z_bottom)
-                        p6 = (fx + fin_half_l, fy + fin_half_w - r_path, z_bottom)
-                        p7 = (fx + fin_half_l, fy - fin_half_w + r_path, z_bottom)
-                        p8 = (fx + fin_half_l - r_path, fy - fin_half_w, z_bottom)
-                        ov_pt = (fx - min(2.5, max(0.3, fin_half_l - r_path) * 0.5), fy - fin_half_w, z_bottom)
-                        add_seg("cut", prev, p1, feed=p_feed, pass_role=p_role)
-                        add_seg("arc_cw", p1, p2, i_off=0.0, j_off=r_path, feed=p_corner_feed, pass_role="corner")
-                        add_seg("cut", p2, p3, feed=p_feed, pass_role=p_role)
-                        add_seg("arc_cw", p3, p4, i_off=r_path, j_off=0.0, feed=p_corner_feed, pass_role="corner")
-                        add_seg("cut", p4, p5, feed=p_feed, pass_role=p_role)
-                        add_seg("arc_cw", p5, p6, i_off=0.0, j_off=-r_path, feed=p_corner_feed, pass_role="corner")
-                        add_seg("cut", p6, p7, feed=p_feed, pass_role=p_role)
-                        add_seg("arc_cw", p7, p8, i_off=-r_path, j_off=0.0, feed=p_corner_feed, pass_role="corner")
-                        add_seg("cut", p8, ov_pt, feed=p_feed, pass_role=p_role)
-                        prev = ov_pt
-                else:
-                    loop_pts = (
-                        [
-                            (fx + fin_half_l, fy - fin_half_w, z_bottom),
-                            (fx + fin_half_l, fy + fin_half_w, z_bottom),
-                            (fx - fin_half_l, fy + fin_half_w, z_bottom),
-                            (fx - fin_half_l, fy - fin_half_w, z_bottom),
-                            (fx + 2.0, fy - fin_half_w, z_bottom),
-                        ]
-                        if ccw_inner
-                        else [
-                            (fx - fin_half_l, fy - fin_half_w, z_bottom),
-                            (fx - fin_half_l, fy + fin_half_w, z_bottom),
-                            (fx + fin_half_l, fy + fin_half_w, z_bottom),
-                            (fx + fin_half_l, fy - fin_half_w, z_bottom),
-                            (fx - 2.0, fy - fin_half_w, z_bottom),
-                        ]
-                    )
-                    for p in loop_pts:
-                        add_seg("cut", prev, p, feed=p_feed, pass_role=p_role)
-                        prev = p
-                add_seg("cut", prev, (fx, fy, z_bottom), comp=comp_off, feed=feed_lead_in, pass_role="lead_in")
-                add_seg("rapid", (fx, fy, z_bottom), (fx, fy, safe_z))
-        return segs
-
-    if op.op_type in ("pocket_adaptive", "slot_mill"):
-        # 带岛（型腔内凸台）型腔：Shapely 轮廓并行环切，刀心必须避开凸台外扩刀半径+0.3 的禁区
-        if op.op_type == "pocket_adaptive" and HAS_SHAPELY:
-            try:
-                _pkt_pts = [(float(p[0]) - ox, float(p[1]) - oy) for p in _skip_outline_points(feature)]
-                if len(_pkt_pts) >= 3:
-                    _pkt_geom = ShapelyPolygon(_pkt_pts)
-                    if not _pkt_geom.is_valid:
-                        _pkt_geom = _pkt_geom.buffer(0)
-                    _isle_geoms = []
-                    for _bf in part.features:
-                        if not _bf.enabled or _bf.type != "boss":
-                            continue
-                        _bpts = [(float(p[0]) - ox, float(p[1]) - oy) for p in _skip_outline_points(_bf)]
-                        if len(_bpts) < 3:
-                            continue
-                        _bg = ShapelyPolygon(_bpts)
-                        if not _bg.is_valid:
-                            _bg = _bg.buffer(0)
-                        if _bg.area > 0.01 and _pkt_geom.intersects(_bg):
-                            _isle_geoms.append(_bg)
-                    if _isle_geoms:
-                        _allowed = _pkt_geom.buffer(-(d / 2.0) - 0.05, join_style="round", quad_segs=round_quad_segs(d / 2.0 + 0.05))
-                        for _ig in _isle_geoms:
-                            _allowed = _allowed.difference(_ig.buffer(d / 2.0 + 0.3, join_style="round", quad_segs=round_quad_segs(d / 2.0 + 0.3)))
-                        if _allowed.is_empty or _allowed.area < 0.05:
-                            op.status = "error"
-                            op.messages.append("型腔内有凸台岛，避让后没有可下刀空间 → 请改小刀或调整凸台/型腔尺寸。")
-                            return segs
-                        _rings: list[list[tuple[float, float]]] = []
-                        _cr = _allowed
-                        _step = max(1.0, float(ae))
-                        for _k in range(40):
-                            if _cr.is_empty:
-                                break
-                            _polys = [g for g in (list(_cr.geoms) if hasattr(_cr, "geoms") else [_cr]) if g.geom_type == "Polygon"]
-                            for _pg in _polys:
-                                if _pg.is_empty:
-                                    continue
-                                _rg0 = list(_pg.exterior.coords)[:-1]
-                                if len(_rg0) >= 3:
-                                    _rings.append(_rg0)
-                                for _intr in _pg.interiors:
-                                    _rg1 = list(_intr.coords)[:-1]
-                                    if len(_rg1) >= 3:
-                                        _rings.append(_rg1)
-                            if _cr.area < 0.2:
-                                break
-                            _cr = _cr.buffer(-_step, join_style="round", quad_segs=round_quad_segs(_step))
-                        if _rings:
-                            _p0 = _allowed.representative_point()
-                            _p0x, _p0y = float(_p0.x), float(_p0.y)
-                            _zs2 = _depth_layer_zs(z_bottom, ap)
-                            layers = len(_zs2)
-                            add_seg("rapid", (start_xy[0], start_xy[1], safe_z), (_p0x, _p0y, safe_z))
-                            add_seg("rapid", (_p0x, _p0y, safe_z), (_p0x, _p0y, 2.0))
-                            _cur_xy2 = (_p0x, _p0y)
-                            for li in range(1, layers + 1):
-                                z = _zs2[li - 1]
-                                z_prev = 2.0 if li == 1 else _zs2[li - 2]
-                                if li > 1:
-                                    add_seg("rapid", (_cur_xy2[0], _cur_xy2[1], safe_z), (_p0x, _p0y, safe_z))
-                                    add_seg("rapid", (_p0x, _p0y, safe_z), (_p0x, _p0y, z_prev + 0.6))
-                                _clr = _allowed.boundary.distance(_p0)
-                                _rr = min(d * 0.35, max(0.0, _clr - 0.2))
-                                if use_arcs and _rr >= 0.4:
-                                    add_seg("plunge", (_p0x, _p0y, z_prev), (_p0x + _rr, _p0y, z_prev), feed=op.feed_z)
-                                    emit_full_circle(_p0x, _p0y, _rr, z_prev, z, ccw=ccw_inner, feed=feed_ramp, pass_role="ramp")
-                                    _cur_xy2 = (_p0x + _rr, _p0y)
-                                else:
-                                    add_seg("plunge", (_p0x, _p0y, z_prev), (_p0x, _p0y, z), feed=op.feed_z, pass_role="lead_in")
-                                    _cur_xy2 = (_p0x, _p0y)
-                                is_fin = li == layers
-                                for _rp in _rings:
-                                    # 每圈之间抬刀回安全高度再进下一圈：避免 lead 直线横穿中央凸台岛
-                                    add_seg("rapid", (_cur_xy2[0], _cur_xy2[1], z), (_cur_xy2[0], _cur_xy2[1], safe_z))
-                                    _best_i = min(
-                                        range(len(_rp)),
-                                        key=lambda _i: (_rp[_i][0] - _cur_xy2[0]) ** 2 + (_rp[_i][1] - _cur_xy2[1]) ** 2,
-                                    )
-                                    _rrp = _rp[_best_i:] + _rp[:_best_i]
-                                    _sx, _sy = _rrp[0]
-                                    add_seg("rapid", (_cur_xy2[0], _cur_xy2[1], safe_z), (_sx, _sy, safe_z))
-                                    add_seg("plunge", (_sx, _sy, safe_z), (_sx, _sy, z), feed=op.feed_z, pass_role="lead_in")
-                                    for _pi in range(len(_rrp)):
-                                        _q1 = _rrp[_pi]
-                                        _q2 = _rrp[(_pi + 1) % len(_rrp)]
-                                        add_seg("cut", (_q1[0], _q1[1], z), (_q2[0], _q2[1], z), feed=feed_finish if is_fin else feed_rough, pass_role="finish" if is_fin else "rough")
-                                    _cur_xy2 = (_sx, _sy)
-                            return segs
-            except Exception:
-                pass
-
-        # 若为圆弧槽（带有中心弧线轨迹 engrave_strokes），严格沿弧线中心分层斜坡切入与顺逆往复铣槽，绝不把凹弧内侧误切空！
-        if op.op_type == "slot_mill" and feature.engrave_strokes and len(feature.engrave_strokes[0]) >= 2:
-            raw_curve = [(pt[0] - ox, pt[1] - oy) for pt in feature.engrave_strokes[0]]
-            # 贯通槽：两端各超程 (刀半径 + 2mm)，保证槽壁真正导出到边界之外、不留端头毛刺
-            if feature.span_axis in ("x", "y") and len(raw_curve) >= 2:
-                _ps, _pe = raw_curve[0], raw_curve[-1]
-                _dx, _dy = _pe[0] - _ps[0], _pe[1] - _ps[1]
-                _plen = math.hypot(_dx, _dy)
-                if _plen > 1e-6:
-                    # 标准做法：贯通槽端部越界 = 刀半径（刀具中心走过端面，刀刃刚好清到端）
-                    _over = d / 2.0 if op.overshoot_mm is None else max(0.0, min(50.0, op.overshoot_mm))
-                    _ux, _uy = _dx / _plen, _dy / _plen
-                    raw_curve = (
-                        [(_ps[0] - _ux * _over, _ps[1] - _uy * _over)]
-                        + raw_curve
-                        + [(_pe[0] + _ux * _over, _pe[1] + _uy * _over)]
-                    )
-            slot_w = max(d, feature.width or d)
-            side_off = max(0.0, (slot_w - d) / 2.0)
-            n_layers = max(1, math.ceil(abs(z_bottom) / max(0.2, ap)))
-            z_levels = [round(max(z_bottom, -k * ap), 3) for k in range(1, n_layers + 1)]
-            if abs(z_levels[-1] - z_bottom) > 0.01:
-                z_levels[-1] = round(z_bottom, 3)
-
-            def _offset_curve(pts: list[tuple[float, float]], off: float) -> list[tuple[float, float]]:
-                if abs(off) < 0.05 or len(pts) < 2:
-                    return list(pts)
-                out: list[tuple[float, float]] = []
-                n_pts = len(pts)
-                for idx, (px, py) in enumerate(pts):
-                    p_prev = pts[max(0, idx - 1)]
-                    p_next = pts[min(n_pts - 1, idx + 1)]
-                    tx = p_next[0] - p_prev[0]
-                    ty = p_next[1] - p_prev[1]
-                    tlen = math.hypot(tx, ty)
-                    if tlen < 1e-6:
-                        out.append((px, py))
-                    else:
-                        nx, ny = -ty / tlen, tx / tlen
-                        out.append((px + nx * off, py + ny * off))
-                return out
-
-            curve_start_xy = raw_curve[0]
-            add_seg("rapid", (start_xy[0], start_xy[1], safe_z), (curve_start_xy[0], curve_start_xy[1], safe_z))
-            add_seg("rapid", (curve_start_xy[0], curve_start_xy[1], safe_z), (curve_start_xy[0], curve_start_xy[1], 2.0))
-            cur_z = 2.0
-            prev = (curve_start_xy[0], curve_start_xy[1], cur_z)
-            for li, z_lvl in enumerate(z_levels):
-                curve = raw_curve if li % 2 == 0 else list(reversed(raw_curve))
-                p0 = curve[0]
-                if li == 0:
-                    add_seg("plunge", (p0[0], p0[1], cur_z), (p0[0], p0[1], 0.3), feed=max(op.feed_z * 2, 240), pass_role="ramp")
-                    p1 = curve[1]
-                    add_seg("cut", (p0[0], p0[1], 0.3), (p1[0], p1[1], z_lvl), feed=feed_ramp, pass_role="ramp")
-                    add_seg("cut", (p1[0], p1[1], z_lvl), (p0[0], p0[1], z_lvl), feed=op.feed_xy, pass_role="rough")
-                else:
-                    p1 = curve[1]
-                    add_seg("cut", (p0[0], p0[1], cur_z), (p1[0], p1[1], z_lvl), feed=feed_ramp, pass_role="ramp")
-                    add_seg("cut", (p1[0], p1[1], z_lvl), (p0[0], p0[1], z_lvl), feed=op.feed_xy, pass_role="rough")
-                prev = (p0[0], p0[1], z_lvl)
-                for pt in curve[1:]:
-                    nxt = (pt[0], pt[1], z_lvl)
-                    add_seg("cut", prev, nxt, feed=op.feed_xy, pass_role="rough")
-                    prev = nxt
-                if side_off >= 0.12:
-                    # 槽宽 > 刀径：只在中心线 + 两侧壁各走一刀会在槽中间留两道未削带（实机仿真会看到）。
-                    # 必须按步距在整槽宽度上排满平行偏置交线（含 ±side_off 壁），蛇形往返逐条扫过去。
-                    cover_step = max(0.02, min(ae, d * 0.80))
-                    n_pass = max(1, int(math.ceil((2.0 * side_off) / cover_step)))
-                    off_seq = [-side_off + (2.0 * side_off) * i / n_pass for i in range(n_pass + 1)]
-                    off_seq = [o for o in off_seq if abs(o) > max(0.05, d * 0.10)]  # 中心线已走
-                    reversed_first = li % 2 == 0
-                    for oi, off in enumerate(off_seq):
-                        oc = _offset_curve(raw_curve, off)
-                        go_rev = reversed_first if oi % 2 == 0 else (not reversed_first)
-                        if go_rev:
-                            oc = list(reversed(oc))
-                        add_seg("cut", prev, (oc[0][0], oc[0][1], z_lvl), feed=feed_lead_in, pass_role="lead_in")
-                        prev = (oc[0][0], oc[0][1], z_lvl)
-                        for pt in oc[1:]:
-                            nxt = (pt[0], pt[1], z_lvl)
-                            add_seg(
-                                "cut", prev, nxt,
-                                feed=feed_finish if oi == len(off_seq) - 1 else op.feed_xy,
-                                pass_role="finish" if oi == len(off_seq) - 1 else "rough",
-                            )
-                            prev = nxt
-                    # 退回当前端头中心线，避免下一层斜坡横穿弧口
-                    end_center = raw_curve[-1] if li % 2 == 0 else raw_curve[0]
-                    add_seg("cut", prev, (end_center[0], end_center[1], z_lvl), feed=feed_lead_in, pass_role="lead_in")
-                    prev = (end_center[0], end_center[1], z_lvl)
-                cur_z = z_lvl
-            add_seg("rapid", (prev[0], prev[1], cur_z), (prev[0], prev[1], safe_z))
-            return segs
-
-        # ===== 自适应开粗（摆线清腔）：小切宽 + 摆线环逐行进给，恒定负荷 ===== 
-        if (
-            op.op_type == "pocket_adaptive"
-            and getattr(feature, "pocket_strategy", "ring") == "adaptive"
-            and HAS_SHAPELY
-        ):
-            _ad_done = False
-            try:
-                from shapely.geometry import LineString as _AdLine
-
-                _ad_pts = [(float(p[0]) - ox, float(p[1]) - oy) for p in _skip_outline_points(feature)]
-                if len(_ad_pts) >= 3:
-                    _ad_poly = ShapelyPolygon(_ad_pts)
-                    if not _ad_poly.is_valid:
-                        _ad_poly = _ad_poly.buffer(0)
-                    _ad_tool_r = d / 2.0
-                    _ad_wall = feature.wall_finish_allowance if op.anti_witness_mark else 0.0
-                    _ad_rough = _ad_poly.buffer(-(_ad_tool_r + _ad_wall), join_style="round", quad_segs=round_quad_segs(_ad_tool_r + _ad_wall))
-                    _ad_fin_region = _ad_poly.buffer(-_ad_tool_r, join_style="round", quad_segs=round_quad_segs(_ad_tool_r))
-                    if getattr(feature, "sketch_clipped", False):
-                        # 与常规环切同一思路：sketch_clipped 裁出的工件边界是「开口」不是刀壁，
-                        # 裁剪后轮廓贴到工件边界时，许可区并上
-                        # 工件矩形 − (工件矩形 − 型腔).buffer(刀半径) → 刀心可到边界为止，但不越界。
-                        from shapely.geometry import box as _sbox
-
-                        _ad_rect = _sbox(-ox, -oy, part.length_x - ox, part.width_y - oy)
-                        if _ad_poly.distance(_ad_rect.boundary) <= 1e-6:
-                            _ad_keep = _ad_rect.difference(_ad_poly)
-                            _ad_edge_open_fin = _ad_rect.difference(
-                                _ad_keep.buffer(_ad_tool_r, join_style="round", quad_segs=round_quad_segs(_ad_tool_r))
-                            )
-                            _ad_edge_open_rough = (
-                                _ad_rect.difference(
-                                    _ad_keep.buffer(
-                                        _ad_tool_r + _ad_wall,
-                                        join_style="round",
-                                        quad_segs=round_quad_segs(_ad_tool_r + _ad_wall),
-                                    )
-                                )
-                                if _ad_wall > 1e-6
-                                else _ad_edge_open_fin
-                            )
-                            _ad_rough = _ad_rough.union(_ad_edge_open_rough)
-                            _ad_fin_region = _ad_fin_region.union(_ad_edge_open_fin)
-                    _ad_loop_r = max(0.35, min(_ad_tool_r, 0.45 * d))
-                    _ad_core = _ad_rough.buffer(-_ad_loop_r, join_style="round", quad_segs=max(8, round_quad_segs(_ad_loop_r)))
-
-                    if (
-                        not _ad_rough.is_empty
-                        and _ad_rough.area > 0.05
-                        and not _ad_core.is_empty
-                        and _ad_core.area > 0.05
-                    ):
-                        _ad_minx, _ad_miny, _ad_maxx, _ad_maxy = _ad_core.bounds
-                        _ad_adv = max(0.35, min(float(ae), 0.55 * d, 1.5))
-                        _ad_row_step = max(0.5, min(1.6 * d, 1.5 * (_ad_loop_r + _ad_tool_r)))
-                        _ad_nrows = max(1, int(math.ceil((_ad_maxy - _ad_miny) / _ad_row_step)) + 1)
-
-                        _ad_rows: list[list[tuple[float, float]]] = []
-                        for _ri in range(_ad_nrows):
-                            _ry = (
-                                (_ad_miny + _ad_maxy) / 2.0
-                                if _ad_nrows == 1
-                                else _ad_miny + (_ad_maxy - _ad_miny) * _ri / (_ad_nrows - 1)
-                            )
-                            _hit = _ad_core.intersection(_AdLine([(_ad_minx - 1.0, _ry), (_ad_maxx + 1.0, _ry)]))
-                            if _hit.is_empty:
-                                continue
-                            _hits = list(_hit.geoms) if hasattr(_hit, "geoms") else [_hit]
-                            _ints: list[tuple[float, float]] = []
-                            for _hg in _hits:
-                                if _hg.geom_type != "LineString":
-                                    continue
-                                _hx = [q[0] for q in _hg.coords]
-                                if _hx and max(_hx) - min(_hx) >= 0.05:
-                                    _ints.append((min(_hx), max(_hx)))
-                            _ints.sort()
-                            _centers: list[tuple[float, float]] = []
-                            for _xa, _xb in _ints:
-                                _span = _xb - _xa
-                                if _span < 1e-3:
-                                    _centers.append(((_xa + _xb) / 2.0, _ry))
-                                else:
-                                    _nc = max(2, int(math.ceil(_span / _ad_adv)) + 1)
-                                    for _ci in range(_nc):
-                                        _centers.append((_xa + _span * _ci / (_nc - 1), _ry))
-                            if _centers:
-                                _ad_rows.append(_centers)
-
-                        if _ad_rows:
-                            _ad_layers = max(1, int(math.ceil(abs(z_bottom) / ap)))
-                            _ad_last: tuple[float, float, float] = (start_xy[0], start_xy[1], safe_z)
-                            for _li in range(1, _ad_layers + 1):
-                                _z = max(z_bottom, -_li * ap)
-                                _zp = 0.3 if _li == 1 else max(z_bottom, -(_li - 1) * ap)
-                                for _centers in _ad_rows:
-                                    _c0x, _c0y = _centers[0]
-                                    _sx0 = _c0x + _ad_loop_r
-                                    add_seg("rapid", _ad_last, (_sx0, _c0y, safe_z))
-                                    add_seg("rapid", (_sx0, _c0y, safe_z), (_sx0, _c0y, _zp))
-                                    emit_full_circle(_c0x, _c0y, _ad_loop_r, _zp, _z, ccw=ccw_inner, feed=feed_ramp, pass_role="ramp")
-                                    _pcx = _c0x
-                                    for _cx, _cy in _centers[1:]:
-                                        add_seg(
-                                            "cut",
-                                            (_pcx + _ad_loop_r, _c0y, _z),
-                                            (_cx + _ad_loop_r, _cy, _z),
-                                            feed=feed_rough,
-                                            pass_role="rough",
-                                        )
-                                        emit_full_circle(_cx, _cy, _ad_loop_r, _z, _z, ccw=ccw_inner, feed=feed_rough, pass_role="rough")
-                                        _pcx = _cx
-                                    _ad_last = (_pcx + _ad_loop_r, _c0y, _z)
-                                    add_seg("rapid", _ad_last, (_ad_last[0], _ad_last[1], safe_z))
-                                    _ad_last = (_ad_last[0], _ad_last[1], safe_z)
-
-                            # 最后一层沿允许边界绕一圈精修（去掉 wall_finish_allowance 余量）
-                            _ad_fin_polys = (
-                                list(_ad_fin_region.geoms)
-                                if hasattr(_ad_fin_region, "geoms")
-                                else [_ad_fin_region]
-                            )
-                            _ad_fin_polys = [g for g in _ad_fin_polys if g is not None and g.geom_type == "Polygon"]
-                            if _ad_fin_polys:
-                                _ad_fin_poly = max(_ad_fin_polys, key=lambda g: g.area)
-                                _ad_fc = [(float(q[0]), float(q[1])) for q in list(_ad_fin_poly.exterior.coords)[:-1]]
-                                if len(_ad_fc) >= 3:
-                                    add_seg("rapid", _ad_last, (_ad_fc[0][0], _ad_fc[0][1], safe_z))
-                                    add_seg("rapid", (_ad_fc[0][0], _ad_fc[0][1], safe_z), (_ad_fc[0][0], _ad_fc[0][1], z_bottom))
-                                    for _fi in range(len(_ad_fc)):
-                                        _fp1 = _ad_fc[_fi]
-                                        _fp2 = _ad_fc[(_fi + 1) % len(_ad_fc)]
-                                        add_seg(
-                                            "cut",
-                                            (_fp1[0], _fp1[1], z_bottom),
-                                            (_fp2[0], _fp2[1], z_bottom),
-                                            feed=feed_finish,
-                                            pass_role="finish",
-                                        )
-                                    _ad_last = (_ad_fc[0][0], _ad_fc[0][1], z_bottom)
-                            _ad_done = True
-            except Exception:
-                _ad_done = False
-
-            if _ad_done:
-                return segs
-            op.messages.append("自适应摆线开粗空间不足（刀具偏大 / 型腔偏窄）→ 已回退常规环切。")
-            if "自适应摆线开粗" in (op.strategy_desc or ""):
-                op.strategy_desc = op.strategy_desc.replace("【自适应摆线开粗】", "【常规环切·自适应空间不足已回退】")
-
-        # 若为六边形 / 自由多边形草图切除型腔，按真实多边形轮廓向内偏置生成同心环切与精修刀路（绝不切成矩形！）
-        if feature.polygon_points and len(feature.polygon_points) >= 3:
-            poly_local = [(pt[0] - ox, pt[1] - oy) for pt in feature.polygon_points]
-            cx_p = sum(p[0] for p in poly_local) / len(poly_local)
-            cy_p = sum(p[1] for p in poly_local) / len(poly_local)
-            # 统一顶点绕序与顺/逆铣方向一致
-            area2 = sum(
-                poly_local[i][0] * poly_local[(i + 1) % len(poly_local)][1]
-                - poly_local[(i + 1) % len(poly_local)][0] * poly_local[i][1]
-                for i in range(len(poly_local))
-            )
-            if (ccw_inner and area2 < 0) or (not ccw_inner and area2 > 0):
-                poly_local.reverse()
-
-            # 计算中心到各顶点最小距离，按刀具半径向内缩进生成安全多边形切削边界
-            min_rad = min(math.hypot(p[0] - cx_p, p[1] - cy_p) for p in poly_local)
-            tool_r = d / 2.0
-            # 用 Shapely 真·等距内缩（buffer(-刀半径)）；旧版“向质心等比缩放”只对正多边形近似成立，
-            # 对圆角矩形/不规则多边形会过切或欠切。
-            _center_region = None
-            try:
-                _pp = ShapelyPolygon(poly_local)
-                if not _pp.is_valid:
-                    _pp = _pp.buffer(0)
-                _pp = shapely_orient(_pp, sign=1.0 if ccw_inner else -1.0)
-                _cr = _pp.buffer(-tool_r, join_style="round", quad_segs=round_quad_segs(tool_r))
-                if getattr(feature, "sketch_clipped", False):
-                    # sketch_clipped 裁出的工件边界是「开口」不是刀壁：若把裁剪直边也当墙
-                    # 做 buffer(-刀半径)，圆弧与边界相交处的内尖角刀半径进不去 → 留残料。
-                    # 仅当裁剪后轮廓确实贴到工件边界时，启用边界开口许可区：
-                    # 工件矩形内「到保留材料 (矩形 − 型腔) 的距离 ≥ 刀半径」的点；
-                    # 刀心可到边界为止，但不越过边界，也不啃伤型腔外的材料。
-                    from shapely.geometry import box as _sbox
-
-                    _rect_local = _sbox(-ox, -oy, part.length_x - ox, part.width_y - oy)
-                    if _pp.distance(_rect_local.boundary) <= 1e-6:
-                        _keep_mat = _rect_local.difference(_pp)
-                        _edge_open = _rect_local.difference(
-                            _keep_mat.buffer(tool_r, join_style="round", quad_segs=round_quad_segs(tool_r))
-                        )
-                        _cr = _cr.union(_edge_open)
-                if _cr.geom_type == "MultiPolygon":
-                    _cr = max(_cr.geoms, key=lambda g: g.area)
-                if not _cr.is_empty:
-                    _center_region = _cr
-                    outer_poly = [(float(x), float(y)) for x, y in list(_cr.exterior.coords)[:-1]]
-            except Exception:
-                _center_region = None
-            if _center_region is None:
-                inset_ratio = max(0.18, (min_rad - tool_r) / max(min_rad, 0.5))
-                outer_poly = [
-                    (cx_p + (p[0] - cx_p) * inset_ratio, cy_p + (p[1] - cy_p) * inset_ratio)
-                    for p in poly_local
-                ]
-            layers = max(1, math.ceil(abs(z_bottom) / ap))
-            _anchor = (cx_p, cy_p)
-            if _center_region is not None:
-                _arp = _center_region.representative_point()
-                _anchor = (float(_arp.x), float(_arp.y))
-            _ax, _ay = _anchor
-
-            # 用刀具半径得到刀心允许区域 P⊖r；按 ≤吃刀量(ae) 逐圈向内侵蚀直到为空。
-            # 每层的所有 Polygon 分量与内环都要输出（不能只取最大一块/只取外环，否则会大面积漏切）。
-            _ring_levels: list[list[list[tuple[float, float]]]] = []
-            if _center_region is not None:
-                _cur_geom = _center_region
-                # 步距 ≤ 吃刀量 ae，且 ≤ 刀半径（0.5d），保证相邻两圈扫掠重叠，不留环间残带
-                _ring_step = max(0.4, min(float(ae), d * 0.5))
-                for _ in range(300):
-                    if _cur_geom.is_empty:
-                        break
-                    _glist = list(_cur_geom.geoms) if hasattr(_cur_geom, "geoms") else [_cur_geom]
-                    _lvl_rings: list[list[tuple[float, float]]] = []
-                    for _pg in _glist:
-                        if _pg.geom_type != "Polygon" or _pg.is_empty:
-                            continue
-                        _ext = [(float(x), float(y)) for x, y in list(_pg.exterior.coords)[:-1]]
-                        if len(_ext) >= 3:
-                            _lvl_rings.append(_ext)
-                        for _intr in _pg.interiors:
-                            _ic = [(float(x), float(y)) for x, y in list(_intr.coords)[:-1]]
-                            if len(_ic) >= 3:
-                                _lvl_rings.append(_ic)
-                    if _lvl_rings:
-                        _ring_levels.append(_lvl_rings)
-                    _cur_geom = _cur_geom.buffer(-_ring_step, join_style="round", quad_segs=round_quad_segs(_ring_step))
-            else:
-                _ring_levels = [[[(float(x), float(y)) for x, y in outer_poly]]]
-
-            add_seg("rapid", (start_xy[0], start_xy[1], safe_z), (_ax, _ay, safe_z))
-            add_seg("rapid", (_ax, _ay, safe_z), (_ax, _ay, 2.0))
-
-            _anchor_clr = 0.0
-            if _center_region is not None:
-                _anchor_clr = float(_center_region.boundary.distance(ShapelyPoint(_ax, _ay)))
-
-            for li in range(1, layers + 1):
-                z = max(z_bottom, -li * ap)
-                z_prev = 0.3 if li == 1 else max(z_bottom, -(li - 1) * ap)
-                if _anchor_clr > 0.15:
-                    ramp_r = min(max(0.4, _anchor_clr * 0.5), max(0.5, d * 0.35))
-                else:
-                    ramp_r = min(max(0.4, (min_rad - tool_r) * 0.35), max(0.5, d * 0.35))
-                if op.ramp_angle_deg is not None and op.ramp_angle_deg > 0:
-                    _ang = math.radians(max(0.5, min(45.0, float(op.ramp_angle_deg))))
-                    _want_r = abs(z_prev - z) / (2.0 * math.pi * math.tan(_ang))
-                    ramp_r = max(0.3, min(max(0.5, max(0.5, _anchor_clr) * 0.85), _want_r))
-                if _anchor_clr > 0.15:
-                    ramp_r = min(ramp_r, max(0.15, _anchor_clr * 0.8))
-                if li == 1:
-                    add_seg("plunge", (_ax, _ay, 2.0), (_ax, _ay, z_prev), feed=max(op.feed_z * 2, 240))
-                else:
-                    add_seg("rapid", (_ax, _ay, safe_z), (_ax, _ay, z_prev + 0.6))
-                add_seg("plunge", (_ax, _ay, z_prev), (_ax + ramp_r, _ay, z_prev))
-                if use_arcs:
-                    emit_full_circle(_ax, _ay, ramp_r, z_prev, z, ccw=ccw_inner, feed=feed_ramp, pass_role="ramp")
-                else:
-                    prev_h = (_ax + ramp_r, _ay, z_prev)
-                    dsign = 1.0 if ccw_inner else -1.0
-                    for s in range(1, 25):
-                        t = s / 24.0
-                        ang = dsign * 2.0 * math.pi * t
-                        nxt_h = (_ax + ramp_r * math.cos(ang), _ay + ramp_r * math.sin(ang), z_prev + (z - z_prev) * t)
-                        add_seg("helix", prev_h, nxt_h, feed=feed_ramp, pass_role="ramp")
-                        prev_h = nxt_h
-
-                cur_xy = (_ax + ramp_r, _ay)
-                cur_z = z
-                # 从最内圈往外走：每圈之间抬刀走安全高度，避免横向连接线横穿未切区。
-                for _lvi, _level in enumerate(reversed(_ring_levels)):
-                    is_outer = _lvi == len(_ring_levels) - 1
-                    is_fin = is_outer and li == layers
-                    r_feed = feed_finish if is_fin else feed_rough
-                    r_role = "finish" if is_fin else "rough"
-                    for ring_pts in _level:
-                        if len(ring_pts) < 3:
-                            continue
-                        _sx, _sy = ring_pts[0]
-                        add_seg("rapid", (cur_xy[0], cur_xy[1], cur_z), (_sx, _sy, safe_z))
-                        add_seg("rapid", (_sx, _sy, safe_z), (_sx, _sy, 2.0))
-                        add_seg("plunge", (_sx, _sy, 2.0), (_sx, _sy, z), feed=op.feed_z, pass_role="lead_in")
-                        for pi in range(len(ring_pts)):
-                            p1 = ring_pts[pi]
-                            p2 = ring_pts[(pi + 1) % len(ring_pts)]
-                            add_seg("cut", (p1[0], p1[1], z), (p2[0], p2[1], z), feed=r_feed, pass_role=r_role)
-                        cur_xy = (_sx, _sy)
-                        add_seg("rapid", (_sx, _sy, z), (_sx, _sy, safe_z))
-                        cur_z = safe_z
-                add_seg("rapid", (cur_xy[0], cur_xy[1], cur_z), (_ax, _ay, safe_z))
-
-            # 覆盖自检（按刀半径扫掠）：若仍有残料，自动补点（圆刀半径覆盖）清掉，避免任何“漏一小块”
-            if HAS_SHAPELY and segs:
-                try:
-                    from shapely.geometry import LineString as _LineString
-                    from shapely.ops import unary_union as _unary_union
-
-                    def _sweep_cover() -> object:
-                        _ls = []
-                        _seen = set()  # 各 Z 层刀路 XY 通常相同 → 去重后 union 从 20k+ 段降到几百段
-                        for _sg in segs:
-                            if _sg.kind in ("cut", "plunge", "helix"):
-                                _key = (_sg.kind, _sg.x1, _sg.y1, _sg.x2, _sg.y2)
-                                if _key in _seen:
-                                    continue
-                                _seen.add(_key)
-                                _ls.append(_LineString([(_sg.x1, _sg.y1), (_sg.x2, _sg.y2)]))
-                            elif _sg.kind in ("arc_ccw", "arc_cw"):
-                                _key = (_sg.kind, _sg.x1, _sg.y1, _sg.x2, _sg.y2, _sg.i or 0.0, _sg.j or 0.0)
-                                if _key in _seen:
-                                    continue
-                                _seen.add(_key)
-                                _cx = _sg.x1 + (_sg.i or 0.0)
-                                _cy = _sg.y1 + (_sg.j or 0.0)
-                                _a1 = math.atan2(_sg.y1 - _cy, _sg.x1 - _cx)
-                                _a2 = math.atan2(_sg.y2 - _cy, _sg.x2 - _cx)
-                                if _sg.kind == "arc_ccw":
-                                    while _a2 < _a1:
-                                        _a2 += 2.0 * math.pi
-                                else:
-                                    while _a2 > _a1:
-                                        _a2 -= 2.0 * math.pi
-                                _rr = math.hypot(_sg.x1 - _cx, _sg.y1 - _cy)
-                                _ls.append(_LineString([
-                                    (_cx + _rr * math.cos(_a1 + (_a2 - _a1) * k / 24.0),
-                                     _cy + _rr * math.sin(_a1 + (_a2 - _a1) * k / 24.0)) for k in range(25)
-                                ]))
-                        if not _ls:
-                            return None
-                        return _unary_union(_ls).buffer(tool_r)
-
-                    _cov = _sweep_cover()
-                    if _cov is not None:
-                        _left_geom = _pp.difference(_cov)
-                        _thr = max(0.25, _pp.area * 0.002)
-                        for _round in range(4):
-                            if _left_geom.is_empty or _left_geom.area <= _thr:
-                                break
-                            _parts = list(_left_geom.geoms) if hasattr(_left_geom, "geoms") else [_left_geom]
-                            _pts: list[tuple[float, float]] = []
-                            for _pg2 in _parts:
-                                if _pg2.geom_type != "Polygon" or _pg2.area <= 0.02:
-                                    continue
-                                _rp2 = _pg2.representative_point()
-                                _pts.append((float(_rp2.x), float(_rp2.y)))
-                            if not _pts:
-                                break
-                            _zs = [max(z_bottom, -li2 * ap) for li2 in range(1, layers + 1)]
-                            _last = (_ax, _ay, safe_z)
-                            for _cxp, _cyp in _pts:
-                                for _zc in _zs:
-                                    add_seg("rapid", _last, (_cxp, _cyp, safe_z))
-                                    add_seg("rapid", (_cxp, _cyp, safe_z), (_cxp, _cyp, 2.0))
-                                    add_seg("plunge", (_cxp, _cyp, 2.0), (_cxp, _cyp, _zc), feed=op.feed_z, pass_role="lead_in")
-                                    add_seg("rapid", (_cxp, _cyp, _zc), (_cxp, _cyp, safe_z))
-                                    _last = (_cxp, _cyp, safe_z)
-                            _cover_pts = _unary_union([_cov] + [ShapelyPoint(px2, py2).buffer(tool_r) for px2, py2 in _pts])
-                            _left_geom = _pp.difference(_cover_pts)
-                except Exception:
-                    pass
-            return segs
-
-
-        wall_al = feature.wall_finish_allowance if op.anti_witness_mark else 0.0
-        if op.op_type == "slot_mill":
-            # 直槽：刀心轨迹只能铺 (槽宽 − 刀径)；原 max(d + 0.4) 的夹取会把窄槽撑大 → 实际切出来比设计宽一圈
-            pw = max(0.2, (feature.length or 30.0) - d - wall_al * 2.0)
-            ph = max(0.2, (feature.width or 20.0) - d - wall_al * 2.0)
-        else:
-            pw = max(d + 0.4, (feature.length or 30.0) - d - wall_al * 2.0)
-            ph = max(d + 0.4, (feature.width or 20.0) - d - wall_al * 2.0)
-        half_w = max(0.2, pw / 2.0)
-        half_h = max(0.2, ph / 2.0)
-        layers = max(1, math.ceil(abs(z_bottom) / ap))
-        add_seg("rapid", (start_xy[0], start_xy[1], safe_z), (fx, fy, safe_z))
-        add_seg("rapid", (fx, fy, safe_z), (fx, fy, 2.0))
-        for li in range(1, layers + 1):
-            z = max(z_bottom, -li * ap)
-            z_prev = 2.0 if li == 1 else max(z_bottom, -(li - 1) * ap)
-            ramp_r = min(half_w * 0.45, half_h * 0.45, max(0.5, d * 0.35))
-            if op.ramp_angle_deg is not None and op.ramp_angle_deg > 0:
-                _ang = math.radians(max(0.5, min(45.0, float(op.ramp_angle_deg))))
-                _want_r = abs(z_prev - z) / (2.0 * math.pi * math.tan(_ang))
-                ramp_r = max(0.3, min(max(0.5, min(half_w, half_h) * 0.9), _want_r))
-            if li > 1:
-                add_seg("rapid", (fx, fy, safe_z), (fx, fy, z_prev + 1.0))
-            add_seg("plunge", (fx, fy, z_prev + (0.5 if li == 1 else 1.0)), (fx + ramp_r, fy, z_prev))
-            if use_arcs:
-                emit_full_circle(fx, fy, ramp_r, z_prev, z, ccw=ccw_inner, feed=feed_ramp, pass_role="ramp")
-                prev = (fx + ramp_r, fy, z)
-            else:
-                prev = (fx + ramp_r, fy, z_prev)
-                dir_sign = 1.0 if ccw_inner else -1.0
-                for s in range(1, 9):
-                    ang = dir_sign * 2.0 * math.pi * (s / 8.0)
-                    zz = z_prev - (z_prev - z) * (s / 8.0)
-                    nxt = (fx + ramp_r * math.cos(ang), fy + ramp_r * math.sin(ang), zz)
-                    add_seg("helix", prev, nxt, feed=feed_ramp, pass_role="ramp")
-                    prev = nxt
-            rings = max(1, int(math.ceil(max(half_w, half_h) / ae)))
-            for ri in range(1, rings + 1):
-                ratio = ri / rings
-                rw = half_w * ratio
-                rh = half_h * ratio
-                # 粗切环的角半径必须与最终精修轮廓一致（扣刀半径后）：
-                # 以前用固定 rc（~0.3d）给粗切环导圆角，而最后精修按实际 corner_radius 走；
-                # 两者不一致时，最后一步到四角会突然按矩形补切一大块（卡刀/吃刀突增）。
-                _fin_w = max(0.3, ((feature.length or 30.0) - d) / 2.0)
-                _fin_h = max(0.3, ((feature.width or 20.0) - d) / 2.0)
-                _r_corner_c = max(0.0, min(_fin_w, _fin_h, (feature.corner_radius or 0.0) - r))
-                rc = min(rw, rh, max(0.0, _r_corner_c - wall_al) * ratio)
-                if use_arcs and rc >= 0.45:
-                    if ccw_inner:
-                        c1 = (fx - rw + rc, fy - rh, z)
-                        c2 = (fx + rw - rc, fy - rh, z)
-                        c3 = (fx + rw, fy - rh + rc, z)
-                        c4 = (fx + rw, fy + rh - rc, z)
-                        c5 = (fx + rw - rc, fy + rh, z)
-                        c6 = (fx - rw + rc, fy + rh, z)
-                        c7 = (fx - rw, fy + rh - rc, z)
-                        c8 = (fx - rw, fy - rh + rc, z)
-                        add_seg("cut", prev, c1, feed=feed_lead_in, pass_role="lead_in")
-                        add_seg("cut", c1, c2, feed=feed_rough, pass_role="rough")
-                        add_seg("arc_ccw", c2, c3, i_off=0.0, j_off=rc, feed=feed_rough, pass_role="rough")
-                        add_seg("cut", c3, c4, feed=feed_rough, pass_role="rough")
-                        add_seg("arc_ccw", c4, c5, i_off=-rc, j_off=0.0, feed=feed_rough, pass_role="rough")
-                        add_seg("cut", c5, c6, feed=feed_rough, pass_role="rough")
-                        add_seg("arc_ccw", c6, c7, i_off=0.0, j_off=-rc, feed=feed_rough, pass_role="rough")
-                        add_seg("cut", c7, c8, feed=feed_rough, pass_role="rough")
-                        add_seg("arc_ccw", c8, c1, i_off=rc, j_off=0.0, feed=feed_rough, pass_role="rough")
-                        prev = c1
-                    else:
-                        c1 = (fx + rw - rc, fy - rh, z)
-                        c2 = (fx - rw + rc, fy - rh, z)
-                        c3 = (fx - rw, fy - rh + rc, z)
-                        c4 = (fx - rw, fy + rh - rc, z)
-                        c5 = (fx - rw + rc, fy + rh, z)
-                        c6 = (fx + rw - rc, fy + rh, z)
-                        c7 = (fx + rw, fy + rh - rc, z)
-                        c8 = (fx + rw, fy - rh + rc, z)
-                        add_seg("cut", prev, c1, feed=feed_lead_in, pass_role="lead_in")
-                        add_seg("cut", c1, c2, feed=feed_rough, pass_role="rough")
-                        add_seg("arc_cw", c2, c3, i_off=0.0, j_off=rc, feed=feed_rough, pass_role="rough")
-                        add_seg("cut", c3, c4, feed=feed_rough, pass_role="rough")
-                        add_seg("arc_cw", c4, c5, i_off=rc, j_off=0.0, feed=feed_rough, pass_role="rough")
-                        add_seg("cut", c5, c6, feed=feed_rough, pass_role="rough")
-                        add_seg("arc_cw", c6, c7, i_off=0.0, j_off=-rc, feed=feed_rough, pass_role="rough")
-                        add_seg("cut", c7, c8, feed=feed_rough, pass_role="rough")
-                        add_seg("arc_cw", c8, c1, i_off=-rc, j_off=0.0, feed=feed_rough, pass_role="rough")
-                        prev = c1
-                else:
-                    corners = (
-                        [
-                            (fx - rw, fy - rh, z),
-                            (fx + rw, fy - rh, z),
-                            (fx + rw, fy + rh, z),
-                            (fx - rw, fy + rh, z),
-                            (fx - rw, fy - rh, z),
-                        ]
-                        if ccw_inner
-                        else [
-                            (fx - rw, fy - rh, z),
-                            (fx - rw, fy + rh, z),
-                            (fx + rw, fy + rh, z),
-                            (fx + rw, fy - rh, z),
-                            (fx - rw, fy - rh, z),
-                        ]
-                    )
-                    add_seg("cut", prev, corners[0], feed=feed_rough, pass_role="rough")
-                    for c_idx in range(len(corners) - 1):
-                        add_seg("cut", corners[c_idx], corners[c_idx + 1], feed=feed_rough, pass_role="rough")
-                    prev = corners[-1]
-            add_seg("rapid", prev, (prev[0], prev[1], safe_z))
-            if li < layers:
-                add_seg("rapid", (prev[0], prev[1], safe_z), (fx, fy, safe_z))
-
-        # 降接刀纹精加工（四合一）：全刃侧铣 + 90°原生圆弧切入/切出 + 真实内圆角 G02/G03 拐角减速 + 2.5mm切向重叠 + 独立精修进给 + 可选弹簧光刀
-        if op.anti_witness_mark:
-            fin_w = max(0.3, ((feature.length or 30.0) - d) / 2.0)
-            fin_h = max(0.3, ((feature.width or 20.0) - d) / 2.0)
-            # 内圆角中心轨迹半径（R_corner - R_tool）：若 > 0.25mm 则输出真实 G03/G02 圆角并自动启用拐角减速 feed_corner！
-            r_path = max(0.0, min(fin_w, fin_h, (feature.corner_radius or 0.0) - r))
-            arc_r = min(2.5, fin_h * 0.42, fin_w * 0.42)
-            passes = 2 if op.spring_pass else 1
-            comp_on = comp_dir_code if op.use_cutter_comp else None
-            comp_off = "G40" if op.use_cutter_comp else None
-            arc_kind = "arc_ccw" if ccw_inner else "arc_cw"
-
-            for pass_i in range(passes):
-                p_feed = feed_spring if pass_i == 1 else feed_finish
-                p_corner_feed = feed_spring if pass_i == 1 else feed_corner
-                p_role = "spring" if pass_i == 1 else "finish"
-
-                add_seg("rapid", (fx, fy, safe_z), (fx, fy, 2.0))
-                add_seg("plunge", (fx, fy, 2.0), (fx, fy, z_bottom))
-
-                wall_entry = (fx, fy - fin_h, z_bottom)
-                if ccw_inner:
-                    # 逆时针（M03 顺铣内壁 / M04 逆铣内壁）
-                    entry_start = (fx - arc_r, fy - fin_h + arc_r, z_bottom)
-                    add_seg("cut", (fx, fy, z_bottom), entry_start, comp=comp_on, feed=feed_lead_in, pass_role="lead_in")
-                    if use_arcs and arc_r >= 0.4:
-                        add_seg("arc_ccw", entry_start, wall_entry, i_off=arc_r, j_off=0.0, feed=feed_lead_in, pass_role="lead_in")
-                    else:
-                        add_seg("cut", entry_start, wall_entry, feed=feed_lead_in, pass_role="lead_in")
-
-                    if use_arcs and r_path >= 0.25:
-                        # 带真实内圆角 G03 + 拐角自动减速的顺滑闭合精修轮廓
-                        p1 = (fx + fin_w - r_path, fy - fin_h, z_bottom)
-                        p2 = (fx + fin_w, fy - fin_h + r_path, z_bottom)
-                        p3 = (fx + fin_w, fy + fin_h - r_path, z_bottom)
-                        p4 = (fx + fin_w - r_path, fy + fin_h, z_bottom)
-                        p5 = (fx - fin_w + r_path, fy + fin_h, z_bottom)
-                        p6 = (fx - fin_w, fy + fin_h - r_path, z_bottom)
-                        p7 = (fx - fin_w, fy - fin_h + r_path, z_bottom)
-                        p8 = (fx - fin_w + r_path, fy - fin_h, z_bottom)
-                        ov_pt = (fx + min(2.5, max(0.3, fin_w - r_path) * 0.5), fy - fin_h, z_bottom)
-                        add_seg("cut", wall_entry, p1, feed=p_feed, pass_role=p_role)
-                        add_seg(arc_kind, p1, p2, i_off=0.0, j_off=r_path, feed=p_corner_feed, pass_role="corner")
-                        add_seg("cut", p2, p3, feed=p_feed, pass_role=p_role)
-                        add_seg(arc_kind, p3, p4, i_off=-r_path, j_off=0.0, feed=p_corner_feed, pass_role="corner")
-                        add_seg("cut", p4, p5, feed=p_feed, pass_role=p_role)
-                        add_seg(arc_kind, p5, p6, i_off=0.0, j_off=-r_path, feed=p_corner_feed, pass_role="corner")
-                        add_seg("cut", p6, p7, feed=p_feed, pass_role=p_role)
-                        add_seg(arc_kind, p7, p8, i_off=r_path, j_off=0.0, feed=p_corner_feed, pass_role="corner")
-                        add_seg("cut", p8, ov_pt, feed=p_feed, pass_role=p_role)
-                        prev = ov_pt
-                    else:
-                        wall_pts = [
-                            (fx + fin_w, fy - fin_h, z_bottom),
-                            (fx + fin_w, fy + fin_h, z_bottom),
-                            (fx - fin_w, fy + fin_h, z_bottom),
-                            (fx - fin_w, fy - fin_h, z_bottom),
-                            (fx + min(2.5, fin_w * 0.4), fy - fin_h, z_bottom),
-                        ]
-                        prev = wall_entry
-                        for p in wall_pts:
-                            add_seg("cut", prev, p, feed=p_feed, pass_role=p_role)
-                            prev = p
-
-                    exit_end = (prev[0] + arc_r, prev[1] + arc_r, z_bottom)
-                    if use_arcs and arc_r >= 0.4:
-                        add_seg("arc_ccw", prev, exit_end, i_off=0.0, j_off=arc_r, feed=feed_lead_in, pass_role="lead_in")
-                    else:
-                        add_seg("cut", prev, exit_end, feed=feed_lead_in, pass_role="lead_in")
-                else:
-                    # 顺时针（M03 逆铣内壁 / M04 顺铣内壁）：对称镜像切入、绕行与切出
-                    entry_start = (fx + arc_r, fy - fin_h + arc_r, z_bottom)
-                    add_seg("cut", (fx, fy, z_bottom), entry_start, comp=comp_on, feed=feed_lead_in, pass_role="lead_in")
-                    if use_arcs and arc_r >= 0.4:
-                        add_seg("arc_cw", entry_start, wall_entry, i_off=-arc_r, j_off=0.0, feed=feed_lead_in, pass_role="lead_in")
-                    else:
-                        add_seg("cut", entry_start, wall_entry, feed=feed_lead_in, pass_role="lead_in")
-
-                    if use_arcs and r_path >= 0.25:
-                        p1 = (fx - fin_w + r_path, fy - fin_h, z_bottom)
-                        p2 = (fx - fin_w, fy - fin_h + r_path, z_bottom)
-                        p3 = (fx - fin_w, fy + fin_h - r_path, z_bottom)
-                        p4 = (fx - fin_w + r_path, fy + fin_h, z_bottom)
-                        p5 = (fx + fin_w - r_path, fy + fin_h, z_bottom)
-                        p6 = (fx + fin_w, fy + fin_h - r_path, z_bottom)
-                        p7 = (fx + fin_w, fy - fin_h + r_path, z_bottom)
-                        p8 = (fx + fin_w - r_path, fy - fin_h, z_bottom)
-                        ov_pt = (fx - min(2.5, max(0.3, fin_w - r_path) * 0.5), fy - fin_h, z_bottom)
-                        add_seg("cut", wall_entry, p1, feed=p_feed, pass_role=p_role)
-                        add_seg("arc_cw", p1, p2, i_off=0.0, j_off=r_path, feed=p_corner_feed, pass_role="corner")
-                        add_seg("cut", p2, p3, feed=p_feed, pass_role=p_role)
-                        add_seg("arc_cw", p3, p4, i_off=r_path, j_off=0.0, feed=p_corner_feed, pass_role="corner")
-                        add_seg("cut", p4, p5, feed=p_feed, pass_role=p_role)
-                        add_seg("arc_cw", p5, p6, i_off=0.0, j_off=-r_path, feed=p_corner_feed, pass_role="corner")
-                        add_seg("cut", p6, p7, feed=p_feed, pass_role=p_role)
-                        add_seg("arc_cw", p7, p8, i_off=-r_path, j_off=0.0, feed=p_corner_feed, pass_role="corner")
-                        add_seg("cut", p8, ov_pt, feed=p_feed, pass_role=p_role)
-                        prev = ov_pt
-                    else:
-                        wall_pts = [
-                            (fx - fin_w, fy - fin_h, z_bottom),
-                            (fx - fin_w, fy + fin_h, z_bottom),
-                            (fx + fin_w, fy + fin_h, z_bottom),
-                            (fx + fin_w, fy - fin_h, z_bottom),
-                            (fx - min(2.5, fin_w * 0.4), fy - fin_h, z_bottom),
-                        ]
-                        prev = wall_entry
-                        for p in wall_pts:
-                            add_seg("cut", prev, p, feed=p_feed, pass_role=p_role)
-                            prev = p
-
-                    exit_end = (prev[0] - arc_r, prev[1] + arc_r, z_bottom)
-                    if use_arcs and arc_r >= 0.4:
-                        add_seg("arc_cw", prev, exit_end, i_off=0.0, j_off=arc_r, feed=feed_lead_in, pass_role="lead_in")
-                    else:
-                        add_seg("cut", prev, exit_end, feed=feed_lead_in, pass_role="lead_in")
-
-                add_seg("cut", exit_end, (fx, fy, z_bottom), comp=comp_off, feed=feed_lead_in, pass_role="lead_in")
-                add_seg("rapid", (fx, fy, z_bottom), (fx, fy, safe_z))
-        return segs
-
-    if op.op_type == "chamfer_mill":
-        # 90° 倒角刀 45° 侧刃避尖精准倒斜角 C（外边缘 / 圆形外边 / 孔口圆边 / 型腔内边）
-        c_size = max(0.2, min(3.5, feature.chamfer or part.edge_chamfer or 0.5))
-        tip_clear = 0.45  # 刀尖避空偏移，防止刀尖线速度=0崩尖
-        z_ch = round(-(c_size + tip_clear), 3)
-        rad_off = tip_clear  # 45° 刀刃：Z 深入 (c + tip_clear) 时，刀心偏离棱边 +tip_clear 正好切出 C 宽斜角
-        if feature.diameter and feature.diameter > 2.0 and (feature.id.endswith("__ch") or "孔" in feature.name):
-            # 圆形孔口倒 45° 斜角（原生整圆 G03/G02）
-            ch_r = max(0.3, feature.diameter / 2.0 - rad_off)
-            add_seg("rapid", (start_xy[0], start_xy[1], safe_z), (fx, fy, safe_z))
-            add_seg("rapid", (fx, fy, safe_z), (fx, fy, 2.0))
-            add_seg("plunge", (fx, fy, 2.0), (fx, fy, z_ch), feed=op.feed_z, pass_role="lead_in")
-            add_seg("cut", (fx, fy, z_ch), (fx + ch_r, fy, z_ch), feed=feed_lead_in, pass_role="lead_in")
-            emit_full_circle(fx, fy, ch_r, z_ch, z_ch, ccw=ccw_inner, feed=feed_finish, pass_role="finish")
-            add_seg("cut", (fx + ch_r, fy, z_ch), (fx, fy, z_ch), feed=feed_lead_in, pass_role="lead_in")
-            add_seg("rapid", (fx, fy, z_ch), (fx, fy, safe_z))
-            return segs
-
-        if part.part_shape == "circular" and not feature.id.endswith("__ch"):
-            # 圆形法兰外顶边 45° 倒斜角
-            ch_r = min(part.length_x, part.width_y) / 2.0 + rad_off
-            cx_c = part.length_x / 2.0 - ox
-            cy_c = part.width_y / 2.0 - oy
-            ex_c = cx_c + ch_r + r + 3.0
-            add_seg("rapid", (start_xy[0], start_xy[1], safe_z), (ex_c, cy_c, safe_z))
-            add_seg("rapid", (ex_c, cy_c, safe_z), (ex_c, cy_c, 2.0))
-            add_seg("plunge", (ex_c, cy_c, 2.0), (ex_c, cy_c, z_ch), feed=op.feed_z, pass_role="lead_in")
-            add_seg("cut", (ex_c, cy_c, z_ch), (cx_c + ch_r, cy_c, z_ch), feed=feed_lead_in, pass_role="lead_in")
-            emit_full_circle(cx_c, cy_c, ch_r, z_ch, z_ch, ccw=ccw_outer, feed=feed_finish, pass_role="finish")
-            add_seg("cut", (cx_c + ch_r, cy_c, z_ch), (ex_c, cy_c, z_ch), feed=feed_lead_in, pass_role="lead_in")
-            add_seg("rapid", (ex_c, cy_c, z_ch), (ex_c, cy_c, safe_z))
-            return segs
-
-        # 顶面外围（或选定单边 edge_chamfers / 型腔内口）45° 去毛刺倒斜角
-        is_inner_pocket = feature.id.endswith("__ch") and feature.length and feature.width
-        sign = -1.0 if is_inner_pocket else 1.0
-        hw = max(1.0, (feature.length or part.length_x) / 2.0 + sign * rad_off)
-        hh = max(1.0, (feature.width or part.width_y) / 2.0 + sign * rad_off)
-        ec_map = {} if is_inner_pocket else (part.edge_chamfers or {})
-        active_edges = [(k, v) for k, v in ec_map.items() if v > 0.15]
-        if active_edges and len(active_edges) < 4:
-            # 仅对用户选中的单条/多条顶面棱边精准走刀（两头空切引刀防啃角）
-            over = r + 3.0
-            edge_tracks: dict[str, tuple[tuple[float, float], tuple[float, float]]] = {
-                "top_front": ((fx - hw - over, fy - hh), (fx + hw + over, fy - hh)),
-                "top_back": ((fx + hw + over, fy + hh), (fx - hw - over, fy + hh)),
-                "top_left": ((fx - hw, fy + hh + over), (fx - hw, fy - hh - over)),
-                "top_right": ((fx + hw, fy - hh - over), (fx + hw, fy + hh + over)),
-            }
-            cur_xy = start_xy
-            for ek, c_e in active_edges:
-                if ek not in edge_tracks:
-                    continue
-                p_start, p_end = edge_tracks[ek]
-                ze = round(-(max(0.2, min(3.5, float(c_e))) + tip_clear), 3)
-                add_seg("rapid", (cur_xy[0], cur_xy[1], safe_z), (p_start[0], p_start[1], safe_z))
-                add_seg("rapid", (p_start[0], p_start[1], safe_z), (p_start[0], p_start[1], 2.0))
-                add_seg("plunge", (p_start[0], p_start[1], 2.0), (p_start[0], p_start[1], ze), feed=op.feed_z, pass_role="lead_in")
-                add_seg("cut", (p_start[0], p_start[1], ze), (p_end[0], p_end[1], ze), feed=feed_finish, pass_role="finish")
-                add_seg("rapid", (p_end[0], p_end[1], ze), (p_end[0], p_end[1], safe_z))
-                cur_xy = p_end
-            return segs
-
-        lead_x = fx if is_inner_pocket else (fx - hw - r - 3.0)
-        lead_y = fy if is_inner_pocket else (fy - hh)
-        add_seg("rapid", (start_xy[0], start_xy[1], safe_z), (lead_x, lead_y, safe_z))
-        add_seg("rapid", (lead_x, lead_y, safe_z), (lead_x, lead_y, 2.0))
-        add_seg("plunge", (lead_x, lead_y, 2.0), (lead_x, lead_y, z_ch), feed=op.feed_z, pass_role="lead_in")
-        pts_ch = (
-            [
-                (fx - hw, fy - hh, z_ch),
-                (fx - hw, fy + hh, z_ch),
-                (fx + hw, fy + hh, z_ch),
-                (fx + hw, fy - hh, z_ch),
-                (fx - hw, fy - hh, z_ch),
-                (lead_x, lead_y, z_ch),
-            ]
-            if not ccw_outer
-            else [
-                (fx - hw, fy - hh, z_ch),
-                (fx + hw, fy - hh, z_ch),
-                (fx + hw, fy + hh, z_ch),
-                (fx - hw, fy + hh, z_ch),
-                (fx - hw, fy - hh, z_ch),
-                (lead_x, lead_y, z_ch),
-            ]
-        )
-        prev = (lead_x, lead_y, z_ch)
-        for i_p, p in enumerate(pts_ch):
-            add_seg("cut", prev, p, feed=feed_lead_in if i_p in (0, len(pts_ch) - 1) else feed_finish, pass_role="lead_in" if i_p in (0, len(pts_ch) - 1) else "finish")
-            prev = p
-        add_seg("rapid", prev, (prev[0], prev[1], safe_z))
-        return segs
-
-    if op.op_type == "fillet_mill":
-        # 球头刀 3D 分层等高圆弧扫掠（在顶边 / 孔口铣出真正圆润顺滑的 R 圆弧过渡面）
-        r_f = max(0.3, min(6.0, feature.top_fillet or part.top_fillet or 2.0))
-        r_b = max(0.5, d / 2.0)
-        n_passes = max(5, min(10, int(round(r_f * 2.5))))
-        tef_map = part.top_edge_fillets or {}
-
-        # A) 圆形孔口圆润倒圆角
-        if feature.diameter and feature.diameter > 1.5 and (feature.id.endswith("__fil") or "孔" in feature.name):
-            r_h = feature.diameter / 2.0
-            add_seg("rapid", (start_xy[0], start_xy[1], safe_z), (fx, fy, safe_z))
-            add_seg("rapid", (fx, fy, safe_z), (fx, fy, 2.0))
-            prev_z = 2.0
-            for k in range(1, n_passes + 1):
-                theta = (k / n_passes) * (math.pi / 2.0)
-                z_prog = round(-(r_f + r_b) * (1.0 - math.cos(theta)), 3)
-                r_path = max(0.25, round(r_h + r_f - (r_f + r_b) * math.sin(theta), 3))
-                add_seg("plunge", (fx, fy, prev_z), (fx, fy, z_prog), feed=op.feed_z, pass_role="lead_in")
-                add_seg("cut", (fx, fy, z_prog), (fx + r_path, fy, z_prog), feed=feed_lead_in, pass_role="lead_in")
-                emit_full_circle(fx, fy, r_path, z_prog, z_prog, ccw=ccw_inner, feed=feed_finish, pass_role="finish")
-                add_seg("cut", (fx + r_path, fy, z_prog), (fx, fy, z_prog), feed=feed_lead_in, pass_role="lead_in")
-                prev_z = z_prog
-            add_seg("rapid", (fx, fy, prev_z), (fx, fy, safe_z))
-            return segs
-
-        # B) 圆形零件外顶边圆润倒圆角
-        if part.part_shape == "circular" and not feature.id.endswith("__fil"):
-            part_rad = min(part.length_x, part.width_y) / 2.0
-            cx_c = part.length_x / 2.0 - ox
-            cy_c = part.width_y / 2.0 - oy
-            ex_c = cx_c + part_rad + r_b + 3.0
-            add_seg("rapid", (start_xy[0], start_xy[1], safe_z), (ex_c, cy_c, safe_z))
-            add_seg("rapid", (ex_c, cy_c, safe_z), (ex_c, cy_c, 2.0))
-            prev_z = 2.0
-            for k in range(1, n_passes + 1):
-                theta = (k / n_passes) * (math.pi / 2.0)
-                z_prog = round(-(r_f + r_b) * (1.0 - math.cos(theta)), 3)
-                off_out = -r_f + (r_f + r_b) * math.sin(theta)
-                r_path = round(part_rad + off_out, 3)
-                add_seg("plunge", (ex_c, cy_c, prev_z), (ex_c, cy_c, z_prog), feed=op.feed_z, pass_role="lead_in")
-                add_seg("cut", (ex_c, cy_c, z_prog), (cx_c + r_path, cy_c, z_prog), feed=feed_lead_in, pass_role="lead_in")
-                emit_full_circle(cx_c, cy_c, r_path, z_prog, z_prog, ccw=ccw_outer, feed=feed_finish, pass_role="finish")
-                add_seg("cut", (cx_c + r_path, cy_c, z_prog), (ex_c, cy_c, z_prog), feed=feed_lead_in, pass_role="lead_in")
-                prev_z = z_prog
-            add_seg("rapid", (ex_c, cy_c, prev_z), (ex_c, cy_c, safe_z))
-            return segs
-
-        # C) 矩形零件顶面外边（全部四边或选定 1~3 条单边）3D 球头刀分层扫掠
-        is_inner_pocket = feature.id.endswith("__fil") and feature.length and feature.width
-        hw_base = (feature.length or part.length_x) / 2.0
-        hh_base = (feature.width or part.width_y) / 2.0
-        active_edges = [] if is_inner_pocket else [(k, v) for k, v in tef_map.items() if v > 0.15]
-
-        if active_edges and len(active_edges) < 4:
-            cur_xy = start_xy
-            over = r_b + 3.0
-            for ek, r_edge_raw in active_edges:
-                re_val = max(0.3, min(6.0, float(r_edge_raw)))
-                n_ep = max(5, min(10, int(round(re_val * 2.5))))
-                for k in range(1, n_ep + 1):
-                    theta = (k / n_ep) * (math.pi / 2.0)
-                    z_prog = round(-(re_val + r_b) * (1.0 - math.cos(theta)), 3)
-                    off_out = -re_val + (re_val + r_b) * math.sin(theta)
-                    if ek == "top_front":
-                        p_s, p_e = (fx - hw_base - over, fy - hh_base - off_out), (fx + hw_base + over, fy - hh_base - off_out)
-                    elif ek == "top_back":
-                        p_s, p_e = (fx + hw_base + over, fy + hh_base + off_out), (fx - hw_base - over, fy + hh_base + off_out)
-                    elif ek == "top_left":
-                        p_s, p_e = (fx - hw_base - off_out, fy + hh_base + over), (fx - hw_base - off_out, fy - hh_base - over)
-                    else:
-                        p_s, p_e = (fx + hw_base + off_out, fy - hh_base - over), (fx + hw_base + off_out, fy + hh_base + over)
-                    if k == 1:
-                        add_seg("rapid", (cur_xy[0], cur_xy[1], safe_z), (p_s[0], p_s[1], safe_z))
-                        add_seg("rapid", (p_s[0], p_s[1], safe_z), (p_s[0], p_s[1], 2.0))
-                        add_seg("plunge", (p_s[0], p_s[1], 2.0), (p_s[0], p_s[1], z_prog), feed=op.feed_z, pass_role="lead_in")
-                    else:
-                        add_seg("rapid", (cur_xy[0], cur_xy[1], z_prog + 0.5), (p_s[0], p_s[1], z_prog))
-                    add_seg("cut", (p_s[0], p_s[1], z_prog), (p_e[0], p_e[1], z_prog), feed=feed_finish, pass_role="finish")
-                    cur_xy = p_e
-                add_seg("rapid", (cur_xy[0], cur_xy[1], -(re_val + r_b)), (cur_xy[0], cur_xy[1], safe_z))
-            return segs
-
-        lead_x = fx if is_inner_pocket else (fx - hw_base - r_b - 3.5)
-        lead_y = fy if is_inner_pocket else (fy - hh_base)
-        add_seg("rapid", (start_xy[0], start_xy[1], safe_z), (lead_x, lead_y, safe_z))
-        add_seg("rapid", (lead_x, lead_y, safe_z), (lead_x, lead_y, 2.0))
-        prev_z = 2.0
-        for k in range(1, n_passes + 1):
-            theta = (k / n_passes) * (math.pi / 2.0)
-            z_prog = round(-(r_f + r_b) * (1.0 - math.cos(theta)), 3)
-            off_out = -r_f + (r_f + r_b) * math.sin(theta)
-            sign = -1.0 if is_inner_pocket else 1.0
-            hw = max(0.8, hw_base + sign * off_out)
-            hh = max(0.8, hh_base + sign * off_out)
-            add_seg("plunge", (lead_x, lead_y, prev_z), (lead_x, lead_y, z_prog), feed=op.feed_z, pass_role="lead_in")
-            pts_f = (
-                [
-                    (fx - hw, fy - hh, z_prog),
-                    (fx - hw, fy + hh, z_prog),
-                    (fx + hw, fy + hh, z_prog),
-                    (fx + hw, fy - hh, z_prog),
-                    (fx - hw, fy - hh, z_prog),
-                    (lead_x, lead_y, z_prog),
-                ]
-                if not ccw_outer
-                else [
-                    (fx - hw, fy - hh, z_prog),
-                    (fx + hw, fy - hh, z_prog),
-                    (fx + hw, fy + hh, z_prog),
-                    (fx - hw, fy + hh, z_prog),
-                    (fx - hw, fy - hh, z_prog),
-                    (lead_x, lead_y, z_prog),
-                ]
-            )
-            prev = (lead_x, lead_y, z_prog)
-            for i_p, p in enumerate(pts_f):
-                add_seg(
-                    "cut",
-                    prev,
-                    p,
-                    feed=feed_lead_in if i_p in (0, len(pts_f) - 1) else feed_finish,
-                    pass_role="lead_in" if i_p in (0, len(pts_f) - 1) else "finish",
-                )
-                prev = p
-            prev_z = z_prog
-        add_seg("rapid", (lead_x, lead_y, prev_z), (lead_x, lead_y, safe_z))
-        return segs
-
-    if op.op_type == "boss_mill":
-        # 拉伸凸台外周分层轮廓铣削（从 Z=+depth 向下分层清至 Z=0 基准顶面）
-        boss_h = max(0.5, feature.depth or 4.0)
-        b_layers = max(1, math.ceil(boss_h / ap))
-        if feature.boss_shape == "circle" and (feature.diameter or feature.width):
-            b_rad = (feature.diameter or feature.width or 20.0) / 2.0 + r
-            ex_x = fx + b_rad + d * 0.8
-            add_seg("rapid", (start_xy[0], start_xy[1], safe_z), (ex_x, fy, safe_z))
-            add_seg("rapid", (ex_x, fy, safe_z), (ex_x, fy, boss_h + 2.0))
-            for li in range(1, b_layers + 1):
-                z = round(max(0.0, boss_h - li * ap), 3)
-                is_fin = li == b_layers
-                add_seg("plunge", (ex_x, fy, boss_h + 2.0 if li == 1 else round(max(0.0, boss_h - (li - 1) * ap), 3)), (ex_x, fy, z), feed=op.feed_z, pass_role="lead_in")
-                add_seg("cut", (ex_x, fy, z), (fx + b_rad, fy, z), feed=feed_lead_in, pass_role="lead_in")
-                emit_full_circle(fx, fy, b_rad, z, z, ccw=ccw_outer, feed=feed_finish if is_fin else feed_rough, pass_role="finish" if is_fin else "rough")
-                add_seg("cut", (fx + b_rad, fy, z), (ex_x, fy, z), feed=feed_lead_in, pass_role="lead_in")
-            add_seg("rapid", (ex_x, fy, 0.0), (ex_x, fy, safe_z))
-            return segs
-
-        # 多边形 / 带圆角矩形凸台：按真实轮廓向外偏置刀半径走，不能再拿外接矩形瞎切
-        if (feature.boss_shape == "polygon" and feature.polygon_points and len(feature.polygon_points) >= 3) or (
-            feature.boss_shape not in ("circle", "polygon") and (feature.corner_radius or 0.0) > 0.05 and feature.length and feature.width
-        ):
-            _boss_loop = _skip_outline_points(feature)
-            if len(_boss_loop) >= 3 and HAS_SHAPELY:
-                _boss_pg = ShapelyPolygon([(float(p[0]) - ox, float(p[1]) - oy) for p in _boss_loop])
-                if not _boss_pg.is_valid:
-                    _boss_pg = _boss_pg.buffer(0)
-                _boss_buf = _boss_pg.buffer(r, join_style="round", quad_segs=round_quad_segs(r))
-                if _boss_buf.geom_type == "MultiPolygon":
-                    _boss_buf = max(_boss_buf.geoms, key=lambda g: g.area)
-                _boss_ring = [(x, y) for x, y in shapely_orient(_boss_buf, sign=1.0 if ccw_outer else -1.0).exterior.coords]
-                if len(_boss_ring) >= 3:
-                    if _boss_ring[0] == _boss_ring[-1]:
-                        _boss_ring = _boss_ring[:-1]
-                    _bcx = sum(p[0] for p in _boss_ring) / len(_boss_ring)
-                    _bcy = sum(p[1] for p in _boss_ring) / len(_boss_ring)
-                    _bdx, _bdy = _boss_ring[0][0] - _bcx, _boss_ring[0][1] - _bcy
-                    _blen = max(1e-6, math.hypot(_bdx, _bdy))
-                    _lead = (_boss_ring[0][0] + _bdx / _blen * (d * 0.8 + 1.0), _boss_ring[0][1] + _bdy / _blen * (d * 0.8 + 1.0))
-                    add_seg("rapid", (start_xy[0], start_xy[1], safe_z), (_lead[0], _lead[1], safe_z))
-                    add_seg("rapid", (_lead[0], _lead[1], safe_z), (_lead[0], _lead[1], boss_h + 2.0))
-                    for li in range(1, b_layers + 1):
-                        z = round(max(0.0, boss_h - li * ap), 3)
-                        is_fin = li == b_layers
-                        prev_z = boss_h + 2.0 if li == 1 else round(max(0.0, boss_h - (li - 1) * ap), 3)
-                        add_seg("plunge", (_lead[0], _lead[1], prev_z), (_lead[0], _lead[1], z), feed=op.feed_z, pass_role="lead_in")
-                        add_seg("cut", (_lead[0], _lead[1], z), (_boss_ring[0][0], _boss_ring[0][1], z), feed=feed_lead_in, pass_role="lead_in")
-                        _prev = (_boss_ring[0][0], _boss_ring[0][1], z)
-                        for _p in _boss_ring[1:]:
-                            add_seg("cut", _prev, (_p[0], _p[1], z), feed=feed_finish if is_fin else feed_rough, pass_role="finish" if is_fin else "rough")
-                            _prev = (_p[0], _p[1], z)
-                        add_seg("cut", _prev, (_lead[0], _lead[1], z), feed=feed_lead_in, pass_role="lead_in")
-                    add_seg("rapid", (_lead[0], _lead[1], 0.0), (_lead[0], _lead[1], safe_z))
-                    return segs
-
-        bhw = (feature.length or 30.0) / 2.0 + r
-        bhh = (feature.width or 20.0) / 2.0 + r
-        lx_in = fx - bhw - d * 0.8
-        ly_in = fy - bhh
-        add_seg("rapid", (start_xy[0], start_xy[1], safe_z), (lx_in, ly_in, safe_z))
-        add_seg("rapid", (lx_in, ly_in, safe_z), (lx_in, ly_in, boss_h + 2.0))
-        for li in range(1, b_layers + 1):
-            z = round(max(0.0, boss_h - li * ap), 3)
-            is_fin = li == b_layers
-            add_seg("plunge", (lx_in, ly_in, boss_h + 2.0 if li == 1 else round(max(0.0, boss_h - (li - 1) * ap), 3)), (lx_in, ly_in, z), feed=op.feed_z, pass_role="lead_in")
-            b_pts = (
-                [
-                    (fx - bhw, fy - bhh, z),
-                    (fx - bhw, fy + bhh, z),
-                    (fx + bhw, fy + bhh, z),
-                    (fx + bhw, fy - bhh, z),
-                    (fx - bhw, fy - bhh, z),
-                    (lx_in, ly_in, z),
-                ]
-                if not ccw_outer
-                else [
-                    (fx - bhw, fy - bhh, z),
-                    (fx + bhw, fy - bhh, z),
-                    (fx + bhw, fy + bhh, z),
-                    (fx - bhw, fy + bhh, z),
-                    (fx - bhw, fy - bhh, z),
-                    (lx_in, ly_in, z),
-                ]
-            )
-            prev = (lx_in, ly_in, z)
-            for p in b_pts:
-                add_seg("cut", prev, p, feed=feed_finish if is_fin else feed_rough, pass_role="finish" if is_fin else "rough")
-                prev = p
-        add_seg("rapid", (lx_in, ly_in, 0.0), (lx_in, ly_in, safe_z))
-        return segs
-
-    if op.op_type in ("engrave_text", "engrave_image"):
-        # 文字雕刻 / 图片线稿与浮雕雕刻：自动按 A3 钢安全单层刻深分层雕刻
-        if op.op_type == "engrave_text":
-            strokes, _, _ = generate_text_engrave_strokes(
-                feature.engrave_text or "NC-01",
-                feature.engrave_font_size or 8.0,
-                feature.depth or 0.25,
-            )
-        else:
-            strokes = feature.engrave_strokes
-
-        if not strokes:
-            return segs
-
-        total_depth = max(0.08, abs(feature.depth or 0.25))
-        max_pass_depth = max(0.08, op.step_down)
-        # 灰度浮雕一次扫描到位（已自带起伏 Z），线稿/刻字若深度超单层限制则自动分层防崩尖
-        is_relief = op.op_type == "engrave_image" and feature.engrave_mode == "relief_raster"
-        layers = 1 if is_relief else max(1, math.ceil(total_depth / max_pass_depth))
-        retract_z = min(safe_z, 3.0)
-
-        for li in range(1, layers + 1):
-            scale = 1.0 if is_relief else (li / layers)
-            for stroke in strokes:
-                if len(stroke) < 2:
-                    continue
-                sx0 = fx + stroke[0][0]
-                sy0 = fy + stroke[0][1]
-                sz0 = stroke[0][2] * scale
-                add_seg("rapid", (sx0, sy0, retract_z), (sx0, sy0, 1.5))
-                add_seg("plunge", (sx0, sy0, 1.5), (sx0, sy0, sz0))
-                prev = (sx0, sy0, sz0)
-                for pt in stroke[1:]:
-                    nx = fx + pt[0]
-                    ny = fy + pt[1]
-                    nz = pt[2] * scale
-                    add_seg("engrave", prev, (nx, ny, nz))
-                    prev = (nx, ny, nz)
-                add_seg("rapid", prev, (prev[0], prev[1], retract_z))
-        add_seg("rapid", (fx, fy, retract_z), (fx, fy, safe_z))
-        return segs
-
-    # contour_finish 外轮廓（支持圆形法兰原生 G02 整圆、L型异型轮廓、抱箍异型轮廓与矩形轮廓！）
-    wall_al = feature.wall_finish_allowance if op.anti_witness_mark else 0.0
-    cx = part.length_x / 2.0 - ox
-    cy = part.width_y / 2.0 - oy
-    layers = max(1, math.ceil(abs(z_bottom) / ap))
-
-    if part.part_shape == "circular":
-        # 真正的圆形外轮廓：先用同心圆向外清掉方毛坯四角的余料，再 G02/G03 整圆精修！
-        part_rad = min(part.length_x, part.width_y) / 2.0
-        rough_rad = part_rad + r + wall_al
-        fin_rad = part_rad + r
-
-        # 外圈余料清除圈：方毛坯四角离圆心最远；从外圈往里按步距铺满同心圆，避免只切一圈、四角留大块
-        rough_radii = [rough_rad]
-        if part.has_stock is not False:
-            _stock_corner = math.hypot(
-                max(part.length_x / 2.0, part.stock_x / 2.0),
-                max(part.width_y / 2.0, part.stock_y / 2.0),
-            )
-            _outer_r = _stock_corner - r + 0.5
-            _rr = _outer_r
-            _step = max(0.5, ae * 0.9)
-            while _rr > rough_rad + max(0.2, _step * 0.8) and len(rough_radii) < 30:
-                rough_radii.append(round(_rr, 3))
-                _rr -= _step
-        rough_radii = sorted(set(round(x, 3) for x in rough_radii), reverse=True)
-
-        _cur_sx, _cur_sy = start_xy[0], start_xy[1]
-        for rr in rough_radii:
-            entry_x = cx + rr + d * 0.8
-            add_seg("rapid", (_cur_sx, _cur_sy, safe_z), (entry_x, cy, safe_z))
-            add_seg("rapid", (entry_x, cy, safe_z), (entry_x, cy, 2.0))
-            for li in range(1, layers + 1):
-                z = max(z_bottom, -li * ap)
-                add_seg("plunge", (entry_x, cy, 2.0 if li == 1 else max(z_bottom, -(li - 1) * ap)), (entry_x, cy, z))
-                add_seg("cut", (entry_x, cy, z), (cx + rr, cy, z), feed=feed_lead_in, pass_role="lead_in")
-                emit_full_circle(cx, cy, rr, z, z, ccw=ccw_outer, feed=feed_rough, pass_role="rough")
-                add_seg("cut", (cx + rr, cy, z), (entry_x, cy, z), feed=feed_lead_in, pass_role="lead_in")
-            add_seg("rapid", (entry_x, cy, z_bottom), (entry_x, cy, safe_z))
-            _cur_sx, _cur_sy = entry_x, cy
-
-        if op.anti_witness_mark:
-            arc_r = min(3.0, d * 0.5)
-            passes = 2 if op.spring_pass else 1
-            comp_on = comp_dir_code if op.use_cutter_comp else None
-            comp_off = "G40" if op.use_cutter_comp else None
-            for pass_i in range(passes):
-                p_feed = feed_spring if pass_i == 1 else feed_finish
-                p_role = "spring" if pass_i == 1 else "finish"
-                w_pt = (cx + fin_rad, cy, z_bottom)
-                if not ccw_outer:
-                    # 外圆顺时针 CW（M03 顺铣 / M04 逆铣）：从上方切向 G02 弧切入，下方切向 G02 弧切出
-                    e_far = (cx + fin_rad + arc_r + 3.0, cy + arc_r, z_bottom)
-                    e_arc = (cx + fin_rad + arc_r, cy + arc_r, z_bottom)
-                    exit_pt = (cx + fin_rad + arc_r, cy - arc_r, z_bottom)
-                    lead_kind = "arc_cw"
-                    in_i, out_i = -arc_r, arc_r
-                else:
-                    # 外圆逆时针 CCW（M03 逆铣 / M04 顺铣）：从下方切向 G03 弧切入，上方切向 G03 弧切出
-                    e_far = (cx + fin_rad + arc_r + 3.0, cy - arc_r, z_bottom)
-                    e_arc = (cx + fin_rad + arc_r, cy - arc_r, z_bottom)
-                    exit_pt = (cx + fin_rad + arc_r, cy + arc_r, z_bottom)
-                    lead_kind = "arc_ccw"
-                    in_i, out_i = -arc_r, arc_r
-                add_seg("rapid", (e_far[0], e_far[1], safe_z), (e_far[0], e_far[1], 2.0))
-                add_seg("plunge", (e_far[0], e_far[1], 2.0), e_far)
-                add_seg("cut", e_far, e_arc, comp=comp_on, feed=feed_lead_in, pass_role="lead_in")
-                if use_arcs:
-                    add_seg(lead_kind, e_arc, w_pt, i_off=in_i, j_off=0.0, feed=feed_lead_in, pass_role="lead_in")
-                else:
-                    add_seg("cut", e_arc, w_pt, feed=feed_lead_in, pass_role="lead_in")
-                emit_full_circle(cx, cy, fin_rad, z_bottom, z_bottom, ccw=ccw_outer, feed=p_feed, pass_role=p_role)
-                if use_arcs:
-                    add_seg(lead_kind, w_pt, exit_pt, i_off=out_i, j_off=0.0, feed=feed_lead_in, pass_role="lead_in")
-                else:
-                    add_seg("cut", w_pt, exit_pt, feed=feed_lead_in, pass_role="lead_in")
-                add_seg("cut", exit_pt, (exit_pt[0] + 3.0, exit_pt[1], z_bottom), comp=comp_off, feed=feed_lead_in, pass_role="lead_in")
-                add_seg("rapid", (exit_pt[0] + 3.0, exit_pt[1], z_bottom), (exit_pt[0] + 3.0, exit_pt[1], safe_z))
-        return segs
-
-    # 矩形件四角 R（edge_fillet / corner_fillets）也要进外轮廓：否则 3D/2D 有 R、刀路却切尖角
-    _rect_round = min(part.edge_fillet or 0.0, part.length_x * 0.25, part.width_y * 0.25)
-    if _rect_round <= 0.05 and part.part_shape == "rectangular":
-        _rect_round = min(feature.corner_radius or 0.0, part.length_x * 0.25, part.width_y * 0.25)
-    _rect_cf = part.corner_fillets or {}
-    _has_rect_fillets = part.part_shape == "rectangular" and (
-        _rect_round > 0.05 or any(float(v or 0.0) > 0.05 for v in _rect_cf.values())
+    from app.services.cam_basic_ops import build_basic_op_toolpath
+    from app.services.cam_finish_ops import build_finish_op_toolpath
+
+    _basic_res = build_basic_op_toolpath(
+        op=op,
+        feature=feature,
+        part=part,
+        ox=ox,
+        oy=oy,
+        safe_z=safe_z,
+        z_top=z_top,
+        z_bottom=z_bottom,
+        d=d,
+        r=r,
+        ap=ap,
+        ae=ae,
+        fx=fx,
+        fy=fy,
+        ccw_inner=ccw_inner,
+        comp_dir_code=comp_dir_code,
+        feed_rough=feed_rough,
+        feed_ramp=feed_ramp,
+        feed_lead_in=feed_lead_in,
+        feed_finish=feed_finish,
+        feed_spring=feed_spring,
+        feed_corner=feed_corner,
+        start_xy=start_xy,
+        use_arcs=use_arcs,
+        segs=segs,
+        add_seg=add_seg,
+        emit_full_circle=emit_full_circle,
+        _skip_outline_points=_skip_outline_points,
     )
+    if _basic_res is not None:
+        return _basic_res
 
-    if (part.part_shape in ("freeform", "clamp_profile", "l_shaped") or _has_rect_fillets) and HAS_SHAPELY:
-        # 任意歪歪扭扭的自由异形外轮廓（机械手弯钩夹爪、抱箍、任意复杂 STEP 提取外环）、
-        # 以及带四角 R 的矩形：用 Shapely 2D 等距偏置生成贴合真实曲线的多道开粗 + 全刃侧铣精修！
-        if part.part_shape == "freeform" and len(part.outline_points) >= 3:
-            raw_poly_pts = [(float(p[0]), float(p[1])) for p in part.outline_points]
-        elif part.part_shape == "l_shaped":
-            _lx, _ly = part.length_x, part.width_y
-            _cx45, _cy45 = _lx * 0.45, _ly * 0.45
-            raw_poly_pts = [
-                (0.0, 0.0), (_lx, 0.0), (_lx, _ly - _cy45),
-                (_lx - _cx45, _ly - _cy45), (_lx - _cx45, _ly), (0.0, _ly),
-            ]
-        elif part.part_shape == "rectangular":
-            lx, ly = part.length_x, part.width_y
-            _r_fl = max(0.0, float(_rect_cf.get("fl", _rect_round)))
-            _r_fr = max(0.0, float(_rect_cf.get("fr", _rect_round)))
-            _r_br = max(0.0, float(_rect_cf.get("br", _rect_round)))
-            _r_bl = max(0.0, float(_rect_cf.get("bl", _rect_round)))
-            raw_poly_pts = []
-            for _ccx, _ccy, _rr, _a0 in (
-                (_r_fl, _r_fl, _r_fl, math.pi),
-                (lx - _r_fr, _r_fr, _r_fr, 1.5 * math.pi),
-                (lx - _r_br, ly - _r_br, _r_br, 0.0),
-                (_r_bl, ly - _r_bl, _r_bl, 0.5 * math.pi),
-            ):
-                if _rr <= 0.05:
-                    raw_poly_pts.append((_ccx, _ccy))
-                    continue
-                # 圆角按弦高 ≤0.01mm 自适应采样（旧版固定 6 点/90° → 大 R 角是折线）
-                _qs = arc_segment_count(_rr, math.pi / 2.0)
-                for _j in range(_qs + 1):
-                    _ang = _a0 + (math.pi / 2.0) * (_j / _qs)
-                    raw_poly_pts.append((_ccx + _rr * math.cos(_ang), _ccy + _rr * math.sin(_ang)))
-        else:
-            # clamp_profile 抱箍异形轮廓离散化
-            lx, ly = part.length_x, part.width_y
-            rad = ly / 2.0
-            ear_top = ly - 4.0
-            ear_bot = 4.0
-            raw_poly_pts = [(lx, ear_bot), (lx, ear_top), (rad, ear_top), (rad, ly)]
-            # 抱箍半圆按弦高 ≤0.01mm 自适应（旧版固定 16 段 → 大半径是折线）
-            _n_clamp = arc_segment_count(rad, math.pi)
-            for k in range(1, _n_clamp):
-                ang = math.pi / 2.0 + math.pi * (k / _n_clamp)
-                raw_poly_pts.append((rad + rad * math.cos(ang), rad + rad * math.sin(ang)))
-            raw_poly_pts.append((rad, ear_bot))
 
-        base_poly0 = ShapelyPolygon(raw_poly_pts)
-        if not base_poly0.is_valid:
-            base_poly0 = base_poly0.buffer(0)
-        base_poly = base_poly0
+    from app.services.cam_pocket_ops import build_pocket_or_slot_toolpath
 
-        def build_offset_ring(offset_dist: float, ccw_dir: bool, poly=None) -> list[tuple[float, float]]:
-            buffered = (poly if poly is not None else base_poly).buffer(offset_dist, join_style="round", quad_segs=round_quad_segs(abs(offset_dist)))
-            # 若偏置产生多个壳，取面积最大的外环
-            if buffered.geom_type == "MultiPolygon":
-                buffered = max(buffered.geoms, key=lambda g: g.area)
-            # orient sign=+1.0 为 CCW，sign=-1.0 为 CW（已由 ccw_outer 综合 M03/M04 与顺逆铣决定）
-            oriented = shapely_orient(buffered, sign=1.0 if ccw_dir else -1.0)
-            return [(x - ox, y - oy) for x, y in oriented.exterior.coords]
+    _pocket_res = build_pocket_or_slot_toolpath(
+        op=op,
+        feature=feature,
+        part=part,
+        ox=ox,
+        oy=oy,
+        safe_z=safe_z,
+        z_bottom=z_bottom,
+        d=d,
+        r=r,
+        ap=ap,
+        ae=ae,
+        fx=fx,
+        fy=fy,
+        ccw_inner=ccw_inner,
+        comp_dir_code=comp_dir_code,
+        feed_rough=feed_rough,
+        feed_ramp=feed_ramp,
+        feed_lead_in=feed_lead_in,
+        feed_finish=feed_finish,
+        feed_spring=feed_spring,
+        feed_corner=feed_corner,
+        start_xy=start_xy,
+        use_arcs=use_arcs,
+        segs=segs,
+        add_seg=add_seg,
+        emit_full_circle=emit_full_circle,
+        _skip_outline_points=_skip_outline_points,
+    )
+    if _pocket_res is not None:
+        return _pocket_res
 
-        # 多道径向步距去毛坯多余外料（防止第一刀吃料过猛）+ 留 wall_al 精修余量。
-        # 不能只看外接余量并截断 3 圈：L 型缺口/异形凹口离轮廓很远，必须按“毛坯角到轮廓的最大距离”铺圈。
-        _sx0 = (part.length_x - part.stock_x) / 2.0
-        _sx1 = part.length_x - _sx0
-        _sy0 = (part.width_y - part.stock_y) / 2.0
-        _sy1 = part.width_y - _sy0
-        _max_stock_d = max(
-            base_poly.distance(ShapelyPoint(_px, _py))
-            for _px, _py in ((_sx0, _sy0), (_sx1, _sy0), (_sx1, _sy1), (_sx0, _sy1))
-        )
-        _extra_need = max(0.0, _max_stock_d - (r + wall_al))
-        radial_passes = max(1, min(60, int(math.ceil(_extra_need / max(ae, 1.0))) + 1))
 
-        for rp in range(radial_passes - 1, -1, -1):
-            cur_offset = r + wall_al + rp * max(ae, 1.0)
-            lead_ring = build_offset_ring(cur_offset, ccw_outer, base_poly0)
-            if len(lead_ring) < 3:
-                continue
-            lead_x = lead_ring[0][0] - d * 0.7
-            lead_y = lead_ring[0][1] - d * 0.4
-            add_seg("rapid", (lead_x, lead_y, safe_z), (lead_x, lead_y, 2.0))
-            for li in range(1, layers + 1):
-                z = max(z_bottom, -li * ap)
-                ring = build_offset_ring(cur_offset, ccw_outer)
-                if len(ring) < 3:
-                    continue
-                add_seg("plunge", (lead_x, lead_y, 2.0 if li == 1 else max(z_bottom, -(li - 1) * ap)), (lead_x, lead_y, z))
-                prev = (lead_x, lead_y, z)
-                for px, py in ring:
-                    add_seg("cut", prev, (px, py, z), feed=feed_rough, pass_role="rough")
-                    prev = (px, py, z)
-                add_seg("cut", prev, (lead_x, lead_y, z), feed=feed_lead_in, pass_role="lead_in")
-            add_seg("rapid", (lead_x, lead_y, z_bottom), (lead_x, lead_y, safe_z))
-
-        # 全刃深顺/逆铣侧铣精修 + 切向重叠 + 独立精修进给 + G41/G42 刀补 + 可选弹簧光刀
-        if op.anti_witness_mark:
-            fin_ring = build_offset_ring(r, ccw_outer)
-            if len(fin_ring) >= 3:
-                passes = 2 if op.spring_pass else 1
-                comp_on = comp_dir_code if op.use_cutter_comp else None
-                comp_off = "G40" if op.use_cutter_comp else None
-                lx0, ly0 = fin_ring[0][0] - d * 0.8, fin_ring[0][1] - d * 0.5
-                for pass_i in range(passes):
-                    p_feed = feed_spring if pass_i == 1 else feed_finish
-                    p_role = "spring" if pass_i == 1 else "finish"
-                    add_seg("rapid", (lx0, ly0, safe_z), (lx0, ly0, 2.0))
-                    add_seg("plunge", (lx0, ly0, 2.0), (lx0, ly0, z_bottom))
-                    add_seg("cut", (lx0, ly0, z_bottom), (fin_ring[0][0], fin_ring[0][1], z_bottom), comp=comp_on, feed=feed_lead_in, pass_role="lead_in")
-                    prev = (fin_ring[0][0], fin_ring[0][1], z_bottom)
-                    for px, py in fin_ring[1:]:
-                        add_seg("cut", prev, (px, py, z_bottom), feed=p_feed, pass_role=p_role)
-                        prev = (px, py, z_bottom)
-                    # 切向多走 1 段消除接刀纹再安全退刀取消 G40
-                    add_seg("cut", prev, (fin_ring[1][0], fin_ring[1][1], z_bottom), feed=p_feed, pass_role=p_role)
-                    add_seg("cut", (fin_ring[1][0], fin_ring[1][1], z_bottom), (lx0, ly0, z_bottom), comp=comp_off, feed=feed_lead_in, pass_role="lead_in")
-                    add_seg("rapid", (lx0, ly0, z_bottom), (lx0, ly0, safe_z))
-        return segs
-
-    if part.part_shape == "l_shaped":
-        # 真正的 L 型 6 边异型外轮廓（右上角缺口，绝不按外接矩形空切！）
-        lx, ly = part.length_x, part.width_y
-        cut_x = lx * 0.45
-        cut_y = ly * 0.45
-        off = r + wall_al
-        # 默认顺时针 CW（ccw_outer=False）
-        l_pts = [
-            (-ox - off, -oy - off),
-            (-ox - off, ly - oy + off),
-            (lx - cut_x - ox + off, ly - oy + off),
-            (lx - cut_x - ox + off, ly - cut_y - oy + off),
-            (lx - ox + off, ly - cut_y - oy + off),
-            (lx - ox + off, -oy - off),
-            (-ox - off, -oy - off),
-        ]
-        if ccw_outer:
-            l_pts = list(reversed(l_pts))
-        lead_x, lead_y = l_pts[0][0] - d * 0.8, l_pts[0][1]
-        add_seg("rapid", (lead_x, lead_y, safe_z), (lead_x, lead_y, 2.0))
-        for li in range(1, layers + 1):
-            z = max(z_bottom, -li * ap)
-            add_seg("plunge", (lead_x, lead_y, 2.0 if li == 1 else max(z_bottom, -(li - 1) * ap)), (lead_x, lead_y, z))
-            prev = (lead_x, lead_y, z)
-            for px, py in l_pts:
-                add_seg("cut", prev, (px, py, z), feed=feed_rough, pass_role="rough")
-                prev = (px, py, z)
-            add_seg("cut", prev, (lead_x, lead_y, z), feed=feed_lead_in, pass_role="lead_in")
-        add_seg("rapid", (lead_x, lead_y, z_bottom), (lead_x, lead_y, safe_z))
-        return segs
-
-    half_x_rough = part.length_x / 2.0 + r + wall_al
-    half_y_rough = part.width_y / 2.0 + r + wall_al
-    # 保证外轮廓下刀点在毛坯实际外缘之外至少 5mm 纯空气区，绝不扎进毛坯余料！
-    stock_outer_x = part.stock_x / 2.0 + r + 5.0
-    lead_in_x = cx - max(half_x_rough + d * 0.9, stock_outer_x)
-    lead_in_y = cy - half_y_rough - d * 0.4
-
-    if math.hypot(lead_in_x - start_xy[0], lead_in_y - start_xy[1]) > 0.1:
-        add_seg("rapid", (start_xy[0], start_xy[1], safe_z), (lead_in_x, lead_in_y, safe_z))
-    add_seg("rapid", (lead_in_x, lead_in_y, safe_z), (lead_in_x, lead_in_y, 2.0))
-    for li in range(1, layers + 1):
-        z = max(z_bottom, -li * ap)
-        add_seg("plunge", (lead_in_x, lead_in_y, 2.0 if li == 1 else max(z_bottom, -(li - 1) * ap)), (lead_in_x, lead_in_y, z))
-        pts = (
-            [
-                (cx - half_x_rough, cy - half_y_rough, z),
-                (cx - half_x_rough, cy + half_y_rough, z),
-                (cx + half_x_rough, cy + half_y_rough, z),
-                (cx + half_x_rough, cy - half_y_rough, z),
-                (cx - half_x_rough, cy - half_y_rough, z),
-                (lead_in_x, lead_in_y, z),
-            ]
-            if not ccw_outer
-            else [
-                (cx - half_x_rough, cy - half_y_rough, z),
-                (cx + half_x_rough, cy - half_y_rough, z),
-                (cx + half_x_rough, cy + half_y_rough, z),
-                (cx - half_x_rough, cy + half_y_rough, z),
-                (cx - half_x_rough, cy - half_y_rough, z),
-                (lead_in_x, lead_in_y, z),
-            ]
-        )
-        prev = (lead_in_x, lead_in_y, z)
-        for p in pts:
-            add_seg("cut", prev, p, feed=feed_rough, pass_role="rough")
-            prev = p
-    add_seg("rapid", (lead_in_x, lead_in_y, z_bottom), (lead_in_x, lead_in_y, safe_z))
-
-    if op.anti_witness_mark:
-        hx = part.length_x / 2.0 + r
-        hy = part.width_y / 2.0 + r
-        arc_r = min(3.0, d * 0.5)
-        passes = 2 if op.spring_pass else 1
-        comp_on = comp_dir_code if op.use_cutter_comp else None
-        comp_off = "G40" if op.use_cutter_comp else None
-        for pass_i in range(passes):
-            p_feed = feed_spring if pass_i == 1 else feed_finish
-            p_role = "spring" if pass_i == 1 else "finish"
-            wall_entry = (cx - hx, cy, z_bottom)
-            if not ccw_outer:
-                # 外轮廓顺时针 CW（M03 顺铣 / M04 逆铣）
-                entry_far = (cx - hx - arc_r - 3.0, cy - arc_r, z_bottom)
-                entry_arc_start = (cx - hx - arc_r, cy - arc_r, z_bottom)
-                add_seg("rapid", (entry_far[0], entry_far[1], safe_z), (entry_far[0], entry_far[1], 2.0))
-                add_seg("plunge", (entry_far[0], entry_far[1], 2.0), entry_far)
-                add_seg("cut", entry_far, entry_arc_start, comp=comp_on, feed=feed_lead_in, pass_role="lead_in")
-                if use_arcs:
-                    add_seg("arc_cw", entry_arc_start, wall_entry, i_off=0.0, j_off=arc_r, feed=feed_lead_in, pass_role="lead_in")
-                else:
-                    add_seg("cut", entry_arc_start, wall_entry, feed=feed_lead_in, pass_role="lead_in")
-
-                fin_pts = [
-                    (cx - hx, cy + hy, z_bottom),
-                    (cx + hx, cy + hy, z_bottom),
-                    (cx + hx, cy - hy, z_bottom),
-                    (cx - hx, cy - hy, z_bottom),
-                    (cx - hx, cy + 2.5, z_bottom),  # 2.5mm 重叠消除接刀纹
-                ]
-                prev = wall_entry
-                for p in fin_pts:
-                    add_seg("cut", prev, p, feed=p_feed, pass_role=p_role)
-                    prev = p
-                exit_arc_end = (cx - hx - arc_r, cy + 2.5 + arc_r, z_bottom)
-                if use_arcs:
-                    add_seg("arc_cw", prev, exit_arc_end, i_off=-arc_r, j_off=0.0, feed=feed_lead_in, pass_role="lead_in")
-                else:
-                    add_seg("cut", prev, exit_arc_end, feed=feed_lead_in, pass_role="lead_in")
-                add_seg("cut", exit_arc_end, (exit_arc_end[0] - 3.0, exit_arc_end[1], z_bottom), comp=comp_off, feed=feed_lead_in, pass_role="lead_in")
-                add_seg("rapid", (exit_arc_end[0] - 3.0, exit_arc_end[1], z_bottom), (exit_arc_end[0] - 3.0, exit_arc_end[1], safe_z))
-            else:
-                # 外轮廓逆时针 CCW（M03 逆铣 / M04 顺铣）
-                entry_far = (cx - hx - arc_r - 3.0, cy + arc_r, z_bottom)
-                entry_arc_start = (cx - hx - arc_r, cy + arc_r, z_bottom)
-                add_seg("rapid", (entry_far[0], entry_far[1], safe_z), (entry_far[0], entry_far[1], 2.0))
-                add_seg("plunge", (entry_far[0], entry_far[1], 2.0), entry_far)
-                add_seg("cut", entry_far, entry_arc_start, comp=comp_on, feed=feed_lead_in, pass_role="lead_in")
-                if use_arcs:
-                    add_seg("arc_ccw", entry_arc_start, wall_entry, i_off=0.0, j_off=-arc_r, feed=feed_lead_in, pass_role="lead_in")
-                else:
-                    add_seg("cut", entry_arc_start, wall_entry, feed=feed_lead_in, pass_role="lead_in")
-
-                fin_pts = [
-                    (cx - hx, cy - hy, z_bottom),
-                    (cx + hx, cy - hy, z_bottom),
-                    (cx + hx, cy + hy, z_bottom),
-                    (cx - hx, cy + hy, z_bottom),
-                    (cx - hx, cy - 2.5, z_bottom),  # 2.5mm 重叠消除接刀纹
-                ]
-                prev = wall_entry
-                for p in fin_pts:
-                    add_seg("cut", prev, p, feed=p_feed, pass_role=p_role)
-                    prev = p
-                exit_arc_end = (cx - hx - arc_r, cy - 2.5 - arc_r, z_bottom)
-                if use_arcs:
-                    add_seg("arc_ccw", prev, exit_arc_end, i_off=-arc_r, j_off=0.0, feed=feed_lead_in, pass_role="lead_in")
-                else:
-                    add_seg("cut", prev, exit_arc_end, feed=feed_lead_in, pass_role="lead_in")
-                add_seg("cut", exit_arc_end, (exit_arc_end[0] - 3.0, exit_arc_end[1], z_bottom), comp=comp_off, feed=feed_lead_in, pass_role="lead_in")
-                add_seg("rapid", (exit_arc_end[0] - 3.0, exit_arc_end[1], z_bottom), (exit_arc_end[0] - 3.0, exit_arc_end[1], safe_z))
-    return segs
+    return build_finish_op_toolpath(
+        op=op,
+        feature=feature,
+        part=part,
+        ox=ox,
+        oy=oy,
+        safe_z=safe_z,
+        z_bottom=z_bottom,
+        d=d,
+        r=r,
+        ap=ap,
+        ae=ae,
+        fx=fx,
+        fy=fy,
+        ccw_inner=ccw_inner,
+        ccw_outer=ccw_outer,
+        comp_dir_code=comp_dir_code,
+        feed_rough=feed_rough,
+        feed_lead_in=feed_lead_in,
+        feed_finish=feed_finish,
+        feed_spring=feed_spring,
+        start_xy=start_xy,
+        use_arcs=use_arcs,
+        segs=segs,
+        add_seg=add_seg,
+        emit_full_circle=emit_full_circle,
+        _skip_outline_points=_skip_outline_points,
+    )
 
 
 def _skip_outline_points(feature: FeatureItem) -> list[tuple[float, float]]:
@@ -2604,11 +601,18 @@ def generate_operations_and_toolpaths(
 
     for f in raw_active:
         if f.type in ("hole", "pocket", "slot", "boss"):
+            _bot_c = getattr(f, "bottom_chamfer", 0.0) or 0.0
+            _bot_r = getattr(f, "bottom_fillet", 0.0) or 0.0
+            _bot_note = (
+                f"（反面底口亦含 C{_bot_c:g} 倒斜角，三轴需 OP2 翻面装夹后加工）"
+                if _bot_c >= 0.15
+                else (f"（反面底口亦含 R{_bot_r:g} 倒圆角，三轴需 OP2 翻面装夹后加工）" if _bot_r >= 0.2 else "")
+            )
             if (f.chamfer or 0.0) >= 0.15:
                 derived_edges.append(
                     FeatureItem(
                         id=f"{f.id}__ch",
-                        name=f"{f.name} 倒斜角 C{f.chamfer:g}",
+                        name=f"{f.name} 倒斜角 C{f.chamfer:g}" + (f"（正反面）" if _bot_c >= 0.15 else ""),
                         type="chamfer_edge",
                         x=f.x,
                         y=f.y,
@@ -2617,13 +621,14 @@ def generate_operations_and_toolpaths(
                         width=f.width,
                         depth=f.chamfer,
                         chamfer=f.chamfer,
+                        notes=_bot_note,
                     )
                 )
             elif (f.top_fillet or 0.0) >= 0.2:
                 derived_edges.append(
                     FeatureItem(
                         id=f"{f.id}__fil",
-                        name=f"{f.name} 顶口倒圆角 R{f.top_fillet:g}",
+                        name=f"{f.name} 顶口倒圆角 R{f.top_fillet:g}" + (f"（正反面）" if _bot_r >= 0.2 else ""),
                         type="fillet_edge",
                         x=f.x,
                         y=f.y,
@@ -2632,6 +637,7 @@ def generate_operations_and_toolpaths(
                         width=f.width,
                         depth=f.top_fillet,
                         top_fillet=f.top_fillet,
+                        notes=_bot_note,
                     )
                 )
 
@@ -2678,14 +684,14 @@ def generate_operations_and_toolpaths(
         "hole": 2,
         "pocket": 2,
         "slot": 2,
+        "surface_rough": 2.5,
+        "surface_waterline": 2.6,
+        "surface_finish": 2.7,
         "contour": 3,
         "chamfer_edge": 4,
         "fillet_edge": 5,
         "engrave_text": 6,
         "engrave_image": 6,
-        "surface_finish": 5.5,
-        "surface_waterline": 5.5,
-        "surface_rough": 5.5,
     }
     shared_end_mill = (
         _choose_shared_end_mill(raw_active, tools, machine, material)
@@ -2913,7 +919,7 @@ def generate_operations_and_toolpaths(
         if is_engrave:
             target_engrave_rpm = 4200 if machine.spindle_type == "servo_spindle" else (7200 if machine.category == "industrial" else 16000)
             rpm = int(min(machine.max_rpm, max(machine.min_rpm, target_engrave_rpm)))
-            is_steel_mat = material.id in ("a3_steel", "steel_45", "ss_304")
+            is_steel_mat = is_steel_material(material)
             feed_xy = 220 if is_steel_mat else (680 if machine.category == "industrial" else 500)
             feed_finish = feed_xy
             feed_z = 70 if is_steel_mat else 180
@@ -3107,6 +1113,10 @@ def generate_operations_and_toolpaths(
         for f in part.features
         if f.enabled and f.type == "hole" and f.thread_spec and f.thread_spec.upper().strip() in metric_thread_table
     ]
+    # 动态分配虚拟丝锥/螺纹铣刀号，避免与刀库已有 T 号（如 T11/T12 钻头）冲突
+    _used_t_nums = {t.t_number for t in tools} | {o.tool_number for o in operations if o.tool_number > 0}
+    _next_virtual_t = max(_used_t_nums, default=20) + 1
+    _virtual_t_by_key: dict[str, int] = {}
     for th in thread_holes:
         spec = (th.thread_spec or "M6").upper().strip()
         major_d, drill_d, pitch = metric_thread_table[spec]
@@ -3118,9 +1128,13 @@ def generate_operations_and_toolpaths(
 
         if machine.supports_canned_cycles and machine.category == "industrial":
             # 三菱工业加工中心：低速高扭矩 M29 + G84 刚性攻丝（F = RPM × 螺距）
-            tap_rpm = 300 if material.id in ("a3_steel", "steel_45", "ss_304") else 500
+            tap_rpm = 300 if is_steel_material(material) else 500
             tap_feed = int(round(tap_rpm * pitch))
-            t_num = 11
+            _vkey = f"tap_{spec}"
+            if _vkey not in _virtual_t_by_key:
+                _virtual_t_by_key[_vkey] = _next_virtual_t
+                _next_virtual_t += 1
+            t_num = _virtual_t_by_key[_vkey]
             t_op = OperationPlan(
                 id=op_id,
                 order=op_order,
@@ -3163,9 +1177,13 @@ def generate_operations_and_toolpaths(
             # FluidNC 桌面机：无主轴编码器不能用 G84，自动切换单牙螺纹铣刀 G03 由底向上螺旋铣牙（安全绝不断丝锥）
             tm_d = min(major_d * 0.65, max(2.0, drill_d - 1.0))
             tm_r = max(0.25, (major_d - tm_d) / 2.0)
-            tm_rpm = min(machine.max_rpm, 3600 if material.id in ("a3_steel", "steel_45", "ss_304") else 6000)
-            tm_feed = 140 if material.id in ("a3_steel", "steel_45", "ss_304") else 260
-            t_num = 12
+            tm_rpm = min(machine.max_rpm, 3600 if is_steel_material(material) else 6000)
+            tm_feed = 140 if is_steel_material(material) else 260
+            _vkey = f"tm_{spec}"
+            if _vkey not in _virtual_t_by_key:
+                _virtual_t_by_key[_vkey] = _next_virtual_t
+                _next_virtual_t += 1
+            t_num = _virtual_t_by_key[_vkey]
             t_op = OperationPlan(
                 id=op_id,
                 order=op_order,
@@ -3254,12 +1272,13 @@ def generate_operations_and_toolpaths(
                 op.tool_change_note = f"需手动换刀：卸下 T{prev_tool_num:02d}，换装 T{op.tool_number:02d}（{op.tool_name}）并重新对 Z0"
         prev_tool_num = op.tool_number
 
+    _link_clear_z = effective_safe_z if part.fixtures else min(effective_safe_z, clear_plane_z)
     all_segments, _linking_stats = run_linking_pipeline(
         all_segments,
         safe_z=effective_safe_z,
-        clear_z=min(effective_safe_z, 5.0),
+        clear_z=_link_clear_z,
     )
-    # IPW 毛坯残料追踪：对型腔工序检查未切残料面积，提醒二次开粗/小刀清角
+    # 全局跨工序 IPW 毛坯残料追踪：汇总所有已执行立铣切削，精确识别型腔拐角未切残料并推荐清角小刀
     if HAS_SHAPELY and any(op.op_type == "pocket_adaptive" and not op.skipped for op in operations):
         try:
             from app.services.cam_ipw import IPWTracker
@@ -3268,6 +1287,15 @@ def generate_operations_and_toolpaths(
             _segs_by_op: dict[str, list[ToolpathSegment]] = {}
             for _sg in all_segments:
                 _segs_by_op.setdefault(_sg.op_id, []).append(_sg)
+            _global_ipw = IPWTracker(-ox, -oy, part.length_x - ox, part.width_y - oy)
+            for _op in operations:
+                if _op.skipped or _op.op_type in ("face_mill", "chamfer_mill", "fillet_mill", "engrave_text", "engrave_image"):
+                    continue
+                _global_ipw.record_segments(_segs_by_op.get(_op.id, []), _op.tool_diameter)
+            _small_ems = sorted(
+                [t for t in tools if getattr(t, "enabled", True) and t.type == "end_mill"],
+                key=lambda t: t.diameter,
+            )
             for _op in operations:
                 if _op.op_type != "pocket_adaptive" or _op.skipped:
                     continue
@@ -3277,11 +1305,15 @@ def generate_operations_and_toolpaths(
                 _pts = [(float(p[0]) - ox, float(p[1]) - oy) for p in _skip_outline_points(_f)]
                 if len(_pts) < 3:
                     continue
-                _ipw = IPWTracker(-ox, -oy, part.length_x - ox, part.width_y - oy)
-                _ipw.record_segments(_segs_by_op.get(_op.id, []), _op.tool_diameter)
-                _rep = _ipw.inspect_target(_pts, min_rest_area_mm2=1.0)
+                _rep = _global_ipw.inspect_target(_pts, min_rest_area_mm2=1.0)
                 if _rep.needs_rest_rough and _rep.clearance_ratio < 0.96:
-                    _msg = f"残料追踪：已清除 {_rep.clearance_ratio * 100:.1f}%，剩余约 {_rep.remaining_area_mm2:.1f}mm²（建议换小刀做二次清角）"
+                    _rec_small = next((t for t in _small_ems if t.diameter < _op.tool_diameter - 0.5), None)
+                    _small_hint = (
+                        f"（推荐用 T{_rec_small.t_number:02d} Ø{_rec_small.diameter:g} 二次清角）"
+                        if _rec_small
+                        else "（建议在刀库启用更小直径立铣刀做二次清角）"
+                    )
+                    _msg = f"全局 IPW 残料追踪：已清除 {_rep.clearance_ratio * 100:.1f}%，剩余约 {_rep.remaining_area_mm2:.1f}mm²{_small_hint}"
                     if _msg not in _op.messages:
                         _op.messages.append(_msg)
         except Exception:

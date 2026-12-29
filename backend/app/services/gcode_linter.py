@@ -207,7 +207,7 @@ def lint_gcode_and_plan(
                 feat = next((f for f in part.features if f.id == op.feature_id), None)
                 opening = None
                 if feat is not None:
-                    if feat.type in ("slot_mill", "slot_trochoidal", "pocket_adaptive"):
+                    if feat.type in ("slot", "pocket"):
                         opening = min(feat.width or 0.0, feat.length or 0.0)
                     elif feat.type == "hole":
                         opening = feat.diameter or 0.0
@@ -305,6 +305,7 @@ def lint_gcode_and_plan(
         spindle_on = False
         comp_active = False
         cur_x, cur_y, cur_z = 0.0, 0.0, 25.0
+        cut_depth_at_xy: dict[tuple[int, int], float] = {}
 
         for line_no, raw_line in enumerate(gf.content.splitlines(), start=1):
             clean = raw_line.strip().upper()
@@ -351,7 +352,7 @@ def lint_gcode_and_plan(
                 motion = "G01"
             elif "G00" in line_g_codes:
                 motion = "G00"
-            elif "G01" in line_g_codes or "G83" in line_g_codes:
+            elif "G01" in line_g_codes or any(c in line_g_codes for c in ("G81", "G73", "G83", "G84")):
                 motion = "G01"
 
             if "G28" in line_g_codes:
@@ -374,9 +375,19 @@ def lint_gcode_and_plan(
 
             if motion == "G00" and (cur_z < -0.1 or nz < -0.1) and (abs(nx - cur_x) > 0.2 or abs(ny - cur_y) > 0.2):
                 rapid_crash_hits.append(f"{gf.filename}:{line_no}")
+            elif motion == "G00" and cur_z >= -0.05 and nz < -max(0.5, float(part.thickness_z or 5.0) * 0.6):
+                # 仅在当前位置从未切削到该深度附近时拦截（放行展开 G83 啄钻在已钻孔中心快速回落到上一啄上方）
+                _xy_key = (int(round(nx * 2)), int(round(ny * 2)))
+                _prev_cut_z = cut_depth_at_xy.get(_xy_key, 0.0)
+                if nz < _prev_cut_z - 0.5:
+                    rapid_crash_hits.append(f"{gf.filename}:{line_no} (纯Z向G00深扎 Z{nz:.2f})")
 
-            if motion == "G01" and nz < 0.0 and not spindle_on:
-                spindle_cut_error = True
+            if motion == "G01" and nz < 0.0:
+                if not spindle_on:
+                    spindle_cut_error = True
+                _xy_key = (int(round(nx * 2)), int(round(ny * 2)))
+                if nz < cut_depth_at_xy.get(_xy_key, 0.0):
+                    cut_depth_at_xy[_xy_key] = nz
 
             cur_x, cur_y, cur_z = nx, ny, nz
 

@@ -21,6 +21,17 @@ export interface DeviationAuditResult {
  * - 支持段内连续推进 syncToCursor(segments, segIdx, frac)：严格做到「刀走到哪里，金属就正好切到哪里」，绝不提前整排消失；
  * - 增量脏矩形更新每帧耗时 < 0.2ms，60 FPS 丝滑无卡顿，同时同步收矮外侧壁与镂空通孔。
  */
+function pointInPolygon2D(px: number, py: number, pts: number[][]): boolean {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const xi = pts[i][0], yi = pts[i][1];
+    const xj = pts[j][0], yj = pts[j][1];
+    const intersect = (yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / ((yj - yi) || 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
 export class StockSimulator {
   readonly cols: number; // 顶点数 X = nx + 1
   readonly rows: number; // 顶点数 Y = ny + 1
@@ -56,6 +67,8 @@ export class StockSimulator {
 
   private curSegIdx = 0;
   private curFrac = 0;
+  public rapidCrashCount = 0;
+  public lastRapidCrash: { x: number; y: number; z: number; stockZ: number; opId: string } | null = null;
   private dirtyX0 = 0;
   private dirtyX1 = -1;
   private dirtyY0 = 0;
@@ -334,7 +347,10 @@ export class StockSimulator {
     const lz = part.thickness_z;
     const holes = part.features.filter((f) => f.enabled && f.type === 'hole' && f.diameter);
     const pockets = part.features.filter(
-      (f) => f.enabled && (f.type === 'pocket' || f.type === 'slot') && f.length && f.width,
+      (f) => f.enabled && (f.type === 'pocket' || f.type === 'slot') && ((f.length && f.width) || (f.polygon_points && f.polygon_points.length >= 3)),
+    );
+    const bosses = part.features.filter(
+      (f) => f.enabled && f.type === 'boss' && f.depth > 0,
     );
 
     let totalInPart = 0;
@@ -365,6 +381,22 @@ export class StockSimulator {
 
         let zTarget = 0;
         let inThrough = false;
+        for (const bs of bosses) {
+          let inBoss = false;
+          if (bs.polygon_points && bs.polygon_points.length >= 3) {
+            inBoss = pointInPolygon2D(px, py, bs.polygon_points);
+          } else if (bs.diameter && (!bs.length || !bs.width)) {
+            const br = Math.max(0.2, bs.diameter / 2 - 0.25);
+            inBoss = (px - bs.x) * (px - bs.x) + (py - bs.y) * (py - bs.y) <= br * br;
+          } else if (bs.length && bs.width) {
+            const bhw = bs.length / 2 - 0.25;
+            const bhh = bs.width / 2 - 0.25;
+            inBoss = bhw > 0 && bhh > 0 && Math.abs(px - bs.x) <= bhw && Math.abs(py - bs.y) <= bhh;
+          }
+          if (inBoss) {
+            zTarget = Math.max(zTarget, bs.depth);
+          }
+        }
         for (const h of holes) {
           const r = (h.diameter || 0) / 2 - 0.35;
           if (r > 0.2 && (px - h.x) * (px - h.x) + (py - h.y) * (py - h.y) <= r * r) {
@@ -377,10 +409,16 @@ export class StockSimulator {
           }
         }
         for (const pk of pockets) {
-          const hw = (pk.length || 0) / 2 - 0.35;
-          const hh = (pk.width || 0) / 2 - 0.35;
-          if (hw > 0 && hh > 0 && Math.abs(px - pk.x) <= hw && Math.abs(py - pk.y) <= hh) {
-            zTarget = Math.min(zTarget, -pk.depth);
+          if (pk.polygon_points && pk.polygon_points.length >= 3) {
+            if (pointInPolygon2D(px, py, pk.polygon_points)) {
+              zTarget = Math.min(zTarget, -pk.depth);
+            }
+          } else {
+            const hw = (pk.length || 0) / 2 - 0.35;
+            const hh = (pk.width || 0) / 2 - 0.35;
+            if (hw > 0 && hh > 0 && Math.abs(px - pk.x) <= hw && Math.abs(py - pk.y) <= hh) {
+              zTarget = Math.min(zTarget, -pk.depth);
+            }
           }
         }
 
@@ -433,6 +471,8 @@ export class StockSimulator {
     this.state.fill(0);
     this.curSegIdx = 0;
     this.curFrac = 0;
+    this.rapidCrashCount = 0;
+    this.lastRapidCrash = null;
     // 刀路变了 / 重算刀路后 reset()：旧刀路的 checkpoints 必须清掉！
     // 否则大跳进度时会 restore 上一版刀路的 zTop 快照 → 仿真还是旧结果（例如改完刀具/板厚仍然「没打穿」）
     this.checkpoints.clear();
@@ -563,26 +603,38 @@ export class StockSimulator {
         const seg = segments[targetIdx];
         if (seg.kind !== 'rapid') {
           this.carveSegmentSlice(seg, this.curFrac, targetFrac, toolByNumber.get(seg.tool_number) ?? null);
+        } else {
+          this.checkRapidInterference(seg, this.curFrac, targetFrac);
         }
       }
     } else {
       // 1. 补切完 curSegIdx 的剩余部分 (curFrac -> 1)
       const firstSeg = segments[this.curSegIdx];
-      if (firstSeg && firstSeg.kind !== 'rapid' && this.curFrac < 1 - 1e-5) {
-        this.carveSegmentSlice(firstSeg, this.curFrac, 1.0, toolByNumber.get(firstSeg.tool_number) ?? null);
+      if (firstSeg && this.curFrac < 1 - 1e-5) {
+        if (firstSeg.kind !== 'rapid') {
+          this.carveSegmentSlice(firstSeg, this.curFrac, 1.0, toolByNumber.get(firstSeg.tool_number) ?? null);
+        } else {
+          this.checkRapidInterference(firstSeg, this.curFrac, 1.0);
+        }
       }
       // 2. 完整切削中间跨过的整段
       for (let i = this.curSegIdx + 1; i < targetIdx; i++) {
         const seg = segments[i];
         if (seg.kind !== 'rapid') {
           this.carveSegmentSlice(seg, 0.0, 1.0, toolByNumber.get(seg.tool_number) ?? null);
+        } else {
+          this.checkRapidInterference(seg, 0.0, 1.0);
         }
         if ((i + 1) % this.checkpointStride === 0) this.captureCheckpoint(i + 1);
       }
       // 3. 仅切削当前段 targetIdx 从 0 -> targetFrac 的实时部分！
       const lastSeg = segments[targetIdx];
-      if (lastSeg && lastSeg.kind !== 'rapid' && targetFrac > 1e-5) {
-        this.carveSegmentSlice(lastSeg, 0.0, targetFrac, toolByNumber.get(lastSeg.tool_number) ?? null);
+      if (lastSeg && targetFrac > 1e-5) {
+        if (lastSeg.kind !== 'rapid') {
+          this.carveSegmentSlice(lastSeg, 0.0, targetFrac, toolByNumber.get(lastSeg.tool_number) ?? null);
+        } else {
+          this.checkRapidInterference(lastSeg, 0.0, targetFrac);
+        }
       }
     }
 
@@ -593,6 +645,38 @@ export class StockSimulator {
     // 仅刷新脏矩形内的顶点坐标、法线和着色（每帧 < 0.2ms！）
     if (this.dirtyX1 >= this.dirtyX0 && this.dirtyY1 >= this.dirtyY0) {
       this.flushDirtyRegion();
+    }
+  }
+
+  /** 轻量检测低空快速移动（G00）是否穿过未切除的毛坯实体。 */
+  private checkRapidInterference(seg: ToolpathSegment, fStart: number, fEnd: number): void {
+    const zMinSeg = Math.min(seg.z1, seg.z2);
+    if (zMinSeg >= this.zInit - 0.15) return;
+    const horiz = Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1);
+    const steps = horiz > 0.5 ? 5 : 2;
+    for (let s = 1; s <= steps; s++) {
+      const f = fStart + ((fEnd - fStart) * s) / steps;
+      const wx = seg.x1 + (seg.x2 - seg.x1) * f;
+      const wy = seg.y1 + (seg.y2 - seg.y1) * f;
+      const wz = seg.z1 + (seg.z2 - seg.z1) * f;
+      if (wz >= this.zInit - 0.15) continue;
+      const ix = Math.round((wx - this.xMin) / this.dx);
+      const iy = Math.round((wy - this.yMin) / this.dy);
+      if (ix < 0 || ix >= this.cols || iy < 0 || iy >= this.rows) continue;
+      const idx = iy * this.cols + ix;
+      if (this.present[idx] === 0) continue;
+      const stockZ = this.zTop[idx];
+      if (wz < stockZ - 0.35) {
+        this.rapidCrashCount++;
+        this.lastRapidCrash = {
+          x: Number(wx.toFixed(2)),
+          y: Number(wy.toFixed(2)),
+          z: Number(wz.toFixed(2)),
+          stockZ: Number(stockZ.toFixed(2)),
+          opId: seg.op_id,
+        };
+        return;
+      }
     }
   }
 

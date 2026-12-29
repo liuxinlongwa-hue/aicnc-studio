@@ -3,11 +3,46 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import logging
 import os
+import re
 import threading
 import zipfile
 from collections import OrderedDict
 from typing import Optional
+
+logger = logging.getLogger(__name__)
+
+_MAX_MODEL_BYTES = 20 * 1024 * 1024  # STEP / STL / DXF 上传上限 20 MB
+_MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 图片上传上限 10 MB
+
+
+async def _read_upload_limited(file: UploadFile, max_bytes: int, label: str) -> bytes:
+    """安全读取上传文件，超过上限立即返回 HTTP 413，避免大文件撑爆内存。"""
+    data = await file.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise HTTPException(
+            status_code=413,
+            detail=f"{label}文件过大，请控制在 {max_bytes // (1024 * 1024)} MB 以内",
+        )
+    return data
+
+
+def _sanitize_filename(raw: str, fallback: str = "part") -> str:
+    """白名单清洗下载文件名，避免响应头注入或特殊字符异常。"""
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (raw or "").strip()).strip("._-")
+    return cleaned[:64] or fallback
+
+
+def _resolve_machine(machine_id: str, custom_machine=None, machine_override=None):
+    """统一校验并解析目标机床，杜绝 AI 接口对未知 machine_id 的静默回退。"""
+    if custom_machine is None and machine_id not in MACHINES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"未知机床 ID: {machine_id}，可选值：{', '.join(MACHINES.keys())}",
+        )
+    base_machine = custom_machine if custom_machine is not None else MACHINES[machine_id]
+    return apply_machine_override(base_machine, machine_override)
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -127,17 +162,7 @@ def build_plan(req: PlanRequest):
         if _cached_plan is not None:
             _PLAN_CACHE.move_to_end(_cache_key)
             return _cached_plan
-    if req.custom_machine is None and req.machine_id not in MACHINES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"未知机床 ID: {req.machine_id}，可选值：{', '.join(MACHINES.keys())}",
-        )
-    base_machine = (
-        req.custom_machine
-        if req.custom_machine is not None
-        else MACHINES[req.machine_id]
-    )
-    machine = apply_machine_override(base_machine, req.machine_override)
+    machine = _resolve_machine(req.machine_id, req.custom_machine, req.machine_override)
     material = MATERIALS.get(req.part.material_id, MATERIALS["a3_steel"])
     all_tools = req.tools if req.tools else DEFAULT_TOOLS
     tools = [t for t in all_tools if getattr(t, "enabled", True)]
@@ -332,7 +357,7 @@ def export_gcode_zip(req: PlanRequest):
 
 @app.post("/api/import/model")
 async def import_3d_model(file: UploadFile = File(...)):
-    content = await file.read()
+    content = await _read_upload_limited(file, _MAX_MODEL_BYTES, "3D 模型")
     part, notes = parse_uploaded_3d_model(file.filename or "model.step", content)
     return {"part": part, "notes": notes}
 
@@ -379,7 +404,7 @@ def export_sketch_dxf(part: PartModel):
     return StreamingResponse(
         io.BytesIO(dxf_bytes),
         media_type="application/dxf",
-        headers={"Content-Disposition": f"attachment; filename={part.id}_sketch.dxf"},
+        headers={"Content-Disposition": f"attachment; filename={_sanitize_filename(part.id)}_sketch.dxf"},
     )
 
 
@@ -388,7 +413,7 @@ async def import_sketch_dxf(file: UploadFile = File(...)):
     """上传 .dxf 图纸并用 ezdxf 解析为标准 SketchEntity 列表。"""
     from app.services.dxf_io import import_dxf_bytes_to_sketch
 
-    data = await file.read()
+    data = await _read_upload_limited(file, _MAX_MODEL_BYTES, "DXF 图纸")
     if not data:
         raise HTTPException(status_code=400, detail="上传的 DXF 文件为空")
     entities, meta = import_dxf_bytes_to_sketch(data)
@@ -454,7 +479,7 @@ async def engrave_image_upload(
     y: float = Form(default=40.0),
 ):
     """将用户上传的 Logo/图片转为真实 CNC 线稿雕刻或 3D 灰度浮雕特征。"""
-    content = await file.read()
+    content = await _read_upload_limited(file, _MAX_IMAGE_BYTES, "雕刻图片")
     strokes, w_mm, h_mm, meta = process_image_to_engrave_strokes(
         image_bytes=content,
         target_width_mm=width_mm,
@@ -484,7 +509,7 @@ async def ai_analyze_image(
     file: UploadFile = File(...),
     ai_config_json: Optional[str] = Form(default=None),
 ):
-    content = await file.read()
+    content = await _read_upload_limited(file, _MAX_IMAGE_BYTES, "图纸图片")
     ai_cfg = AIProviderConfig(**json.loads(ai_config_json)) if ai_config_json else None
     return await analyze_drawing_image(
         filename=file.filename or "drawing.png",
@@ -496,7 +521,7 @@ async def ai_analyze_image(
 
 @app.post("/api/ai/review-features", response_model=FeatureReviewResponse)
 async def ai_review_features(req: FeatureReviewRequest):
-    machine = MACHINES.get(req.machine_id, MACHINES["mitsubishi_m70_manual"])
+    machine = _resolve_machine(req.machine_id, custom_machine=req.custom_machine)
     material = MATERIALS.get(req.part.material_id, MATERIALS["a3_steel"])
     tools = req.tools if req.tools else DEFAULT_TOOLS
     return await review_and_modify_features(
@@ -524,17 +549,7 @@ def ai_status():
 @app.post("/api/ai/agent-plan", response_model=AgentPlanResponse)
 async def ai_agent_plan(req: AgentPlanRequest):
     """多步自主工艺 Agent：计划→执行→CAM 安检复核→再修，返回候选方案（需用户确认后应用）。"""
-    if req.custom_machine is None and req.machine_id not in MACHINES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"未知机床 ID: {req.machine_id}，可选值：{', '.join(MACHINES.keys())}",
-        )
-    base_machine = (
-        req.custom_machine
-        if req.custom_machine is not None
-        else MACHINES[req.machine_id]
-    )
-    machine = apply_machine_override(base_machine, req.machine_override)
+    machine = _resolve_machine(req.machine_id, req.custom_machine, req.machine_override)
     material = MATERIALS.get(req.part.material_id, MATERIALS["a3_steel"])
     tools = req.tools if req.tools else DEFAULT_TOOLS
     return await run_process_agent(
@@ -562,10 +577,17 @@ async def ai_global_command(req: GlobalCommandRequest):
     return await run_global_assistant(req)
 
 
+@app.get("/api/ai/global-capabilities")
+async def ai_global_capabilities():
+    """返回全局 AI 助手当前已注册的全部动作能力（单一权威源，自动随注册表更新）。"""
+    from app.services.global_actions import list_global_capabilities
+
+    return {"capabilities": list_global_capabilities()}
+
+
 @app.post("/api/ai/optimize-params", response_model=AIOptimizeParamsResponse)
 async def ai_optimize_params(req: AIOptimizeParamsRequest):
-    base_machine = MACHINES.get(req.machine_id, MACHINES["mitsubishi_m70_manual"])
-    machine = apply_machine_override(base_machine, req.machine_override)
+    machine = _resolve_machine(req.machine_id, custom_machine=req.custom_machine, machine_override=req.machine_override)
     material = MATERIALS.get(req.part.material_id, MATERIALS["a3_steel"])
     tools = req.tools if req.tools else DEFAULT_TOOLS
     operations, _, _ = generate_operations_and_toolpaths(
@@ -573,9 +595,10 @@ async def ai_optimize_params(req: AIOptimizeParamsRequest):
         machine=machine,
         material=material,
         tools=tools,
-        overrides=[],
+        overrides=req.overrides,
         use_arcs=True,
         cut_aggressiveness=req.cut_aggressiveness,
+        global_cut=req.global_cut,
     )
     return await optimize_cutting_params_with_ai(
         part=req.part,
