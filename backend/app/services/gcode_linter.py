@@ -13,10 +13,34 @@ from app.models.schemas import (
     ToolpathSegment,
 )
 from app.services.cam_engine import compute_origin_offset
-from app.services.dialect import is_simple_controller
+from app.services.dialect import is_simple_controller, rigid_tap_style, supports_g68_rotation
 
 _WORD_RE = re.compile(r"([A-Z])([-+]?\d*\.?\d+)")
 _COORD_MISSING_DOT_RE = re.compile(r"\b([XYZIJQR])([-+]?\d+)(?![.\d])")
+_PROG_HEADER_RE = re.compile(r"^O0*(\d+)\b")
+
+
+def _extract_program_blocks(gcode_files: list[GCodeFileOutput]) -> dict[str, list[str]]:
+    """从所有导出文件中提取 Oxxxx 程序块（支持单卷含 O9800 + O9801..M99 多程序）。"""
+    blocks: dict[str, list[str]] = {}
+    for gf in gcode_files:
+        cur_num: str | None = None
+        for raw_line in gf.content.splitlines():
+            clean = raw_line.strip().upper().split(";", 1)[0]
+            while "(" in clean:
+                nxt = re.sub(r"\([^()]*\)", "", clean)
+                if nxt == clean:
+                    break
+                clean = nxt
+            clean = clean.strip()
+            m = _PROG_HEADER_RE.match(clean)
+            if m:
+                cur_num = m.group(1)
+                blocks[cur_num] = []
+                continue
+            if cur_num is not None and clean and not clean.startswith("%"):
+                blocks[cur_num].append(clean)
+    return blocks
 
 
 def through_depth_violations(
@@ -237,27 +261,56 @@ def lint_gcode_and_plan(
                 )
             )
 
-    # 2. 虎钳 / 压板禁区三维实体碰撞检查
+    # 2. 虎钳 / 压板禁区三维实体碰撞检查（同时检测刀刃圆柱与上方阶梯夹头/刀柄外径）
     if part.fixtures and segments:
         ox, oy = compute_origin_offset(part)
         op_diam = {op.id: op.tool_diameter for op in operations}
+        op_holder = {
+            op.id: (
+                float(op.holder_diameter or max(op.tool_diameter * 2.2, 24.0)) / 2.0,
+                float(op.stickout if (op.stickout and op.stickout > 0) else (op.flute_length or op.tool_diameter * 5.0)),
+                float(op.holder_length or 40.0),
+            )
+            for op in operations
+        }
         fixture_hits: list[str] = []
         for seg in segments:
             rad = op_diam.get(seg.op_id, 6.0) / 2.0
+            h_rad, stickout_h, h_len = op_holder.get(seg.op_id, (12.0, 30.0, 40.0))
             # 将线段从 G54 还原回零件左下角坐标系做包围盒干涉判定
-            sx1, sx2 = min(seg.x1, seg.x2) + ox - rad, max(seg.x1, seg.x2) + ox + rad
-            sy1, sy2 = min(seg.y1, seg.y2) + oy - rad, max(seg.y1, seg.y2) + oy + rad
+            seg_x1, seg_x2 = min(seg.x1, seg.x2) + ox, max(seg.x1, seg.x2) + ox
+            seg_y1, seg_y2 = min(seg.y1, seg.y2) + oy, max(seg.y1, seg.y2) + oy
+            sx1, sx2 = seg_x1 - rad, seg_x2 + rad
+            sy1, sy2 = seg_y1 - rad, seg_y2 + rad
             sz1, sz2 = min(seg.z1, seg.z2), max(seg.z1, seg.z2)
+            # 上方阶梯夹头/刀柄底部 Z 高度与外径包围盒
+            hz1, hz2 = sz1 + stickout_h, sz2 + stickout_h + h_len
+            hx1, hx2 = seg_x1 - h_rad, seg_x2 + h_rad
+            hy1, hy2 = seg_y1 - h_rad, seg_y2 + h_rad
             for fz in part.fixtures:
-                if (
+                flute_hit = (
                     sx2 > fz.x_min + 0.1
                     and sx1 < fz.x_max - 0.1
                     and sy2 > fz.y_min + 0.1
                     and sy1 < fz.y_max - 0.1
                     and sz1 < fz.z_max - 0.1
                     and sz2 > fz.z_min + 0.1
-                ):
-                    fixture_hits.append(f"撞击「{fz.name}」（刀路最低 Z={sz1:.1f}mm < 禁区顶面 Z={fz.z_max:.1f}mm）")
+                )
+                holder_hit = (
+                    hx2 > fz.x_min + 0.1
+                    and hx1 < fz.x_max - 0.1
+                    and hy2 > fz.y_min + 0.1
+                    and hy1 < fz.y_max - 0.1
+                    and hz1 < fz.z_max - 0.1
+                    and hz2 > fz.z_min + 0.1
+                )
+                if flute_hit:
+                    fixture_hits.append(f"刀刃撞击「{fz.name}」（刀路最低 Z={sz1:.1f}mm < 禁区顶面 Z={fz.z_max:.1f}mm）")
+                    break
+                if holder_hit:
+                    fixture_hits.append(
+                        f"夹头/刀柄（Ø{h_rad * 2:.0f}）撞击「{fz.name}」（夹头底 Z={hz1:.1f}mm < 禁区顶面 Z={fz.z_max:.1f}mm）"
+                    )
                     break
             if len(fixture_hits) >= 3:
                 break
@@ -283,12 +336,18 @@ def lint_gcode_and_plan(
                 )
             )
 
-    # 3. 逐行 G 代码状态机扫描（含 M60 小数点、内存容量、G41/G42 配对与 G02/G03 统计）
+    # 3. 逐行 G 代码状态机扫描（含 M60 小数点、内存容量、G41/G42 配对、G21/G94、G43/G00、M29 联锁、M98 子程序与 G02/G03 校验）
     rapid_crash_hits: list[str] = []
     unsupported_codes: list[str] = []
     missing_dot_hits: list[str] = []
     unclosed_comp_files: list[str] = []
     short_comp_lead_hits: list[str] = []
+    m29_interlock_hits: list[str] = []
+    g43_no_g00_hits: list[str] = []
+    broken_m98_hits: list[str] = []
+    missing_modal_warns: list[str] = []
+    non_ascii_warns: list[str] = []
+    arc_mismatch_warns: list[str] = []
     tool_r_by_num = {op.tool_number: max(0.5, op.tool_diameter / 2.0) for op in operations if op.tool_number > 0 and op.tool_diameter > 0}
     large_m60_files: list[str] = []
     arc_line_count = 0
@@ -298,6 +357,10 @@ def lint_gcode_and_plan(
     min_z = 1e9
     spindle_cut_error = False
 
+    prog_blocks = _extract_program_blocks(gcode_files)
+    tap_style = rigid_tap_style(machine)
+    allow_g68 = supports_g68_rotation(machine)
+
     for gf in gcode_files:
         total_lines += gf.line_count
         size_kb = len(gf.content.encode("utf-8")) / 1024.0
@@ -305,12 +368,21 @@ def lint_gcode_and_plan(
             large_m60_files.append(f"{gf.filename} ({size_kb:.0f}KB)")
 
         motion = "G00"
+        motion_explicit_g00 = False
         spindle_on = False
+        in_m29_tap = False
         comp_active = False
+        has_unit_modal = False
+        has_feed_modal = False
+        active_wcs = "G54"
         cur_x, cur_y, cur_z = 0.0, 0.0, 25.0
         cut_depth_at_xy: dict[tuple[int, int], float] = {}
 
         for line_no, raw_line in enumerate(gf.content.splitlines(), start=1):
+            if any(ord(ch) >= 128 for ch in raw_line):
+                if not non_ascii_warns or not non_ascii_warns[-1].startswith(f"{gf.filename}:"):
+                    non_ascii_warns.append(f"{gf.filename}:{line_no}")
+
             clean = raw_line.strip().upper()
             clean = clean.split(";", 1)[0]  # Siemens 分号注释
             while "(" in clean:
@@ -319,7 +391,17 @@ def lint_gcode_and_plan(
                     break
                 clean = next_clean
             clean = clean.strip()
-            if not clean or clean.startswith("%") or clean.startswith("O"):
+            if not clean or clean.startswith("%"):
+                continue
+            if _PROG_HEADER_RE.match(clean):
+                # 单卷多程序（如 O9800 + O9801..M99）：每个 Oxxxx 子程序块独立重置主轴与模态状态
+                motion = "G00"
+                motion_explicit_g00 = False
+                spindle_on = False
+                in_m29_tap = False
+                comp_active = False
+                continue
+            if clean.startswith("O"):
                 continue
 
             # 三菱 M60 强制小数点检查（跳过 G28 回零中的 Z0. 已带点，以及行号 N）
@@ -333,12 +415,58 @@ def lint_gcode_and_plan(
                 continue
 
             line_g_codes = [f"G{int(float(val)):02d}" for k, val in words if k == "G"]
+            line_g_raw = [f"G{val}" for k, val in words if k == "G"]
             line_m_codes = [f"M{int(float(val)):02d}" for k, val in words if k == "M"]
+
+            if any(c in line_g_codes for c in ("G20", "G21", "G70", "G71")):
+                has_unit_modal = True
+            if any(c in line_g_codes for c in ("G94", "G95")):
+                has_feed_modal = True
+            for wcs_c in ("G54", "G55", "G56", "G57", "G58", "G59"):
+                if wcs_c in line_g_codes:
+                    active_wcs = wcs_c
 
             if is_simple_controller(machine):
                 for bad in ("G41", "G42", "G43", "G81", "G83", "G73", "G84", "M06"):
                     if bad in line_g_codes or bad in line_m_codes:
                         unsupported_codes.append(f"{gf.filename}:{line_no} 含 {bad}")
+
+            if "M29" in line_m_codes:
+                if tap_style != "m29_g84":
+                    unsupported_codes.append(f"{gf.filename}:{line_no} 含 {machine.short_name} 不支持的 M29")
+                elif spindle_on:
+                    m29_interlock_hits.append(f"{gf.filename}:{line_no} (M29 前未先 M05 停主轴)")
+                else:
+                    spindle_on = True
+                    in_m29_tap = True
+
+            if ("G68" in line_g_codes or "G69" in line_g_codes) and not allow_g68:
+                unsupported_codes.append(f"{gf.filename}:{line_no} 含 {machine.short_name} 不支持的 G68/G69")
+
+            if "M06" in line_m_codes:
+                motion_explicit_g00 = False
+            if "G00" in line_g_codes:
+                motion_explicit_g00 = True
+            elif any(c in line_g_codes for c in ("G01", "G02", "G03", "G80", "G81", "G73", "G83", "G84")):
+                motion_explicit_g00 = False
+
+            if "G43" in line_g_codes and "G00" not in line_g_codes and not motion_explicit_g00:
+                g43_no_g00_hits.append(f"{gf.filename}:{line_no} (G43 缺少 G00 快移模态)")
+
+            if "M98" in line_m_codes:
+                p_vals = [val for k, val in words if k == "P"]
+                if p_vals:
+                    target_p = str(int(float(p_vals[0])))
+                    sub_lines = prog_blocks.get(target_p)
+                    if not sub_lines:
+                        broken_m98_hits.append(f"{gf.filename}:{line_no} 调用的 O{target_p} 不存在")
+                    else:
+                        has_m99 = any(re.search(r"\bM0*99\b", sl) for sl in sub_lines)
+                        has_m30 = any(re.search(r"\bM0*30\b", sl) for sl in sub_lines)
+                        if not has_m99 or has_m30:
+                            broken_m98_hits.append(f"{gf.filename}:{line_no} 子程序 O{target_p} 未以 M99 结束（含 M30 会提前停机）")
+                        if active_wcs != "G54" and any(re.search(r"\bG54\b", sl) for sl in sub_lines):
+                            broken_m98_hits.append(f"{gf.filename}:{line_no} 在 {active_wcs} 下调用 O{target_p}，但子程序内部写死 G54 会覆盖坐标系")
 
             if "G41" in line_g_codes or "G42" in line_g_codes:
                 comp_active = True
@@ -361,15 +489,24 @@ def lint_gcode_and_plan(
 
             if "M03" in line_m_codes or "M04" in line_m_codes:
                 spindle_on = True
+                in_m29_tap = False
             if "M05" in line_m_codes:
                 spindle_on = False
+                in_m29_tap = False
+            if "G80" in line_g_codes and in_m29_tap:
+                spindle_on = False
+                in_m29_tap = False
 
             if "G02" in line_g_codes or "G03" in line_g_codes:
                 arc_line_count += 1
                 motion = "G01"
             elif "G00" in line_g_codes:
                 motion = "G00"
-            elif "G01" in line_g_codes or any(c in line_g_codes for c in ("G81", "G73", "G83", "G84")):
+            elif (
+                "G01" in line_g_codes
+                or any(c in line_g_codes for c in ("G81", "G73", "G83", "G84"))
+                or any(r.startswith("G33.1") for r in line_g_raw)
+            ):
                 motion = "G01"
 
             if "G28" in line_g_codes:
@@ -377,6 +514,8 @@ def lint_gcode_and_plan(
                 continue
 
             nx, ny, nz = cur_x, cur_y, cur_z
+            arc_i: float | None = None
+            arc_j: float | None = None
             for k, val in words:
                 fv = float(val)
                 if k == "X":
@@ -385,6 +524,18 @@ def lint_gcode_and_plan(
                     ny = fv
                 elif k == "Z":
                     nz = fv
+                elif k == "I":
+                    arc_i = fv
+                elif k == "J":
+                    arc_j = fv
+
+            if ("G02" in line_g_codes or "G03" in line_g_codes) and (arc_i is not None or arc_j is not None):
+                ri = arc_i or 0.0
+                rj = arc_j or 0.0
+                r_start = math.hypot(ri, rj)
+                r_end = math.hypot(nx - (cur_x + ri), ny - (cur_y + rj))
+                if abs(r_start - r_end) > 0.005:
+                    arc_mismatch_warns.append(f"{gf.filename}:{line_no} 圆弧半径差 {abs(r_start - r_end):.4f}mm")
 
             min_x, max_x = min(min_x, nx), max(max_x, nx)
             min_y, max_y = min(min_y, ny), max(max_y, ny)
@@ -409,6 +560,10 @@ def lint_gcode_and_plan(
 
             cur_x, cur_y, cur_z = nx, ny, nz
 
+        if not has_unit_modal:
+            missing_modal_warns.append(f"{gf.filename} 缺公制单位声明(G21/G71)")
+        if not has_feed_modal:
+            missing_modal_warns.append(f"{gf.filename} 缺进给模式声明(G94)")
         if comp_active:
             unclosed_comp_files.append(gf.filename)
 
@@ -455,8 +610,16 @@ def lint_gcode_and_plan(
             )
         )
 
-    # 控制器语法、M60 小数点、G41/G42 配对与原生圆弧检查
-    if unsupported_codes or spindle_cut_error or missing_dot_hits or unclosed_comp_files:
+    # 控制器语法、M60 小数点、G41/G42 配对、M29/G43/M98 强安检与原生圆弧检查
+    if (
+        unsupported_codes
+        or spindle_cut_error
+        or missing_dot_hits
+        or unclosed_comp_files
+        or m29_interlock_hits
+        or g43_no_g00_hits
+        or broken_m98_hits
+    ):
         errs = []
         if unsupported_codes:
             errs.append(f"存在控制器不支持指令（{unsupported_codes[0]}）")
@@ -464,29 +627,45 @@ def lint_gcode_and_plan(
             errs.append(f"三菱 M60 小数点缺失风险（{missing_dot_hits[0]}）")
         if unclosed_comp_files:
             errs.append(f"刀补 G41/G42 未配对 G40 取消（{unclosed_comp_files[0]}）")
+        if m29_interlock_hits:
+            errs.append(f"刚性攻丝 M29 时序错误（{m29_interlock_hits[0]}）")
+        if g43_no_g00_hits:
+            errs.append(f"ATC 刀长补缺少 G00 模态（{g43_no_g00_hits[0]}）")
+        if broken_m98_hits:
+            errs.append(f"M98 子程序调用异常（{broken_m98_hits[0]}）")
         if spindle_cut_error:
             errs.append("存在未开启主轴（M03）即执行切削的行")
         checks.append(
             SafetyCheckItem(
                 id="chk_syntax",
-                title=f"{machine.short_name} 控制器语法与 M60 强安检",
+                title=f"{machine.short_name} 控制器语法与工业安全强检",
                 status="error",
                 detail="；".join(errs),
             )
         )
     else:
         arc_note = f"已使用 {arc_line_count} 行原生 G02/G03 圆弧插补压缩（总计 {total_lines} 行），走圆更顺滑不顿挫。" if arc_line_count > 0 else f"总计 {total_lines} 行。"
-        mem_warn = f"（注意：{large_m60_files[0]} 体积偏大，老款 M60 建议用 CF 卡/DNC 在线加工）" if large_m60_files else ""
-        comp_warn = f"（注意：G41/G42 引入段偏短：{short_comp_lead_hits[0]}，三菱/FANUC 可能报刀补干涉）" if short_comp_lead_hits else ""
+        warn_notes: list[str] = []
+        if large_m60_files:
+            warn_notes.append(f"{large_m60_files[0]} 体积偏大，老款 M60 建议用 CF 卡/DNC 在线加工")
+        if short_comp_lead_hits:
+            warn_notes.append(f"G41/G42 引入段偏短：{short_comp_lead_hits[0]}，三菱/FANUC 可能报刀补干涉")
+        if missing_modal_warns:
+            warn_notes.append(missing_modal_warns[0])
+        if non_ascii_warns:
+            warn_notes.append(f"含非 ASCII 字符（{non_ascii_warns[0]}），老款工业控制器传程序可能报校验错")
+        if arc_mismatch_warns:
+            warn_notes.append(f"圆弧端点半径偏差偏大（{arc_mismatch_warns[0]}）")
+        extra_warn = f"（注意：{'；'.join(warn_notes)}）" if warn_notes else ""
         checks.append(
             SafetyCheckItem(
                 id="chk_syntax",
                 title=f"{machine.short_name} 控制器语法与圆弧安检",
-                status="warn" if (large_m60_files or short_comp_lead_hits) else "ok",
+                status="warn" if warn_notes else "ok",
                 detail=(
-                    f"FluidNC 语法干净（已展开 G83 啄钻、无 G41/G43 非法码）。{arc_note}"
+                    f"FluidNC/ISO 精简语法干净（纯 ASCII、公制 G21/G71、已展开 G83 啄钻、无非法刀补码）。{arc_note}{extra_warn}"
                     if is_simple_controller(machine)
-                    else f"全部坐标强制带小数点（防 M60 误读）、G41/G42 与 G40 成对校验通过。{arc_note}{mem_warn}{comp_warn}"
+                    else f"全部坐标强制带小数点、G21/G94 模态完整、纯 ASCII 注释、G41/G42 与 M29/G43/M98 校验通过。{arc_note}{extra_warn}"
                 ),
             )
         )

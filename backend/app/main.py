@@ -47,7 +47,7 @@ def _resolve_machine(machine_id: str, custom_machine=None, machine_override=None
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel
 
 from app.data.presets import DEFAULT_BLANK_PART, DEFAULT_TOOLS, MACHINES, MATERIALS
@@ -100,7 +100,9 @@ from app.services.engraving import (
     process_image_to_engrave_strokes,
 )
 from app.services.gcode_linter import lint_gcode_and_plan
+from app.services.nc_backplot import backplot_gcode_files
 from app.services.post_processor import generate_gcode_files
+from app.services.setup_sheet_html import build_setup_sheet_html
 from app.services.step_parser import (
     build_step_bytes_from_part,
     get_cad_kernel_status,
@@ -172,37 +174,122 @@ def build_plan(req: PlanRequest):
         else 1.0
     )
 
-    operations, segments, tool_changes = generate_operations_and_toolpaths(
-        part=req.part,
-        machine=machine,
-        material=material,
-        tools=tools,
-        overrides=req.overrides,
-        use_arcs=req.use_arcs,
-        cut_aggressiveness=req.cut_aggressiveness,
-        minimize_tool_changes=req.minimize_tool_changes,
-        feed_scale=feed_scale,
-        global_cut=req.global_cut,
-        drill_depth_mode=req.drill_depth_mode,
-        enable_rest_machining=req.enable_rest_machining,
-    )
-    warning_paths = build_skipped_warning_paths(req.part, operations)
-    gcode_files = generate_gcode_files(
-        part=req.part,
-        machine=machine,
-        material=material,
-        tool_change_mode=req.tool_change_mode,
-        operations=operations,
-        segments=segments,
-        use_line_numbers=req.use_line_numbers,
-        include_flip_setup=req.include_flip_setup,
-        work_rotation_deg=req.work_rotation_deg,
-        include_dry_run_trace=req.include_dry_run_trace,
-        include_soft_jaw_fixture=req.include_soft_jaw_fixture,
-        use_hsm_smoothing=req.use_hsm_smoothing,
-        custom_gcode=req.custom_gcode,
-        fixture_wcs_list=req.fixture_wcs_list,
-    )
+    enabled_setups = [s for s in (req.part.setups or []) if getattr(s, "enabled", True)]
+    if enabled_setups:
+        operations = []
+        segments = []
+        gcode_files = []
+        tool_changes = 0
+        warning_paths = []
+        for s_idx, setup in enumerate(enabled_setups, start=1):
+            wcs = (setup.wcs or "G54").strip().upper()
+            if wcs not in ("G54", "G55", "G56", "G57", "G58", "G59"):
+                wcs = "G54"
+            feat_id_set = set(setup.feature_ids or [])
+            s_feats = [
+                f.model_copy(update={"enabled": (f.enabled and (not feat_id_set or f.id in feat_id_set))})
+                for f in req.part.features
+            ]
+            setup_part = req.part.model_copy(
+                update={
+                    "origin_mode": setup.origin_mode,
+                    "fixtures": setup.fixtures if setup.fixtures else req.part.fixtures,
+                    "features": s_feats,
+                }
+            )
+            s_ops, s_segs, s_tc = generate_operations_and_toolpaths(
+                part=setup_part,
+                machine=machine,
+                material=material,
+                tools=tools,
+                overrides=req.overrides,
+                use_arcs=req.use_arcs,
+                cut_aggressiveness=req.cut_aggressiveness,
+                minimize_tool_changes=req.minimize_tool_changes,
+                feed_scale=feed_scale,
+                global_cut=req.global_cut,
+                drill_depth_mode=req.drill_depth_mode,
+                enable_rest_machining=req.enable_rest_machining,
+            )
+            for o in s_ops:
+                o.order = len(operations) + 1
+                o.id = f"s{s_idx}_{o.id}"
+                o.strategy_desc = f"[{setup.name} / {wcs}] {o.strategy_desc}"
+                operations.append(o)
+            s_segs_prefixed = [sg.model_copy(update={"op_id": f"s{s_idx}_{sg.op_id}"}) for sg in s_segs]
+            segments.extend(s_segs_prefixed)
+            tool_changes += s_tc
+            warning_paths.extend(build_skipped_warning_paths(setup_part, s_ops))
+
+            s_gcodes = generate_gcode_files(
+                part=setup_part,
+                machine=machine,
+                material=material,
+                tool_change_mode=req.tool_change_mode,
+                operations=s_ops,
+                segments=s_segs_prefixed,
+                use_line_numbers=req.use_line_numbers,
+                include_flip_setup=(req.include_flip_setup and s_idx == len(enabled_setups) and len(enabled_setups) == 1),
+                work_rotation_deg=req.work_rotation_deg,
+                include_dry_run_trace=(req.include_dry_run_trace and s_idx == 1),
+                include_soft_jaw_fixture=(req.include_soft_jaw_fixture and s_idx == 1),
+                use_hsm_smoothing=req.use_hsm_smoothing,
+                custom_gcode=req.custom_gcode,
+                fixture_wcs_list=req.fixture_wcs_list if len(enabled_setups) == 1 else [],
+                post_config=req.post_config,
+            )
+            for gf in s_gcodes:
+                content = gf.content
+                if wcs != "G54" and not gf.filename.startswith(("00_", "98_", "99_")):
+                    content = re.sub(r"\bG54\b", wcs, content)
+                gcode_files.append(
+                    gf.model_copy(
+                        update={
+                            "filename": f"OP{s_idx}_{wcs}_{gf.filename}",
+                            "content": content,
+                            "operations_summary": f"[{setup.name}/{wcs}] {gf.operations_summary}",
+                        }
+                    )
+                )
+    else:
+        operations, segments, tool_changes = generate_operations_and_toolpaths(
+            part=req.part,
+            machine=machine,
+            material=material,
+            tools=tools,
+            overrides=req.overrides,
+            use_arcs=req.use_arcs,
+            cut_aggressiveness=req.cut_aggressiveness,
+            minimize_tool_changes=req.minimize_tool_changes,
+            feed_scale=feed_scale,
+            global_cut=req.global_cut,
+            drill_depth_mode=req.drill_depth_mode,
+            enable_rest_machining=req.enable_rest_machining,
+        )
+        warning_paths = build_skipped_warning_paths(req.part, operations)
+        gcode_files = generate_gcode_files(
+            part=req.part,
+            machine=machine,
+            material=material,
+            tool_change_mode=req.tool_change_mode,
+            operations=operations,
+            segments=segments,
+            use_line_numbers=req.use_line_numbers,
+            include_flip_setup=req.include_flip_setup,
+            work_rotation_deg=req.work_rotation_deg,
+            include_dry_run_trace=req.include_dry_run_trace,
+            include_soft_jaw_fixture=req.include_soft_jaw_fixture,
+            use_hsm_smoothing=req.use_hsm_smoothing,
+            custom_gcode=req.custom_gcode,
+            fixture_wcs_list=req.fixture_wcs_list,
+            post_config=req.post_config,
+        )
+
+    tool_diam_map = {t.t_number: float(t.diameter) for t in tools if t.t_number > 0 and t.diameter > 0}
+    for op in operations:
+        if op.tool_number > 0 and op.tool_diameter > 0:
+            tool_diam_map.setdefault(op.tool_number, float(op.tool_diameter))
+    backplot_segments, nc_summary = backplot_gcode_files(gcode_files, tool_diameters=tool_diam_map)
     safety_checks, can_export = lint_gcode_and_plan(
         part=req.part,
         machine=machine,
@@ -305,6 +392,8 @@ def build_plan(req: PlanRequest):
         gcode_files=gcode_files,
         setup_sheet=setup_sheet,
         warning_paths=warning_paths,
+        backplot_segments=backplot_segments,
+        nc_summary=nc_summary,
     )
     with _PLAN_CACHE_LOCK:
         _PLAN_CACHE[_cache_key] = _plan_response
@@ -349,6 +438,7 @@ def export_gcode_zip(req: PlanRequest):
         for i, r in enumerate(plan.setup_sheet.operator_reminders, start=1):
             sheet_lines.append(f"{i}. {r}")
         zf.writestr("00_上机装夹与对刀作业单.txt", "\n".join(sheet_lines))
+        zf.writestr("00_车间工艺作业指导书.html", build_setup_sheet_html(req.part, plan))
 
     buf.seek(0)
     return StreamingResponse(
@@ -356,6 +446,13 @@ def export_gcode_zip(req: PlanRequest):
         media_type="application/zip",
         headers={"Content-Disposition": "attachment; filename=aicnc_gcode_bundle.zip"},
     )
+
+
+@app.post("/api/export/setup-sheet", response_class=HTMLResponse)
+def export_setup_sheet_html(req: PlanRequest):
+    """生成可直接打印/另存 PDF 的车间工艺作业指导书（Setup Sheet HTML）。"""
+    plan = build_plan(req)
+    return HTMLResponse(content=build_setup_sheet_html(req.part, plan))
 
 
 @app.post("/api/import/model")

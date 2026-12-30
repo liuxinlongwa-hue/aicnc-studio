@@ -827,6 +827,25 @@ DEFAULT_TOOLS: list[ToolItem] = [
         suitable_for_steel=True,
         notes="M12 螺纹底孔常用钻头。",
     ),
+    ToolItem(
+        id="t19_bullnose12",
+        t_number=19,
+        name="Ø12 R1.0 硬质合金圆鼻刀（牛鼻刀）",
+        type="bull_nose",
+        diameter=12.0,
+        shank_diameter=12.0,
+        holder_diameter=32.0,
+        holder_length=45.0,
+        corner_radius=1.0,
+        flutes=4,
+        flute_length=26.0,
+        stickout=36.0,
+        material="硬质合金 (AlTiN)",
+        coating="AlTiN",
+        suitable_for_steel=True,
+        enabled=False,
+        notes="工业级开粗/3D 曲面主力圆鼻刀（R1.0 刀尖圆角抗崩刃、底面光洁度高；可在刀库勾选启用）。",
+    ),
 ]
 
 # 默认空白起步毛坯（生产模式，不预填测试示例件）

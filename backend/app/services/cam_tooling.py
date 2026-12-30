@@ -502,7 +502,15 @@ def _select_tool_for_feature(
         return None, "face_mill", "error", ["刀库缺少已启用的涂层立铣刀或面铣刀盘。"]
 
     if feature.type in ("surface_finish", "surface_waterline", "surface_rough"):
-        balls = [t for t in steel_tools if t.type == "ball_mill"]
+        if feature.type == "surface_rough":
+            bulls = [t for t in steel_tools if t.type == "bull_nose"]
+            if bulls:
+                chosen = max(bulls, key=lambda t: t.diameter)
+                st, vmsgs = _validate_tool_against_feature(chosen, feature, machine, material, feature.type)
+                return chosen, feature.type, st, [
+                    f"3D 曲面等高开粗优先选用圆鼻刀 {chosen.name}（R{chosen.corner_radius:g} 抗崩刃）。"
+                ] + vmsgs
+        balls = [t for t in steel_tools if t.type in ("ball_mill", "bull_nose")]
         if not balls:
             balls = [t for t in steel_tools if t.type == "end_mill" and t.diameter <= 6.0]
         if not balls:
@@ -575,7 +583,7 @@ def _select_tool_for_feature(
         req_slot = override.slot_strategy if (override and override.slot_strategy) else feature.slot_strategy
         end_mills = [
             t for t in steel_tools
-            if t.type == "end_mill" and (not is_steel or machine.spindle_kw >= 2.5 or t.diameter <= 6.0)
+            if t.type in ("end_mill", "bull_nose") and (not is_steel or machine.spindle_kw >= 2.5 or t.diameter <= 6.0)
         ]
         # 圆弧槽/旋转槽/贯通槽带真实曲线 polygon_points/engrave_strokes：不能按 X 向直槽的摆线分支走，否则几何会丢
         _needs_profile_slot_path = bool(feature.engrave_strokes) or bool(feature.polygon_points and len(feature.polygon_points) >= 3)
@@ -611,7 +619,7 @@ def _select_tool_for_feature(
         r_corner = feature.corner_radius if feature.corner_radius > 0 else (min_span / 2.0)
         end_mills = [
             t for t in steel_tools
-            if t.type == "end_mill" and (not is_steel or machine.spindle_kw >= 2.5 or t.diameter <= 6.0)
+            if t.type in ("end_mill", "bull_nose") and (not is_steel or machine.spindle_kw >= 2.5 or t.diameter <= 6.0)
         ]
         fit_ideal = [t for t in end_mills if t.diameter <= r_corner * 1.85 and t.diameter <= min_span - 0.5]
         fit_tight = [t for t in end_mills if t.diameter <= r_corner * 2.0 and t.diameter <= min_span]
@@ -668,7 +676,7 @@ def _select_tool_for_feature(
     if feature.type == "boss":
         end_mills = [
             t for t in steel_tools
-            if t.type == "end_mill" and (not is_steel or machine.spindle_kw >= 2.5 or t.diameter <= 6.0)
+            if t.type in ("end_mill", "bull_nose") and (not is_steel or machine.spindle_kw >= 2.5 or t.diameter <= 6.0)
         ]
         if end_mills:
             _use_shared, _split_note = _should_reuse_shared_mill(preferred_end_mill, feature, end_mills, minimize_tool_changes)
@@ -698,7 +706,7 @@ def _select_tool_for_feature(
 
     end_mills = [
         t for t in steel_tools
-        if t.type == "end_mill" and (not is_steel or machine.spindle_kw >= 2.5 or t.diameter <= 6.0)
+        if t.type in ("end_mill", "bull_nose") and (not is_steel or machine.spindle_kw >= 2.5 or t.diameter <= 6.0)
     ]
     if end_mills:
         _use_shared, _split_note = _should_reuse_shared_mill(preferred_end_mill, feature, end_mills, minimize_tool_changes)

@@ -108,6 +108,9 @@ interface Viewport3DProps {
   onChangeOrigin: (mode: OriginMode) => void;
   onReplan?: () => void;
   toolpathSegments: ToolpathSegment[];
+  simSource?: 'cam' | 'nc_backplot';
+  onChangeSimSource?: (src: 'cam' | 'nc_backplot') => void;
+  hasBackplotSegments?: boolean;
   simPlaying?: boolean;
   simSpeed?: number;
   onTogglePlay?: () => void;
@@ -150,6 +153,9 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   onChangeOrigin,
   onReplan,
   toolpathSegments,
+  simSource = 'cam',
+  onChangeSimSource,
+  hasBackplotSegments = false,
   simPlaying = false,
   simSpeed = 5,
   onTogglePlay,
@@ -4941,6 +4947,30 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           {hoverInfo.subtitle && (
             <div className="text-[11px] text-slate-300 mt-0.5">{hoverInfo.subtitle}</div>
           )}
+        </div>
+      )}
+
+      {isSimMode && hasBackplotSegments && onChangeSimSource && (
+        <div className="absolute top-12 right-3 z-20 flex items-center gap-1 rounded-md bg-white/95 backdrop-blur border border-[#d5dce6] p-1 shadow-sm text-[11px]">
+          <button
+            type="button"
+            onClick={() => onChangeSimSource('cam')}
+            className={`px-2 py-0.5 rounded font-medium transition-colors ${
+              simSource === 'cam' ? 'bg-[#181b20] text-white' : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            CAM 刀路
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeSimSource('nc_backplot')}
+            className={`px-2 py-0.5 rounded font-medium transition-colors ${
+              simSource === 'nc_backplot' ? 'bg-[#2563eb] text-white' : 'text-slate-600 hover:bg-slate-100'
+            }`}
+            title="直接解析最终导出的 .nc G 代码反演仿真，检验真实上机轨迹"
+          >
+            真 NC 反演
+          </button>
         </div>
       )}
 

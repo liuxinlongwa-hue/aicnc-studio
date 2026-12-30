@@ -1021,9 +1021,12 @@ def generate_operations_and_toolpaths(
             tool_number=tool.t_number,
             tool_name=tool.name,
             tool_diameter=tool.diameter,
+            corner_radius=float(tool.corner_radius or 0.0),
             flute_length=tool.flute_length,
             stickout=tool.stickout,
             shank_diameter=tool.shank_diameter,
+            holder_diameter=tool.holder_diameter,
+            holder_length=tool.holder_length,
             rpm=rpm,
             spindle_direction=spindle_dir,  # type: ignore[arg-type]
             feed_xy=feed_xy,
@@ -1123,7 +1126,11 @@ def generate_operations_and_toolpaths(
             elif s.kind == "plunge":
                 est_sec += dist / max(s.feed or feed_z, 25) * 60.0
             else:
-                est_sec += dist / max(s.feed or feed_xy, 40) * 60.0
+                # 计入短段加减速/拐角动力学折减（短线段无法跑到全速进给）
+                accel_factor = 1.18 if dist < 2.0 else (1.06 if dist < 8.0 else 1.0)
+                est_sec += (dist / max(s.feed or feed_xy, 40) * 60.0) * accel_factor
+        if op.tool_change_before:
+            est_sec += 6.5 if machine.has_atc else 35.0
         op.estimated_seconds = round(est_sec, 1)
 
         operations.append(op)

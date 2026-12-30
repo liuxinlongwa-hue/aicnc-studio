@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, Download, Loader2, Pause, Play } from 'lucide-react';
 import {
   exportRealStep,
+  exportSetupSheetHtml,
   exportZipBundle,
   fetchPresets,
   fetchSolidMesh,
@@ -33,6 +34,7 @@ import type {
   OriginMode,
   PartModel,
   PlanResponse,
+  PostConfig,
   SelectedGeomRef,
   ServerAIStatus,
   SketchPlaneContext,
@@ -97,6 +99,7 @@ interface SavedWorkspace {
   workRotationDeg?: number;
   includeDryRunTrace?: boolean;
   includeSoftJawFixture?: boolean;
+  postConfig?: PostConfig;
   aiMessages?: AIChatMessage[];
   recentActions?: string[];
   autoApplyAI?: boolean;
@@ -289,6 +292,22 @@ export default function App() {
   const [overrides, setOverrides] = useState<OperationOverride[]>(() => initialSaved?.overrides ?? []);
   const [globalCut, setGlobalCut] = useState<GlobalCutParams>(() => initialSaved?.globalCut ?? {});
   const [customGcode, setCustomGcode] = useState<CustomGCode>(() => initialSaved?.customGcode ?? {});
+  const [postConfig, setPostConfig] = useState<PostConfig>(
+    () =>
+      initialSaved?.postConfig ?? {
+        safe_retract_mode: 'g28_g91',
+        end_park_mode: 'g28_y0',
+        pre_stage_next_tool: false,
+        emit_m01_optional_stop: false,
+        xy_before_g43: true,
+        native_helical_arcs: true,
+        arc_format: 'ij',
+        coord_decimals: 3,
+        line_ending: 'lf',
+        include_summary_header: true,
+      },
+  );
+  const [simSource, setSimSource] = useState<'cam' | 'nc_backplot'>('cam');
   const [solidKernel, setSolidKernel] = useState<SolidMeshResponse | null>(null);
   const [solidKernelBusy, setSolidKernelBusy] = useState(false);
   // AI 操作特效：token 变化触发 3D 「盖房子」生长动画 + AI 光标浮层
@@ -480,6 +499,7 @@ export default function App() {
           overrides,
           global_cut: globalCut,
           custom_gcode: customGcode,
+          post_config: postConfig,
         }, { signal: planController.signal, bypassCache: shouldBypassCache });
         if (shouldBypassCache) {
           lastConsumedReloadNonceRef.current = planReloadNonce;
@@ -524,6 +544,7 @@ export default function App() {
     overrides,
     globalCut,
     customGcode,
+    postConfig,
     planReloadNonce,
   ]);
 
@@ -1870,6 +1891,7 @@ export default function App() {
       overrides,
       global_cut: globalCut,
       custom_gcode: customGcode,
+      post_config: postConfig,
     });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1877,6 +1899,37 @@ export default function App() {
     a.download = `${part.id}_${machineId}_gcode.zip`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handlePrintSetupSheet = async () => {
+    if (!part) return;
+    const activeCustomMachine = customMachines.find((m) => m.id === machineId) ?? null;
+    const htmlText = await exportSetupSheetHtml({
+      part,
+      machine_id: machineId,
+      custom_machine: activeCustomMachine,
+      machine_override: machineOverride,
+      tool_change_mode: toolChangeMode,
+      cut_aggressiveness: cutAggressiveness,
+      minimize_tool_changes: minimizeToolChanges,
+      use_arcs: useArcs,
+      use_line_numbers: useLineNumbers,
+      use_hsm_smoothing: useHsmSmoothing,
+      include_flip_setup: includeFlipSetup,
+      work_rotation_deg: workRotationDeg,
+      include_dry_run_trace: includeDryRunTrace,
+      include_soft_jaw_fixture: includeSoftJawFixture,
+      tools,
+      overrides,
+      global_cut: globalCut,
+      custom_gcode: customGcode,
+      post_config: postConfig,
+    });
+    const win = window.open('', '_blank');
+    if (win) {
+      win.document.write(htmlText);
+      win.document.close();
+    }
   };
 
   const launchTour = () => {
@@ -2215,7 +2268,14 @@ export default function App() {
               setAiReviewResult(null);
             }}
             onChangeOrigin={handleChangeOrigin}
-            toolpathSegments={plan?.toolpath_segments ?? EMPTY_TOOLPATH_SEGMENTS}
+            toolpathSegments={
+              simSource === 'nc_backplot' && (plan?.backplot_segments?.length ?? 0) > 0
+                ? plan!.backplot_segments!
+                : (plan?.toolpath_segments ?? EMPTY_TOOLPATH_SEGMENTS)
+            }
+            simSource={simSource}
+            onChangeSimSource={setSimSource}
+            hasBackplotSegments={(plan?.backplot_segments?.length ?? 0) > 0}
             simPlaying={simPlaying}
             simSpeed={simSpeed}
             onTogglePlay={handleQuickToggleSim}
@@ -2687,6 +2747,9 @@ export default function App() {
                 includeSoftJawFixture={includeSoftJawFixture}
                 customGcode={customGcode}
                 onChangeCustomGcode={setCustomGcode}
+                postConfig={postConfig}
+                onChangePostConfig={setPostConfig}
+                onPrintSetupSheet={handlePrintSetupSheet}
                 onChangeUseArcs={setUseArcs}
                 onChangeUseLineNumbers={setUseLineNumbers}
                 onChangeUseHsmSmoothing={setUseHsmSmoothing}

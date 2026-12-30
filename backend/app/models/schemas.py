@@ -30,7 +30,19 @@ SlotStrategy = Literal["auto", "trochoidal", "linear_ramp"]
 EngraveMode = Literal["line_trace", "relief_raster"]
 StockShape = Literal["rectangular", "cylindrical", "l_shaped", "irregular_cast"]
 PartShape = Literal["rectangular", "circular", "l_shaped", "clamp_profile", "freeform"]
-ToolType = Literal["face_mill", "end_mill", "drill", "center_drill", "chamfer_mill", "v_bit", "ball_mill"]
+ToolType = Literal[
+    "face_mill",
+    "end_mill",
+    "bull_nose",
+    "drill",
+    "center_drill",
+    "chamfer_mill",
+    "v_bit",
+    "ball_mill",
+    "tap",
+    "thread_mill",
+    "t_slot",
+]
 ControllerType = Literal[
     "mitsubishi_m60_m70",
     "fluidnc",
@@ -86,6 +98,8 @@ class FeatureItem(BaseModel):
     slot_strategy: SlotStrategy = "auto"
     # 型腔开粗策略：ring（常规轮廓环切）/ adaptive（自适应摆线清腔：小切宽、恒定负荷）
     pocket_strategy: Literal["ring", "adaptive"] = "ring"
+    # 是否为开放型腔（至少一侧敞开无封闭侧壁，允许从毛坯外侧切入而非螺旋硬扎）
+    open_pocket: bool = False
     # 旋转特征（revolve）：polygon_points 剖面绕竖直轴（x = revolve_axis_pos）旋转 360°
     revolve_op: Optional[Literal["add", "cut"]] = None
     revolve_axis: Optional[Literal["x", "y"]] = None
@@ -208,6 +222,20 @@ class ParameterItem(BaseModel):
     description: str = ""
 
 
+class SetupPlan(BaseModel):
+    """多工序装夹工程（OP1 / OP2 / OP3）：每道装夹独立管理坐标系、朝向、夹具与纳入特征。"""
+
+    id: str
+    name: str
+    wcs: str = "G54"
+    orientation: Literal["top", "bottom_flip", "side_a", "side_b"] = "top"
+    origin_mode: OriginMode = "top_front_left"
+    feature_ids: list[str] = Field(default_factory=list)
+    fixtures: list[FixtureZone] = Field(default_factory=list)
+    notes: str = ""
+    enabled: bool = True
+
+
 class PartModel(BaseModel):
     id: str = "part_a3_flange"
     name: str = "A3钢法兰定位板"
@@ -251,6 +279,7 @@ class PartModel(BaseModel):
     datum_planes: list[DatumPlane] = Field(default_factory=list)
     parameters: list[ParameterItem] = Field(default_factory=list)
     fixtures: list[FixtureZone] = Field(default_factory=list)
+    setups: list[SetupPlan] = Field(default_factory=list)
     # 若上传了真实 STEP/STL 复杂实体，由 OpenCASCADE 输出轻量化三角网格 [x1,y1,z1, ...] 供 Three.js 原样渲染
     custom_mesh_positions: Optional[list[float]] = None
     features: list[FeatureItem] = Field(default_factory=list)
@@ -291,6 +320,9 @@ class ToolItem(BaseModel):
     stickout: float
     # 刀柄直径 Ds（小径刀常为 Ø4/Ø6 粗柄，用于校验深孔/深槽时柄部是否剐蹭侧壁）
     shank_diameter: Optional[float] = None
+    # 夹头 / 刀柄外径与总长（用于动态 3D 刀柄防撞仿真）
+    holder_diameter: Optional[float] = None
+    holder_length: Optional[float] = None
     # 刀尖圆角 R（刀粒圆弧半径，如 R0.4 锋利防震 / R0.8 耐用抗崩刃；牛鼻刀/面铣刀粒用）
     corner_radius: float = 0.0
     # 面铣主偏角（如 45°/90°）或麻花钻钻尖角（如 118°/135°）
@@ -471,9 +503,12 @@ class OperationPlan(BaseModel):
     tool_number: int = 0
     tool_name: str = "未匹配到合适刀具"
     tool_diameter: float = 0.0
+    corner_radius: float = 0.0
     flute_length: Optional[float] = None
     stickout: Optional[float] = None
     shank_diameter: Optional[float] = None
+    holder_diameter: Optional[float] = None
+    holder_length: Optional[float] = None
     rpm: int = 0
     spindle_direction: SpindleDirection = "M03"
     feed_xy: int = 0
@@ -544,6 +579,21 @@ class CustomGCode(BaseModel):
     footer: str = ""  # 程序尾之前追加
 
 
+class PostConfig(BaseModel):
+    """工业后处理可配置参数（对标 Fusion 360 / UG NX 后处理器模板）。"""
+
+    safe_retract_mode: Literal["g28_g91", "g53", "g30"] = "g28_g91"
+    end_park_mode: Literal["g28_y0", "g53_x0_y0", "none"] = "g28_y0"
+    pre_stage_next_tool: bool = False
+    emit_m01_optional_stop: bool = False
+    xy_before_g43: bool = True
+    native_helical_arcs: bool = True
+    arc_format: Literal["ij", "r"] = "ij"
+    coord_decimals: Literal[3, 4] = 3
+    line_ending: Literal["lf", "crlf"] = "lf"
+    include_summary_header: bool = True
+
+
 class PlanRequest(BaseModel):
     part: PartModel
     machine_id: str = "mitsubishi_m70_manual"
@@ -572,6 +622,7 @@ class PlanRequest(BaseModel):
     overrides: list[OperationOverride] = Field(default_factory=list)
     global_cut: Optional[GlobalCutParams] = None
     custom_gcode: Optional[CustomGCode] = None
+    post_config: Optional[PostConfig] = None
 
 
 class SolidMeshRequest(BaseModel):
@@ -592,6 +643,8 @@ class PlanResponse(BaseModel):
     gcode_files: list[GCodeFileOutput]
     setup_sheet: SetupSheet
     warning_paths: list[ToolpathSegment] = Field(default_factory=list)
+    backplot_segments: list[ToolpathSegment] = Field(default_factory=list)
+    nc_summary: dict = Field(default_factory=dict)
 
 
 GeomRefKind = Literal["face", "edge", "corner"]

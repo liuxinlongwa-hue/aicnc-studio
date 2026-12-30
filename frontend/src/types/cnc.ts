@@ -25,7 +25,18 @@ export type SlotStrategy = 'auto' | 'trochoidal' | 'linear_ramp';
 export type EngraveMode = 'line_trace' | 'relief_raster';
 export type StockShape = 'rectangular' | 'cylindrical' | 'l_shaped' | 'irregular_cast';
 export type PartShape = 'rectangular' | 'circular' | 'l_shaped' | 'clamp_profile' | 'freeform';
-export type ToolType = 'face_mill' | 'end_mill' | 'drill' | 'center_drill' | 'chamfer_mill' | 'v_bit' | 'ball_mill';
+export type ToolType =
+  | 'face_mill'
+  | 'end_mill'
+  | 'bull_nose'
+  | 'drill'
+  | 'center_drill'
+  | 'chamfer_mill'
+  | 'v_bit'
+  | 'ball_mill'
+  | 'tap'
+  | 'thread_mill'
+  | 't_slot';
 export type ControllerType =
   | 'mitsubishi_m60_m70'
   | 'fluidnc'
@@ -135,6 +146,31 @@ export interface SketchConstraint {
   b?: string | null;
 }
 
+export interface SetupPlan {
+  id: string;
+  name: string;
+  wcs: string;
+  orientation: 'top' | 'bottom_flip' | 'side_a' | 'side_b';
+  origin_mode: OriginMode;
+  feature_ids: string[];
+  fixtures: FixtureZone[];
+  notes?: string;
+  enabled?: boolean;
+}
+
+export interface PostConfig {
+  safe_retract_mode: 'g28_g91' | 'g53' | 'g30';
+  end_park_mode: 'g28_y0' | 'g53_x0_y0' | 'none';
+  pre_stage_next_tool: boolean;
+  emit_m01_optional_stop: boolean;
+  xy_before_g43: boolean;
+  native_helical_arcs: boolean;
+  arc_format: 'ij' | 'r';
+  coord_decimals: 3 | 4;
+  line_ending: 'lf' | 'crlf';
+  include_summary_header: boolean;
+}
+
 export interface FixtureZone {
   id: string;
   name: string;
@@ -182,6 +218,7 @@ export interface PartModel {
   datum_planes?: DatumPlane[];
   parameters?: ParameterItem[];
   fixtures?: FixtureZone[];
+  setups?: SetupPlan[];
   custom_mesh_positions?: number[] | null;
   features: FeatureItem[];
 }
@@ -241,6 +278,8 @@ export interface ToolItem {
   flute_length: number;
   stickout: number;
   shank_diameter?: number | null;
+  holder_diameter?: number | null;
+  holder_length?: number | null;
   corner_radius?: number;
   lead_angle_deg?: number | null;
   v_angle_deg?: number | null;
@@ -469,6 +508,8 @@ export interface PlanResponse {
   gcode_files: GCodeFileOutput[];
   setup_sheet: SetupSheet;
   warning_paths?: ToolpathSegment[];
+  backplot_segments?: ToolpathSegment[];
+  nc_summary?: Record<string, unknown>;
 }
 
 type intLike = number;

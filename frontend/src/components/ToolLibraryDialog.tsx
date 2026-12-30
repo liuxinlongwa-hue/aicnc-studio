@@ -14,11 +14,15 @@ interface ToolLibraryDialogProps {
 const TOOL_TYPE_LABELS: Record<ToolType, string> = {
   face_mill: '面铣刀盘',
   end_mill: '平底立铣刀',
+  bull_nose: '圆鼻刀（牛鼻刀）',
   drill: '麻花钻',
   center_drill: '中心钻',
   chamfer_mill: '倒角刀',
   v_bit: 'V型雕刻尖刀',
   ball_mill: '球头浮雕刀',
+  tap: '机用丝锥',
+  thread_mill: '单牙/多牙螺纹铣刀',
+  t_slot: 'T型槽铣刀',
 };
 
 export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
@@ -97,7 +101,7 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
                 type: newTool.type,
                 diameter: newTool.diameter,
                 shank_diameter: newTool.shank_diameter,
-                corner_radius: newTool.type === 'face_mill' || newTool.type === 'end_mill' ? newTool.corner_radius : 0,
+                corner_radius: newTool.type === 'face_mill' || newTool.type === 'end_mill' || newTool.type === 'bull_nose' ? newTool.corner_radius : 0,
                 flutes: newTool.flutes,
                 flute_length: newTool.flute_length,
                 stickout: newTool.stickout,
@@ -125,7 +129,7 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
       type: newTool.type,
       diameter: newTool.diameter,
       shank_diameter: newTool.shank_diameter,
-      corner_radius: newTool.type === 'face_mill' || newTool.type === 'end_mill' ? newTool.corner_radius : 0,
+      corner_radius: newTool.type === 'face_mill' || newTool.type === 'end_mill' || newTool.type === 'bull_nose' ? newTool.corner_radius : 0,
       flutes: newTool.flutes,
       flute_length: newTool.flute_length,
       stickout: newTool.stickout,
@@ -412,7 +416,7 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
                                       : 'Ø5 4刃钢用立铣刀',
                           diameter: defD,
                           shank_diameter: defShank,
-                          corner_radius: tp === 'face_mill' ? 0.8 : 0,
+                          corner_radius: tp === 'face_mill' ? 0.8 : tp === 'bull_nose' ? 1.0 : 0,
                           flutes: tp === 'face_mill' ? 5 : tp === 'drill' || tp === 'ball_mill' || tp === 'v_bit' ? 2 : tp === 'chamfer_mill' ? 3 : 4,
                           lead_angle_deg: tp === 'drill' ? 118 : 45,
                           v_angle_deg: tp === 'chamfer_mill' ? 90 : 60,
@@ -421,11 +425,15 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
                       className="mt-0.5 w-full h-7 px-1.5 rounded border border-[#cfd7e3] bg-white text-xs"
                     >
                       <option value="end_mill">平底立铣刀</option>
+                      <option value="bull_nose">圆鼻刀（牛鼻刀）</option>
                       <option value="ball_mill">球头浮雕刀</option>
                       <option value="drill">麻花钻</option>
                       <option value="face_mill">面铣刀盘</option>
                       <option value="chamfer_mill">倒角刀</option>
                       <option value="v_bit">V型雕刻尖刀</option>
+                      <option value="tap">机用丝锥</option>
+                      <option value="thread_mill">螺纹铣刀</option>
+                      <option value="t_slot">T型槽铣刀</option>
                     </select>
                   </label>
                 </div>
@@ -514,7 +522,7 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
                   </div>
                 )}
 
-                {(newTool.type === 'face_mill' || newTool.type === 'drill' || newTool.type === 'end_mill') && (
+                {(newTool.type === 'face_mill' || newTool.type === 'drill' || newTool.type === 'end_mill' || newTool.type === 'bull_nose') && (
                   <div className="grid grid-cols-2 gap-2">
                     {(newTool.type === 'face_mill' || newTool.type === 'drill') && (
                       <label>
@@ -540,7 +548,7 @@ export const ToolLibraryDialog: React.FC<ToolLibraryDialogProps> = ({
                         </select>
                       </label>
                     )}
-                    {(newTool.type === 'face_mill' || newTool.type === 'end_mill') && (
+                    {(newTool.type === 'face_mill' || newTool.type === 'end_mill' || newTool.type === 'bull_nose') && (
                       <label>
                         <span className="text-[11px] text-amber-700 font-medium">
                           刀尖圆角 R (如 R0.4 / R0.8)

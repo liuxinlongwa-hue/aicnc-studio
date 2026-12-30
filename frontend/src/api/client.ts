@@ -18,6 +18,7 @@ import type {
   OperationPlan,
   PartModel,
   PlanResponse,
+  PostConfig,
   PresetsResponse,
   SelectedGeomRef,
   ServerAIStatus,
@@ -139,7 +140,8 @@ export function generatePlan(
     tools: ToolItem[];
     overrides: OperationOverride[];
     global_cut?: GlobalCutParams | null;
-  custom_gcode?: CustomGCode | null;
+    custom_gcode?: CustomGCode | null;
+    post_config?: PostConfig | null;
   },
   options?: GeneratePlanOptions,
 ): Promise<PlanResponse> {
@@ -182,6 +184,7 @@ export async function exportZipBundle(payload: {
   overrides: OperationOverride[];
   global_cut?: GlobalCutParams | null;
   custom_gcode?: CustomGCode | null;
+  post_config?: PostConfig | null;
 }): Promise<Blob> {
   const resp = await fetch(`${API_BASE}/export-zip`, {
     method: 'POST',
@@ -192,6 +195,38 @@ export async function exportZipBundle(payload: {
     throw new Error(`打包导出失败 (${resp.status})`);
   }
   return resp.blob();
+}
+
+export async function exportSetupSheetHtml(payload: {
+  part: PartModel;
+  machine_id: string;
+  custom_machine?: MachineProfile | null;
+  machine_override?: MachineOverride | null;
+  tool_change_mode: ToolChangeMode;
+  cut_aggressiveness?: CutAggressiveness;
+  minimize_tool_changes?: boolean;
+  use_arcs?: boolean;
+  use_line_numbers?: boolean;
+  use_hsm_smoothing?: boolean;
+  include_flip_setup?: boolean;
+  work_rotation_deg?: number;
+  include_dry_run_trace?: boolean;
+  include_soft_jaw_fixture?: boolean;
+  tools: ToolItem[];
+  overrides: OperationOverride[];
+  global_cut?: GlobalCutParams | null;
+  custom_gcode?: CustomGCode | null;
+  post_config?: PostConfig | null;
+}): Promise<string> {
+  const resp = await fetch(`${API_BASE}/export/setup-sheet`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) {
+    throw new Error(`生成工艺指导书失败 (${resp.status})`);
+  }
+  return resp.text();
 }
 
 export async function fetchSolidMesh(part: PartModel, deflection = 0.15): Promise<SolidMeshResponse> {

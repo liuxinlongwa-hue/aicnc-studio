@@ -8,7 +8,20 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { GCodePreview } from './GCodePreview';
-import type { CustomGCode, PlanResponse, ToolChangeMode } from '../types/cnc';
+import type { CustomGCode, PlanResponse, PostConfig, ToolChangeMode } from '../types/cnc';
+
+export const DEFAULT_POST_CONFIG: PostConfig = {
+  safe_retract_mode: 'g28_g91',
+  end_park_mode: 'g28_y0',
+  pre_stage_next_tool: false,
+  emit_m01_optional_stop: false,
+  xy_before_g43: true,
+  native_helical_arcs: true,
+  arc_format: 'ij',
+  coord_decimals: 3,
+  line_ending: 'lf',
+  include_summary_header: true,
+};
 
 interface Step5ExportProps {
   plan: PlanResponse | null;
@@ -27,6 +40,9 @@ interface Step5ExportProps {
   onChangeIncludeDryRunTrace: (v: boolean) => void;
   onChangeIncludeSoftJawFixture: (v: boolean) => void;
   onDownloadZip: () => Promise<void>;
+  onPrintSetupSheet?: () => Promise<void>;
+  postConfig?: PostConfig;
+  onChangePostConfig?: (v: PostConfig) => void;
   customGcode?: CustomGCode;
   onChangeCustomGcode?: (v: CustomGCode) => void;
   toolChangeMode?: ToolChangeMode;
@@ -50,6 +66,9 @@ export const Step5Export: React.FC<Step5ExportProps> = ({
   onChangeIncludeDryRunTrace,
   onChangeIncludeSoftJawFixture,
   onDownloadZip,
+  onPrintSetupSheet,
+  postConfig = DEFAULT_POST_CONFIG,
+  onChangePostConfig,
   customGcode = {},
   onChangeCustomGcode,
   toolChangeMode,
@@ -273,6 +292,182 @@ export const Step5Export: React.FC<Step5ExportProps> = ({
             className="w-20 h-7 px-2 rounded border border-[#cfd7e3] num-mono text-xs text-right"
           />
         </div>
+
+        {/* 工业后处理器可配置模板（对标 Fusion 360 / UG NX） */}
+        {onChangePostConfig && (
+          <div className="pt-2 border-t border-slate-100 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-slate-800">工业后处理器模板与协议配置</span>
+              <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  onClick={() => onChangePostConfig({ ...DEFAULT_POST_CONFIG })}
+                  className="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-[10px] text-slate-700"
+                >
+                  标准三轴
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangePostConfig({
+                      ...postConfig,
+                      safe_retract_mode: 'g28_g91',
+                      end_park_mode: 'g53_x0_y0',
+                      xy_before_g43: true,
+                      native_helical_arcs: true,
+                      arc_format: 'ij',
+                    })
+                  }
+                  className="px-1.5 py-0.5 rounded bg-blue-50 hover:bg-blue-100 text-[10px] text-blue-700"
+                >
+                  Fusion风格
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangePostConfig({
+                      ...postConfig,
+                      safe_retract_mode: 'g30',
+                      end_park_mode: 'none',
+                      emit_m01_optional_stop: true,
+                      include_summary_header: true,
+                    })
+                  }
+                  className="px-1.5 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-[10px] text-emerald-700"
+                >
+                  UG风格
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChangeUseLineNumbers(true);
+                    onChangePostConfig({
+                      ...postConfig,
+                      safe_retract_mode: 'g28_g91',
+                      end_park_mode: 'g28_y0',
+                      line_ending: 'crlf',
+                      coord_decimals: 3,
+                    });
+                  }}
+                  className="px-1.5 py-0.5 rounded bg-amber-50 hover:bg-amber-100 text-[10px] text-amber-700"
+                >
+                  老机RS232
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+              <label className="block">
+                <span className="text-[10px] text-slate-500">Z 轴回零退刀</span>
+                <select
+                  value={postConfig.safe_retract_mode}
+                  onChange={(e) =>
+                    onChangePostConfig({
+                      ...postConfig,
+                      safe_retract_mode: e.target.value as PostConfig['safe_retract_mode'],
+                    })
+                  }
+                  className="mt-0.5 w-full h-7 px-1.5 rounded border border-[#cfd7e3] bg-white text-[11px]"
+                >
+                  <option value="g28_g91">G91 G28 Z0.（通用）</option>
+                  <option value="g53">G53 G00 Z0.（机械坐标）</option>
+                  <option value="g30">G91 G30 Z0.（第二参考点）</option>
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="text-[10px] text-slate-500">程序结束停机位</span>
+                <select
+                  value={postConfig.end_park_mode}
+                  onChange={(e) =>
+                    onChangePostConfig({
+                      ...postConfig,
+                      end_park_mode: e.target.value as PostConfig['end_park_mode'],
+                    })
+                  }
+                  className="mt-0.5 w-full h-7 px-1.5 rounded border border-[#cfd7e3] bg-white text-[11px]"
+                >
+                  <option value="g28_y0">G91 G28 Y0.（工作台前移）</option>
+                  <option value="g53_x0_y0">G53 G00 X0. Y0.</option>
+                  <option value="none">仅抬 Z 不回 XY</option>
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="text-[10px] text-slate-500">圆弧指令格式</span>
+                <select
+                  value={postConfig.arc_format}
+                  onChange={(e) =>
+                    onChangePostConfig({
+                      ...postConfig,
+                      arc_format: e.target.value as PostConfig['arc_format'],
+                    })
+                  }
+                  className="mt-0.5 w-full h-7 px-1.5 rounded border border-[#cfd7e3] bg-white text-[11px]"
+                >
+                  <option value="ij">I / J 圆心增量（推荐）</option>
+                  <option value="r">R 半径格式</option>
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="text-[10px] text-slate-500">坐标小数与换行符</span>
+                <select
+                  value={`${postConfig.coord_decimals}_${postConfig.line_ending}`}
+                  onChange={(e) => {
+                    const [dec, le] = e.target.value.split('_');
+                    onChangePostConfig({
+                      ...postConfig,
+                      coord_decimals: dec === '4' ? 4 : 3,
+                      line_ending: le === 'crlf' ? 'crlf' : 'lf',
+                    });
+                  }}
+                  className="mt-0.5 w-full h-7 px-1.5 rounded border border-[#cfd7e3] bg-white text-[11px]"
+                >
+                  <option value="3_lf">3 位小数 / LF</option>
+                  <option value="4_lf">4 位小数 / LF</option>
+                  <option value="3_crlf">3 位小数 / CRLF (RS232)</option>
+                  <option value="4_crlf">4 位小数 / CRLF (RS232)</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 text-[11px] pt-0.5">
+              <label className="flex items-center gap-1.5 cursor-pointer text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={postConfig.native_helical_arcs}
+                  onChange={(e) => onChangePostConfig({ ...postConfig, native_helical_arcs: e.target.checked })}
+                />
+                <span>原生三维螺旋插补</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={postConfig.xy_before_g43}
+                  onChange={(e) => onChangePostConfig({ ...postConfig, xy_before_g43: e.target.checked })}
+                />
+                <span>先移 XY 再下 G43</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={postConfig.emit_m01_optional_stop}
+                  onChange={(e) => onChangePostConfig({ ...postConfig, emit_m01_optional_stop: e.target.checked })}
+                />
+                <span>换刀输出 M01 选停</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={postConfig.pre_stage_next_tool}
+                  onChange={(e) => onChangePostConfig({ ...postConfig, pre_stage_next_tool: e.target.checked })}
+                />
+                <span>ATC 预选下把刀 Txx</span>
+              </label>
+            </div>
+          </div>
+        )}
         </div>
       </details>
 
@@ -300,11 +495,14 @@ export const Step5Export: React.FC<Step5ExportProps> = ({
           </span>
           <button
             type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-1 text-[11px] text-slate-600 hover:text-slate-900"
+            onClick={() => {
+              if (onPrintSetupSheet) void onPrintSetupSheet();
+              else window.print();
+            }}
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-[#2563eb] hover:underline"
           >
             <Printer className="w-3 h-3" />
-            打印
+            打印 / PDF 工艺单
           </button>
         </div>
 

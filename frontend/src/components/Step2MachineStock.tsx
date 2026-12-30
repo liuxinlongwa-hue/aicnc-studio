@@ -9,6 +9,7 @@ import type {
   MaterialPreset,
   OriginMode,
   PartModel,
+  SetupPlan,
   SpindleType,
   StockShape,
   ToolChangeMode,
@@ -1308,6 +1309,111 @@ export const Step2MachineStock: React.FC<Step2MachineStockProps> = ({
             </button>
           </div>
         </div>
+
+        {/* 多工序装夹工程（Setup Manager: OP1 / OP2 / OP3） */}
+        <details className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[11px]">
+          <summary className="cursor-pointer select-none font-semibold text-slate-800 flex items-center justify-between">
+            <span>多工序装夹工程（OP1 / OP2 / OP3）</span>
+            <span className="num-mono text-[10px] text-blue-600">
+              {(part.setups ?? []).length > 0 ? `${part.setups!.length} 道装夹` : '默认单序 G54'}
+            </span>
+          </summary>
+          <div className="mt-2 space-y-2">
+            <div className="text-[10px] text-slate-500">
+              为复杂多面件管理多道装夹（如 OP1 顶面 G54、OP2 翻面底面 G55、OP3 侧面 G56），可随零件项目保存并联动零点。
+            </div>
+            {(part.setups ?? []).map((st, idx) => (
+              <div key={st.id} className="rounded border border-slate-200 bg-slate-50/70 p-2 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <input
+                    type="text"
+                    value={st.name}
+                    onChange={(e) => {
+                      const next = (part.setups ?? []).map((item) =>
+                        item.id === st.id ? { ...item, name: e.target.value } : item,
+                      );
+                      onChangePart({ ...part, setups: next });
+                    }}
+                    className="h-6 px-1.5 rounded border border-slate-300 bg-white text-[11px] font-semibold flex-1 min-w-0"
+                  />
+                  <select
+                    value={st.wcs}
+                    onChange={(e) => {
+                      const next = (part.setups ?? []).map((item) =>
+                        item.id === st.id ? { ...item, wcs: e.target.value } : item,
+                      );
+                      onChangePart({ ...part, setups: next });
+                    }}
+                    className="h-6 px-1 rounded border border-slate-300 bg-white num-mono text-[11px]"
+                  >
+                    {['G54', 'G55', 'G56', 'G57', 'G58', 'G59'].map((w) => (
+                      <option key={w} value={w}>{w}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={st.orientation}
+                    onChange={(e) => {
+                      const next = (part.setups ?? []).map((item) =>
+                        item.id === st.id ? { ...item, orientation: e.target.value as SetupPlan['orientation'] } : item,
+                      );
+                      onChangePart({ ...part, setups: next });
+                    }}
+                    className="h-6 px-1 rounded border border-slate-300 bg-white text-[11px]"
+                  >
+                    <option value="top">顶面 OP1</option>
+                    <option value="bottom_flip">翻面 OP2</option>
+                    <option value="side_a">立装侧面 A</option>
+                    <option value="side_b">立装侧面 B</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = (part.setups ?? []).filter((item) => item.id !== st.id);
+                      onChangePart({ ...part, setups: next });
+                    }}
+                    className="p-1 text-slate-400 hover:text-red-600"
+                    title="删除此装夹"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+                <div className="flex items-center justify-between text-[10px] text-slate-500">
+                  <span>第 {idx + 1} 序 · 原点 {st.origin_mode}</span>
+                  <button
+                    type="button"
+                    onClick={() => onChangePart({ ...part, origin_mode: st.origin_mode })}
+                    className="text-blue-600 hover:underline"
+                  >
+                    同步为主视口原点
+                  </button>
+                </div>
+              </div>
+            ))}
+            <button
+              type="button"
+              onClick={() => {
+                const cur = part.setups ?? [];
+                const idx = cur.length + 1;
+                const wcsList = ['G54', 'G55', 'G56', 'G57', 'G58', 'G59'];
+                const newSetup: SetupPlan = {
+                  id: `setup_${Date.now().toString().slice(-5)}_${idx}`,
+                  name: idx === 1 ? 'OP1 顶面加工' : idx === 2 ? 'OP2 翻面底面' : `OP${idx} 装夹`,
+                  wcs: wcsList[(idx - 1) % wcsList.length],
+                  orientation: idx === 2 ? 'bottom_flip' : 'top',
+                  origin_mode: part.origin_mode,
+                  feature_ids: part.features.filter((f) => f.enabled).map((f) => f.id),
+                  fixtures: part.fixtures ?? [],
+                  enabled: true,
+                };
+                onChangePart({ ...part, setups: [...cur, newSetup] });
+              }}
+              className="w-full h-7 rounded border border-dashed border-blue-300 bg-blue-50/50 hover:bg-blue-50 text-blue-700 font-medium flex items-center justify-center gap-1"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              添加一道装夹工序（Setup）
+            </button>
+          </div>
+        </details>
         </div>
       </div>
     </div>

@@ -309,10 +309,16 @@ def _parse_step_with_ocp(filename: str, content: bytes) -> Optional[tuple[PartMo
 
         for idx, (pcx, pcy, pw, ph, pdep) in enumerate(raw_pockets[:8], start=1):
             is_slot = min(pw, ph) <= 10.0 and max(pw, ph) >= min(pw, ph) * 1.8
+            is_open_pocket = (
+                (pcx - pw / 2.0 <= 1.0)
+                or (pcx + pw / 2.0 >= lx - 1.0)
+                or (pcy - ph / 2.0 <= 1.0)
+                or (pcy + ph / 2.0 >= ly - 1.0)
+            )
             features.append(
                 FeatureItem(
                     id=f"f_ocp_p{idx}",
-                    name=f"B-Rep 识别{'槽' if is_slot else '型腔'} P{idx}",
+                    name=f"B-Rep 识别{'开放' if is_open_pocket else ''}{'槽' if is_slot else '型腔'} P{idx}",
                     type="slot" if is_slot else "pocket",
                     x=pcx,
                     y=pcy,
@@ -320,7 +326,9 @@ def _parse_step_with_ocp(filename: str, content: bytes) -> Optional[tuple[PartMo
                     width=ph,
                     depth=pdep,
                     corner_radius=round(min(4.0, min(pw, ph) * 0.25), 1),
+                    open_pocket=is_open_pocket,
                     anti_witness_mark=True,
+                    notes=("开放型腔：边缘敞开可从毛坯外侧进刀" if is_open_pocket else ""),
                 )
             )
 
