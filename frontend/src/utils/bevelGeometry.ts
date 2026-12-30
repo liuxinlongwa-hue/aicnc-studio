@@ -449,6 +449,86 @@ export function buildRectUniformTopShoulderGeometry(
 }
 
 /**
+ * 为矩形/圆角型腔或直槽的顶口生成真实 3D 45° 斜角 (chamfer) 或圆弧倒圆角 (fillet) 金属领圈。
+ * - center = (0, 0, 0)，Y=0 为工件顶面，Y=-skirtH 为槽/腔底部
+ * - 主板挖孔需按 `(length + 2*size) × (width + 2*size)`、圆角 `r + size` 扩大，由此领圈无缝补足孔口斜面与内壁
+ */
+export function buildPocketTopBevelCollarGeometry(params: {
+  length: number;
+  width: number;
+  cornerRadius: number;
+  depth: number;
+  thicknessZ: number;
+  through: boolean;
+  kind: 'chamfer' | 'fillet';
+  size: number;
+}): THREE.BufferGeometry {
+  const { length, width, cornerRadius, depth, thicknessZ: lz, through, kind, size: rawSize } = params;
+  const dep = Math.min(lz, Math.max(0.3, depth));
+  const skirtH = through || dep >= lz - 0.15 ? lz : dep;
+  const hx = length / 2;
+  const hy = width / 2;
+  const s = Math.max(0.2, Math.min(rawSize, hx * 0.42, hy * 0.42, dep * 0.65, 3.5));
+  const cr = Math.max(0, Math.min(cornerRadius, hx - 0.1, hy - 0.1));
+  // 外扩后的外轮廓尺寸：与主板挖孔精确对接
+  const outHx = hx + s;
+  const outHy = hy + s;
+  const outCr = cr > 0.05 ? cr + s : 0;
+  const outRadii: [number, number, number, number] = [outCr, outCr, outCr, outCr];
+
+  const cornerSamples = 12;
+  const ringCount = (cornerSamples + 1) * 4;
+  const bevelSlices = kind === 'fillet' ? 10 : 1;
+
+  // 采样各层轮廓（从顶口外缘 inset=0, y=0 → 斜面/圆弧至内壁 inset=s, y=-s → 内壁底 inset=s, y=-skirtH → 外缘底 inset=0, y=-skirtH）
+  const rings: Array<{ pts: Array<[number, number]>; y: number }> = [];
+  for (let si = 0; si <= bevelSlices; si++) {
+    const t = si / bevelSlices;
+    const phi = t * (Math.PI / 2);
+    const inset = kind === 'fillet' ? s * Math.sin(phi) : s * t;
+    const yThree = kind === 'fillet' ? -s * (1 - Math.cos(phi)) : -s * t;
+    const { pts } = sampleOffsetRectContour(outHx, outHy, outRadii, inset, cornerSamples);
+    rings.push({ pts, y: yThree });
+  }
+  const innerRingPts = rings[rings.length - 1].pts;
+  const outerRingPts = rings[0].pts;
+  rings.push({ pts: innerRingPts, y: -skirtH });
+  rings.push({ pts: outerRingPts, y: -skirtH });
+
+  const positions: number[] = [];
+  const indices: number[] = [];
+
+  for (let ri = 0; ri < rings.length; ri++) {
+    const { pts, y } = rings[ri];
+    for (let k = 0; k < ringCount; k++) {
+      const [u, v] = pts[k];
+      positions.push(u, y, -v);
+    }
+  }
+
+  for (let ri = 0; ri < rings.length - 1; ri++) {
+    for (let k = 0; k < ringCount; k++) {
+      const kNext = (k + 1) % ringCount;
+      const a = ri * ringCount + k;
+      const aNext = ri * ringCount + kNext;
+      const b = (ri + 1) * ringCount + k;
+      const bNext = (ri + 1) * ringCount + kNext;
+      // 绕序使法线指向型腔内侧与上方（底边向下）
+      indices.push(a, aNext, b);
+      indices.push(aNext, bNext, b);
+    }
+  }
+
+  const indexed = new THREE.BufferGeometry();
+  indexed.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  indexed.setIndex(indices);
+  const flatGeo = indexed.toNonIndexed();
+  indexed.dispose();
+  smoothCreaseNormals(flatGeo, kind === 'fillet' ? 42 : 28);
+  return flatGeo;
+}
+
+/**
  * 将「仅选 1~3 条顶面外边（或各边尺寸/类型不同）」的倒圆角/倒斜角，
  * 与 4 条竖直外棱角圆角 `cornerRadii = [rFL, rFR, rBR, rBL]` 统一放样为无缝闭合金属外裙与顶肩过渡环。
  * 彻底消除旧版方块角块 (BoxGeometry) 遮挡竖直圆角及角部接缝问题。

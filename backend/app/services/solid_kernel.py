@@ -501,6 +501,69 @@ def build_solid(part: PartModel):
                                 solid = mk_hc.Shape()
                 except Exception:
                     pass
+
+        # 3d. 型腔/直槽顶口与凸台顶边倒斜角 C / 圆润倒圆角 R（每特征独立 try/except 隔离）
+        for bf in part.features:
+            if not bf.enabled or bf.type not in ("pocket", "slot", "boss"):
+                continue
+            want_c = bf.chamfer if bf.chamfer > 0.15 else 0.0
+            want_r = bf.top_fillet if bf.top_fillet > 0.15 else 0.0
+            if want_c <= 0.15 and want_r <= 0.15:
+                continue
+            try:
+                z_tgt = float(bf.depth) if bf.type == "boss" else 0.0
+                if bf.type == "boss" and bf.boss_shape == "circle":
+                    hx = hy = float(bf.diameter or bf.width or 20.0) / 2.0
+                elif bf.length and bf.width:
+                    hx, hy = float(bf.length) / 2.0, float(bf.width) / 2.0
+                elif bf.polygon_points and len(bf.polygon_points) >= 3:
+                    xs_p = [float(p[0]) for p in bf.polygon_points]
+                    ys_p = [float(p[1]) for p in bf.polygon_points]
+                    hx = (max(xs_p) - min(xs_p)) / 2.0
+                    hy = (max(ys_p) - min(ys_p)) / 2.0
+                else:
+                    continue
+                b_limit = min(want_r or want_c, hx * 0.4, hy * 0.4, float(bf.depth or 2.0) * 0.55, 3.5)
+                if b_limit < 0.15:
+                    continue
+                e_exp = TopExp_Explorer(solid, TopAbs_EDGE)
+                target_edges = []
+                while e_exp.More():
+                    ed = edge_fn(e_exp.Current())
+                    eb = Bnd_Box()
+                    _ocp_add_bbox(ed, eb)
+                    x1, y1, z1, x2, y2, z2 = _ocp_bbox_bounds(eb)
+                    if abs(z1 - z_tgt) < 0.15 and abs(z2 - z_tgt) < 0.15:
+                        ecx = (x1 + x2) / 2.0
+                        ecy = (y1 + y2) / 2.0
+                        if abs(ecx - bf.x) <= hx + 0.6 and abs(ecy - bf.y) <= hy + 0.6:
+                            # 对型腔/槽排除掉零件外框边（防止误倒零件外边）
+                            if bf.type in ("pocket", "slot"):
+                                if (
+                                    x1 < 0.25 or x2 > part.length_x - 0.25
+                                    or y1 < 0.25 or y2 > part.width_y - 0.25
+                                ):
+                                    e_exp.Next()
+                                    continue
+                            target_edges.append(ed)
+                    e_exp.Next()
+                if target_edges:
+                    if want_r > 0.15:
+                        mk_bf = BRepFilletAPI_MakeFillet(solid)
+                        for te in target_edges:
+                            mk_bf.Add(b_limit, te)
+                        mk_bf.Build()
+                        if mk_bf.IsDone():
+                            solid = mk_bf.Shape()
+                    elif want_c > 0.15:
+                        mk_bc = BRepFilletAPI_MakeChamfer(solid)
+                        for te in target_edges:
+                            mk_bc.Add(b_limit, te)
+                        mk_bc.Build()
+                        if mk_bc.IsDone():
+                            solid = mk_bc.Shape()
+            except Exception:
+                pass
         try:
             _BUILD_NOTES[_shape_key(part)] = _notes
         except Exception:

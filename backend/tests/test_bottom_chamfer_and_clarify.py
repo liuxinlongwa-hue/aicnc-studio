@@ -131,6 +131,102 @@ class TestBottomChamferAndClarify(unittest.TestCase):
         self.assertLess(s_both["volume_mm3"], s_top["volume_mm3"])
         self.assertGreater(s_both["faces"], s_top["faces"])
 
+    def test_dsl_explicit_shallow_depth_overrides_through_flag(self) -> None:
+        part = _make_five_hole_plate(through=True, depth=20.0)
+        part.features = []
+        p_out, _, errs, _ = apply_ai_dsl_ops(
+            part,
+            [{"op": "add_hole_pattern", "pattern": "single", "diameter": 10, "depth": 5, "through": True}],
+        )
+        self.assertEqual(errs, [])
+        self.assertEqual(len(p_out.features), 1)
+        self.assertEqual(p_out.features[0].depth, 5.0)
+        self.assertFalse(p_out.features[0].through)
+
+    def test_blind_hole_depth_self_check_and_thin_disc_clarify(self) -> None:
+        thin_disc = PartModel(
+            id="disc_5",
+            name="薄圆盘",
+            part_shape="circular",
+            length_x=100.0,
+            width_y=100.0,
+            thickness_z=5.0,
+            features=[],
+        )
+        c = _detect_prompt_ambiguity("在这个圆盘上钻孔，5毫米深的", thin_disc)
+        self.assertIsNotNone(c)
+        assert c is not None
+        self.assertIn("打穿", c.question)
+
+        thick_disc = PartModel(
+            id="disc_20",
+            name="厚圆盘",
+            part_shape="circular",
+            length_x=100.0,
+            width_y=100.0,
+            thickness_z=20.0,
+            features=[
+                FeatureItem(
+                    id="h1",
+                    name="圆孔",
+                    type="hole",
+                    x=50.0,
+                    y=50.0,
+                    diameter=10.0,
+                    depth=20.0,
+                    through=True,
+                )
+            ],
+        )
+        issues = self_check_part_against_prompt(thick_disc, "在圆盘中心钻一个Ø10的孔，5毫米深的")
+        self.assertTrue(any("5" in i and "盲孔" in i for i in issues))
+
+    def test_solid_kernel_builds_pocket_and_boss_chamfer(self) -> None:
+        if not HAS_OCP:
+            self.skipTest("OpenCASCADE (OCP) 不可用")
+        base_pk = PartModel(
+            id="pk_base",
+            name="型腔测试",
+            length_x=100.0,
+            width_y=80.0,
+            thickness_z=20.0,
+            features=[
+                FeatureItem(
+                    id="pk1", name="中心型腔", type="pocket",
+                    x=50.0, y=40.0, length=36.0, width=24.0, depth=8.0, corner_radius=4.0,
+                )
+            ],
+        )
+        ch_pk = base_pk.model_copy(deep=True)
+        ch_pk.features[0].chamfer = 1.0
+        s_base = solid_stats(base_pk)
+        s_ch = solid_stats(ch_pk)
+        self.assertTrue(s_base.get("valid"))
+        self.assertTrue(s_ch.get("valid"))
+        self.assertLess(s_ch["volume_mm3"], s_base["volume_mm3"])
+        self.assertGreater(s_ch["faces"], s_base["faces"])
+
+        base_boss = PartModel(
+            id="boss_base",
+            name="凸台测试",
+            length_x=100.0,
+            width_y=80.0,
+            thickness_z=16.0,
+            features=[
+                FeatureItem(
+                    id="b1", name="圆形凸台", type="boss", boss_shape="circle",
+                    x=50.0, y=40.0, diameter=28.0, depth=8.0,
+                )
+            ],
+        )
+        ch_boss = base_boss.model_copy(deep=True)
+        ch_boss.features[0].chamfer = 1.0
+        sb_base = solid_stats(base_boss)
+        sb_ch = solid_stats(ch_boss)
+        self.assertTrue(sb_base.get("valid"))
+        self.assertTrue(sb_ch.get("valid"))
+        self.assertLess(sb_ch["volume_mm3"], sb_base["volume_mm3"])
+
 
 if __name__ == "__main__":
     unittest.main()

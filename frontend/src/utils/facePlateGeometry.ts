@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { FeatureItem, PartModel } from '../types/cnc';
-import { createPolygonPathCW } from './viewportGeometry';
+import { createPartOuterShape, createPolygonPathCW } from './viewportGeometry';
 
 /**
  * 顶面/底面「拾取板」几何：把孔、槽、型腔从大板上挖掉（ShapeGeometry holes）。
@@ -201,12 +201,23 @@ export function buildFacePlateShape(
   sh: number,
   throughOnly = false,
 ): FacePlateShapeBuild {
-  const shape = new THREE.Shape();
-  shape.moveTo(-sw / 2, -sh / 2);
-  shape.lineTo(sw / 2, -sh / 2);
-  shape.lineTo(sw / 2, sh / 2);
-  shape.lineTo(-sw / 2, sh / 2);
-  shape.closePath();
+  const shapeKind = part.part_shape ?? 'rectangular';
+  let shape: THREE.Shape;
+  if (shapeKind === 'circular') {
+    shape = new THREE.Shape();
+    const rad = Math.min(sw, sh) / 2;
+    shape.absarc(0, 0, rad, 0, Math.PI * 2, false);
+  } else if (shapeKind === 'l_shaped' || shapeKind === 'clamp_profile' || shapeKind === 'freeform') {
+    const extraOff = Math.min(0, (sw - part.length_x) / 2);
+    shape = createPartOuterShape(part, 0, extraOff);
+  } else {
+    shape = new THREE.Shape();
+    shape.moveTo(-sw / 2, -sh / 2);
+    shape.lineTo(sw / 2, -sh / 2);
+    shape.lineTo(sw / 2, sh / 2);
+    shape.lineTo(-sw / 2, sh / 2);
+    shape.closePath();
+  }
 
   const lx = part.length_x;
   const ly = part.width_y;
@@ -264,7 +275,7 @@ export function makeFacePlateGeometry(
   throughOnly = false,
 ): THREE.BufferGeometry {
   const { shape } = buildFacePlateShape(part, sw, sh, throughOnly);
-  return new THREE.ShapeGeometry(shape, 24);
+  return new THREE.ShapeGeometry(shape, part.part_shape === 'circular' || part.part_shape === 'clamp_profile' ? 48 : 24);
 }
 
 /**

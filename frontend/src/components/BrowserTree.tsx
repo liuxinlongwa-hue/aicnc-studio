@@ -140,13 +140,25 @@ export const BrowserTree: React.FC<BrowserTreeProps> = React.memo(({
 
   const renderFeatureRow = (f: FeatureItem) => {
     const active = selectedFeatureIds.includes(f.id);
+    const holeBevelTag =
+      f.type === 'hole'
+        ? (f.chamfer ?? 0) > 0.15 && (f.bottom_chamfer ?? 0) > 0.15
+          ? ` 正反C${f.chamfer}`
+          : (f.top_fillet ?? 0) > 0.15 && (f.bottom_fillet ?? 0) > 0.15
+            ? ` 正反R${f.top_fillet}`
+            : (f.chamfer ?? 0) > 0.15
+              ? ` C${f.chamfer}`
+              : (f.top_fillet ?? 0) > 0.15
+                ? ` R${f.top_fillet}`
+                : ''
+        : '';
     const meta =
       f.type === 'hole'
-        ? `Ø${f.diameter}×${f.depth}`
+        ? `Ø${f.diameter}×${f.depth}${holeBevelTag}`
         : f.type === 'pocket' || f.type === 'slot'
-          ? `R${f.corner_radius} D${f.depth}`
+          ? `R${f.corner_radius} D${f.depth}${(f.chamfer ?? 0) > 0.15 ? ` C${f.chamfer}` : (f.top_fillet ?? 0) > 0.15 ? ` R${f.top_fillet}` : ''}`
           : f.type === 'boss'
-            ? `凸台 H${f.depth}`
+            ? `凸台 H${f.depth}${(f.chamfer ?? 0) > 0.15 ? ` C${f.chamfer}` : (f.top_fillet ?? 0) > 0.15 ? ` R${f.top_fillet}` : ''}`
             : f.type === 'chamfer_edge'
               ? `倒角 C${f.chamfer || f.depth}`
               : f.type === 'engrave_text'

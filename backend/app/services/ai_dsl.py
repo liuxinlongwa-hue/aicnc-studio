@@ -171,8 +171,9 @@ def apply_ai_dsl_ops(
         op = str(raw.get("op") or "").strip().lower()
         try:
             if op == "create_plate":
-                lx = float(raw.get("length_x", part.length_x))
-                ly = float(raw.get("width_y", part.width_y))
+                _dia_raw = raw.get("diameter")
+                lx = float(raw.get("length_x", _dia_raw if _dia_raw is not None else part.length_x))
+                ly = float(raw.get("width_y", _dia_raw if _dia_raw is not None else part.width_y))
                 lz = float(raw.get("thickness_z", part.thickness_z))
                 if lx < 5 or ly < 5 or lz < 0.5:
                     errors.append(f"op[{i}] create_plate: 尺寸过小 ({lx}×{ly}×{lz})")
@@ -180,13 +181,16 @@ def apply_ai_dsl_ops(
                 part.length_x = lx
                 part.width_y = ly
                 part.thickness_z = lz
+                if raw.get("part_shape"):
+                    part.part_shape = str(raw["part_shape"])
+                if part.part_shape == "circular":
+                    part.stock_shape = "cylindrical"
+                    part.stock_diameter = max(lx, ly) + 4.0
                 part.stock_x = max(lx + 4.0, float(raw.get("stock_x", lx + 4.0)))
                 part.stock_y = max(ly + 4.0, float(raw.get("stock_y", ly + 4.0)))
                 part.stock_z = max(lz, float(raw.get("stock_z", lz + float(part.stock_top_allowance or 0.0))))
                 if raw.get("material_id"):
                     part.material_id = str(raw["material_id"])
-                if raw.get("part_shape"):
-                    part.part_shape = str(raw["part_shape"])
                 if raw.get("name"):
                     part.name = str(raw["name"])
                 if raw.get("clear_existing"):
@@ -201,8 +205,15 @@ def apply_ai_dsl_ops(
                 if diam <= 0.2:
                     errors.append(f"op[{i}] add_hole_pattern: 孔径非法 {diam}")
                     continue
-                through = bool(raw.get("through", False))
-                dep = float(raw.get("depth", part.thickness_z if through else min(10.0, part.thickness_z * 0.5)))
+                has_explicit_dep = raw.get("depth") is not None
+                raw_through = bool(raw.get("through", False))
+                if has_explicit_dep:
+                    dep = max(0.2, float(raw["depth"]))
+                    # 明确给了孔深且小于板厚时，绝不允许被模板/误填的 through=true 强行打穿到底面
+                    through = raw_through and (dep >= part.thickness_z - 0.5)
+                else:
+                    through = raw_through
+                    dep = part.thickness_z if through else min(10.0, part.thickness_z * 0.5)
                 cx = float(raw.get("cx", raw.get("x", part.length_x / 2.0)))
                 cy = float(raw.get("cy", raw.get("y", part.width_y / 2.0)))
                 pattern = str(raw.get("pattern") or "single").lower()

@@ -200,17 +200,27 @@ export function applyPatchesToPart(basePart: PartModel, patches: FeaturePatch[])
             }
           }
         }
-        // 修改盲孔深度小于板厚时自动关闭 through，防止“盲孔深度 + 通孔标记”脏状态
+        // 修改盲孔深度小于板厚时自动关闭 through，并清零残留的底面倒角，防止“盲孔 + 反面倒角”脏状态
         if (patch.field === 'depth' && feat.type === 'hole') {
           const newDepth = Number(patch.new_value);
           if (Number.isFinite(newDepth) && newDepth < nextPart.thickness_z - 0.05) {
             updated.through = false;
+            updated.bottom_chamfer = 0;
+            updated.bottom_fillet = 0;
           }
+        }
+        if (patch.field === 'through' && feat.type === 'hole' && !patch.new_value) {
+          updated.bottom_chamfer = 0;
+          updated.bottom_fillet = 0;
         }
         if (patch.field === 'top_fillet' && Number(patch.new_value) > 0) {
           updated.chamfer = 0;
         } else if (patch.field === 'chamfer' && Number(patch.new_value) > 0) {
           updated.top_fillet = 0;
+        } else if (patch.field === 'bottom_fillet' && Number(patch.new_value) > 0) {
+          updated.bottom_chamfer = 0;
+        } else if (patch.field === 'bottom_chamfer' && Number(patch.new_value) > 0) {
+          updated.bottom_fillet = 0;
         }
         return updated;
       });

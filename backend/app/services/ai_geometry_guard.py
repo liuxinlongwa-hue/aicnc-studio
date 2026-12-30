@@ -466,6 +466,36 @@ def _detect_prompt_ambiguity(
             ],
         )
 
+    # 歧义 3.5：用户明确给出盲孔深度（如“5毫米深”且没说通孔/打穿），但当前零件厚度 ≤ 该深度（会直接打穿到反面）
+    _m_blind_dep = (
+        re.search(r"(?:深|深度|挖深|钻深|扎深)\s*(\d+(?:\.\d+)?)\s*(?:mm|毫米)?", p)
+        or re.search(r"(\d+(?:\.\d+)?)\s*(?:mm|毫米)?\s*(?:的)?(?:深|深度)", p)
+    )
+    if (
+        current_part is not None
+        and _m_blind_dep
+        and ("孔" in p)
+        and not re.search(r"通孔|贯通|打穿|穿孔|穿透|倒角|倒圆", p)
+    ):
+        req_dep = float(_m_blind_dep.group(1))
+        if req_dep >= current_part.thickness_z - 0.5 and not re.search(r"(?:厚|厚度)\s*\d", p):
+            rec_z = round(max(12.0, req_dep + 8.0), 1)
+            return ClarificationPrompt(
+                question=f"当前零件厚度只有 {current_part.thickness_z:g} mm，钻 {req_dep:g} mm 深会直接打穿到反面！你希望怎么处理？",
+                options=[
+                    ClarificationOption(
+                        label=f"加厚零件至 {rec_z:g} mm，做成 {req_dep:g} mm 盲孔（推荐）",
+                        description=f"保留 {rec_z - req_dep:g} mm 底部壁厚，确保反面完全封死不打穿",
+                        resolved_prompt=f"{p}（明确按：把零件厚度加厚到 {rec_z:g}mm，只从正面钻 {req_dep:g}mm 深盲孔，不打穿）",
+                    ),
+                    ClarificationOption(
+                        label="直接按当前厚度打穿（通孔）",
+                        description=f"保持 {current_part.thickness_z:g} mm 厚度不变，将孔直接打穿成通孔",
+                        resolved_prompt=f"{p}（明确按：直接打穿成通孔）",
+                    ),
+                ],
+            )
+
     return None
 
 
@@ -900,6 +930,22 @@ def self_check_part_against_prompt(part: PartModel, prompt: str) -> list[str]:
             )
             if not _has_any_h:
                 issues.append("要求给孔倒角，但所有孔的倒角参数仍为 0")
+
+    # 8) 盲孔深度与防误打穿核对：用户明确说了「X 毫米深」且未提「通孔/打穿」时，绝不能出现全是通孔或深度不符
+    _m_dep_sc = (
+        re.search(r"(?:深|深度|挖深|钻深|扎深)\s*(\d+(?:\.\d+)?)\s*(?:mm|毫米)?", txt)
+        or re.search(r"(\d+(?:\.\d+)?)\s*(?:mm|毫米)?\s*(?:的)?(?:深|深度)", txt)
+    )
+    if (
+        _m_dep_sc
+        and "孔" in txt
+        and holes
+        and not re.search(r"通孔|贯通|打穿|穿孔|穿透|直接打穿", txt)
+    ):
+        want_dep = float(_m_dep_sc.group(1))
+        if want_dep > 0.2 and want_dep < part.thickness_z - 0.5:
+            if not any((not h.through) and abs(h.depth - want_dep) <= 0.5 for h in holes):
+                issues.append(f"要求 {want_dep:g}mm 深盲孔，但实际孔深/通孔标记不符")
 
     return issues
 

@@ -264,6 +264,41 @@ describe('顶面高亮 z-fight 白线回归（polygonOffset）', () => {
     mat.dispose();
   });
 
+  it('圆形工件的顶/底面拾取板生成圆形外轮廓（不出现矩形四角）', () => {
+    const disc = {
+      ...MESSY20_PART,
+      part_shape: 'circular' as const,
+      length_x: 100,
+      width_y: 100,
+      thickness_z: 20,
+      features: [],
+    };
+    const geo = makeFacePlateGeometry(disc, 100, 100);
+    const pos = geo.getAttribute('position');
+    let maxR = 0;
+    for (let i = 0; i < pos.count; i++) {
+      maxR = Math.max(maxR, Math.hypot(pos.getX(i), pos.getY(i)));
+    }
+    // 半径严格 <= 50（若误用矩形则四角半径约为 70.71）
+    expect(maxR).toBeLessThanOrEqual(50.01);
+    expect(maxR).toBeGreaterThan(49.5);
+  });
+
+  it('L 形工件的顶/底面拾取板贴合 L 轮廓（右上缺口处无三角面）', () => {
+    const lpart = {
+      ...MESSY20_PART,
+      part_shape: 'l_shaped' as const,
+      length_x: 100,
+      width_y: 100,
+      thickness_z: 20,
+      features: [],
+    };
+    const geo = makeFacePlateGeometry(lpart, 100, 100);
+    const area = triangleAreaSum(geo);
+    // 100×100 去掉右上 45×45 缺口，真实面积 = 10000 - 2025 = 7975
+    expect(Math.abs(area - 7975)).toBeLessThan(10);
+  });
+
   it('hover/selected 切换颜色与透明度后 polygonOffset 仍在（白线不会回来）', () => {
     const mat = makeFacePlateHighlightMaterial({ color: '#93c5fd', opacity: 0.01 });
     mat.color.set('#f59e0b'); // 悬停染琥珀色

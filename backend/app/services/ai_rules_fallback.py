@@ -288,6 +288,35 @@ def _rule_based_review_and_modify(
 
             # 2) 若选中的是零件外表面（未绑定局部特征），直接修改零件外形尺寸或飞面余量
             if not linked_face_feats:
+                is_outer_cyl = any(g.id == "face_outer_cyl" for g in sel_faces) or (
+                    part.part_shape == "circular" and any(g.id in ("face_top", "face_bottom") for g in sel_faces)
+                )
+                if is_outer_cyl and dia_m and not any(k in prompt for k in ("加", "掏", "打", "钻", "孔")):
+                    ndia = max(12.0, float(dia_m.group(1)))
+                    patches.append(
+                        FeaturePatch(
+                            target_scope="part",
+                            feature_id="__part__",
+                            feature_name="圆形外轮廓",
+                            field="length_x",
+                            field_label="圆盘外径 Ø (X)",
+                            old_value=part.length_x,
+                            new_value=ndia,
+                            reason=f"同步调整圆形工件外径为 Ø{ndia:g}mm。",
+                        )
+                    )
+                    patches.append(
+                        FeaturePatch(
+                            target_scope="part",
+                            feature_id="__part__",
+                            feature_name="圆形外轮廓",
+                            field="width_y",
+                            field_label="圆盘外径 Ø (Y)",
+                            old_value=part.width_y,
+                            new_value=ndia,
+                            reason=f"同步调整圆形工件外径为 Ø{ndia:g}mm。",
+                        )
+                    )
                 if thick_m:
                     nv = max(3.0, float(thick_m.group(1)))
                     patches.append(

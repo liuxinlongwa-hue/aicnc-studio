@@ -57,6 +57,7 @@ import {
   appendSelectiveEdgeBevelMeshes,
   buildCircularTopShoulderGeometry,
   buildHoleTopEdgeCollarGeometry,
+  buildPocketTopBevelCollarGeometry,
   buildRectUniformTopShoulderGeometry,
   resolvePartTopEdgeTreatments,
   smoothCreaseNormals,
@@ -1668,38 +1669,56 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         ? resolvePartTopEdgeTreatments(part)
         : null;
 
-      let baseShape: THREE.Shape;
       let coreOffsetX = 0;
       let coreOffsetY = 0;
-      if (topTreatments?.anyActive && topTreatments.isUniform) {
-        baseShape = createPartOuterShape(part, outerR, -topTreatments.uniformSpec.size);
-      } else if (topTreatments?.anyActive && isRectPart) {
+      if (topTreatments?.anyActive && isRectPart && !topTreatments.isUniform) {
         const sL = topTreatments.left.size;
         const sR = topTreatments.right.size;
         const sF = topTreatments.front.size;
         const sB = topTreatments.back.size;
-        const coreW = Math.max(4, lx - sL - sR);
-        const coreH = Math.max(4, ly - sF - sB);
         coreOffsetX = (sL - sR) / 2;
         coreOffsetY = (sF - sB) / 2;
-        const [rFL, rFR, rBR, rBL] = getEffectiveCornerFillets(part, outerR);
-        const coreShape = createRoundedRectShape(coreW, coreH, [
-          Math.max(0, rFL - Math.max(sL, sF)),
-          Math.max(0, rFR - Math.max(sR, sF)),
-          Math.max(0, rBR - Math.max(sR, sB)),
-          Math.max(0, rBL - Math.max(sL, sB)),
-        ]);
-        if (Math.abs(coreOffsetX) > 1e-4 || Math.abs(coreOffsetY) > 1e-4) {
-          const pts = coreShape
-            .getPoints(36)
-            .map((p: THREE.Vector2) => new THREE.Vector2(p.x + coreOffsetX, p.y + coreOffsetY));
-          baseShape = new THREE.Shape(pts);
-        } else {
-          baseShape = coreShape;
-        }
-      } else {
-        baseShape = createPartOuterShape(part, outerR);
       }
+
+      const makeCoreBaseShape = (): THREE.Shape => {
+        if (topTreatments?.anyActive && topTreatments.isUniform) {
+          return createPartOuterShape(part, outerR, -topTreatments.uniformSpec.size);
+        }
+        if (topTreatments?.anyActive && isRectPart) {
+          const sL = topTreatments.left.size;
+          const sR = topTreatments.right.size;
+          const sF = topTreatments.front.size;
+          const sB = topTreatments.back.size;
+          const coreW = Math.max(4, lx - sL - sR);
+          const coreH = Math.max(4, ly - sF - sB);
+          const [rFL, rFR, rBR, rBL] = getEffectiveCornerFillets(part, outerR);
+          const coreShape = createRoundedRectShape(coreW, coreH, [
+            Math.max(0, rFL - Math.max(sL, sF)),
+            Math.max(0, rFR - Math.max(sR, sF)),
+            Math.max(0, rBR - Math.max(sR, sB)),
+            Math.max(0, rBL - Math.max(sL, sB)),
+          ]);
+          if (Math.abs(coreOffsetX) > 1e-4 || Math.abs(coreOffsetY) > 1e-4) {
+            const pts = coreShape
+              .getPoints(36)
+              .map((p: THREE.Vector2) => new THREE.Vector2(p.x + coreOffsetX, p.y + coreOffsetY));
+            return new THREE.Shape(pts);
+          }
+          return coreShape;
+        }
+        return createPartOuterShape(part, outerR);
+      };
+
+      if (topTreatments?.anyActive && isRectPart && !topTreatments.isUniform) {
+        const sL = topTreatments.left.size;
+        const sR = topTreatments.right.size;
+        const sF = topTreatments.front.size;
+        const sB = topTreatments.back.size;
+        coreOffsetX = (sL - sR) / 2;
+        coreOffsetY = (sF - sB) / 2;
+      }
+      const baseShape: THREE.Shape = makeCoreBaseShape();
+      const throughOnlyHoles: THREE.Path[] = [];
 
       const partRad = Math.min(lx, ly) / 2;
       type HoleBevelSpec = {
@@ -1752,7 +1771,13 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
               depthWrite: shadingMode !== 'xray',
             });
 
-      const carvedPockets: Array<{ f: FeatureItem; hw: number; hh: number; nestedHoles: FeatureItem[] }> = [];
+      const carvedPockets: Array<{
+        f: FeatureItem;
+        hw: number;
+        hh: number;
+        nestedHoles: FeatureItem[];
+        bevel?: { kind: 'chamfer' | 'fillet'; size: number } | null;
+      }> = [];
       const carvedTopHoles: FeatureItem[] = [];
       const carvedFootprints: Array<{ x: number; y: number; rx: number; ry: number; isCircle?: boolean }> = [];
 
@@ -1797,15 +1822,41 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             Math.max(minSafeX, Math.min(maxSafeX, px)),
             Math.max(minSafeY, Math.min(maxSafeY, py)),
           ]);
-          baseShape.holes.push(createPolygonPathCW(clampedPts, lx / 2, ly / 2));
+          const pPath = createPolygonPathCW(clampedPts, lx / 2, ly / 2);
+          baseShape.holes.push(pPath);
+          const pDep = Math.min(lz, Math.max(0.2, f.depth));
+          if (f.through || pDep >= lz - 0.15) {
+            throughOnlyHoles.push(pPath);
+          }
           carvedPockets.push({ f: { ...f, polygon_points: clampedPts }, hw, hh, nestedHoles: [] });
           carvedFootprints.push({ x: f.x, y: f.y, rx: hw, ry: hh });
           continue;
         }
         if (!insidePartBounds(f.x, f.y, hw, hh) || overlapsFootprint(f.x, f.y, hw, hh)) continue;
-        baseShape.holes.push(createRoundedRectPathCW(f.x - lx / 2, f.y - ly / 2, f.length, f.width, f.corner_radius));
-        carvedPockets.push({ f, hw, hh, nestedHoles: [] });
-        carvedFootprints.push({ x: f.x, y: f.y, rx: hw, ry: hh });
+        const rDep = Math.min(lz, Math.max(0.2, f.depth));
+        const rawPkFil = (f.top_fillet ?? 0) > 0.15 ? f.top_fillet! : 0;
+        const rawPkCh = rawPkFil > 0 ? 0 : (f.chamfer ?? 0) > 0.15 ? f.chamfer! : 0;
+        let pkBevel: { kind: 'chamfer' | 'fillet'; size: number } | null = null;
+        if (rawPkFil > 0 || rawPkCh > 0) {
+          const sCand = Math.min(rawPkFil || rawPkCh, hw * 0.4, hh * 0.4, rDep * 0.65, 3.5);
+          if (
+            sCand >= 0.2 &&
+            insidePartBounds(f.x, f.y, hw + sCand, hh + sCand) &&
+            !overlapsFootprint(f.x, f.y, hw + sCand, hh + sCand)
+          ) {
+            pkBevel = { kind: rawPkFil > 0 ? 'fillet' : 'chamfer', size: Number(sCand.toFixed(2)) };
+          }
+        }
+        const cutW = f.length + (pkBevel ? pkBevel.size * 2 : 0);
+        const cutH = f.width + (pkBevel ? pkBevel.size * 2 : 0);
+        const cutR = f.corner_radius > 0.05 ? f.corner_radius + (pkBevel ? pkBevel.size : 0) : 0;
+        const rPath = createRoundedRectPathCW(f.x - lx / 2, f.y - ly / 2, cutW, cutH, cutR);
+        baseShape.holes.push(rPath);
+        if (f.through || rDep >= lz - 0.15) {
+          throughOnlyHoles.push(rPath);
+        }
+        carvedPockets.push({ f, hw, hh, nestedHoles: [], bevel: pkBevel });
+        carvedFootprints.push({ x: f.x, y: f.y, rx: cutW / 2, ry: cutH / 2 });
       }
 
       // 2. 预先计算所有顶面圆孔的安全对称孔口倒角尺寸（防止相邻近孔的沉孔领圈互相碰撞，导致 Three.js 丢弃其中一个孔不掏透！）
@@ -1877,27 +1928,92 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         const holePath = new THREE.Path();
         holePath.absarc(f.x - lx / 2, f.y - ly / 2, effCutR, 0, Math.PI * 2, true);
         baseShape.holes.push(holePath);
+        const hDep = Math.min(lz, Math.max(0.2, f.depth));
+        if (f.through || hDep >= lz - 0.15) {
+          throughOnlyHoles.push(holePath);
+        }
         carvedTopHoles.push(f);
         carvedFootprints.push({ x: f.x, y: f.y, rx: effCutR, ry: effCutR, isCircle: true });
       }
 
+      for (const pk of carvedPockets) {
+        const pkDep = Math.min(lz, Math.max(0.2, pk.f.depth));
+        if (pk.f.through || pkDep >= lz - 0.15) continue;
+        for (const nh of pk.nestedHoles) {
+          if (!nh.diameter) continue;
+          const nhDep = Math.min(lz, Math.max(pkDep, nh.depth));
+          if (nh.through || nhDep >= lz - 0.15) {
+            const nhThruPath = new THREE.Path();
+            nhThruPath.absarc(nh.x - lx / 2, nh.y - ly / 2, nh.diameter / 2, 0, Math.PI * 2, true);
+            throughOnlyHoles.push(nhThruPath);
+          }
+        }
+      }
+
+      let maxBlindDep = 0;
+      for (const h of carvedTopHoles) {
+        const dep = Math.min(lz, Math.max(0.2, h.depth));
+        if (!h.through && dep < lz - 0.15) maxBlindDep = Math.max(maxBlindDep, dep);
+      }
+      for (const pk of carvedPockets) {
+        const dep = Math.min(lz, Math.max(0.2, pk.f.depth));
+        if (!pk.f.through && dep < lz - 0.15) {
+          maxBlindDep = Math.max(maxBlindDep, dep);
+          for (const nh of pk.nestedHoles) {
+            const nhDep = Math.min(lz, Math.max(dep, nh.depth));
+            if (!nh.through && nhDep < lz - 0.15) maxBlindDep = Math.max(maxBlindDep, nhDep);
+          }
+        }
+      }
+
+      const _hasBooleanGeo = part.features.some((f) => f.enabled && (f.sketch_plane_is_side || f.sketch_clipped));
+      const useBlindCapSplit =
+        !useDexelStock &&
+        part.has_body !== false &&
+        shadingMode === 'solid' &&
+        !_hasBooleanGeo &&
+        maxBlindDep > 0.1 &&
+        maxBlindDep < lz - 0.25;
+      const splitZ = useBlindCapSplit ? Math.min(lz - 0.15, maxBlindDep + 0.1) : lz;
+
       let extrudeGeo: THREE.BufferGeometry = new THREE.ExtrudeGeometry(baseShape, {
-        depth: lz,
+        depth: splitZ,
         bevelEnabled: false,
         curveSegments: 64,
       });
       extrudeGeo.rotateX(-Math.PI / 2);
       smoothCreaseNormals(extrudeGeo, 42);
-      if (!useDexelStock) {
+      if (!useDexelStock && !useBlindCapSplit) {
         extrudeGeo = applySideBooleansToBody(extrudeGeo, part, lx, ly, lz, ox, oy);
+      }
+
+      let lowerCapGeo: THREE.BufferGeometry | null = null;
+      if (useBlindCapSplit) {
+        const lowerShape = makeCoreBaseShape();
+        lowerShape.holes.push(...throughOnlyHoles);
+        lowerCapGeo = new THREE.ExtrudeGeometry(lowerShape, {
+          depth: lz - splitZ,
+          bevelEnabled: false,
+          curveSegments: 64,
+        });
+        lowerCapGeo.rotateX(-Math.PI / 2);
+        smoothCreaseNormals(lowerCapGeo, 42);
       }
 
       if (!useDexelStock && part.has_body !== false) {
         const bodyMesh = new THREE.Mesh(extrudeGeo, bodyMat);
-        bodyMesh.position.set(bx, -lz, bz);
+        bodyMesh.position.set(bx, -splitZ, bz);
         bodyMesh.castShadow = shadingMode === 'solid';
         bodyMesh.receiveShadow = false;
         group.add(bodyMesh);
+
+        if (lowerCapGeo) {
+          const lowerMesh = new THREE.Mesh(lowerCapGeo, bodyMat);
+          lowerMesh.position.set(bx, -lz, bz);
+          lowerMesh.castShadow = shadingMode === 'solid';
+          lowerMesh.receiveShadow = false;
+          group.add(lowerMesh);
+        }
 
         // 2b. 若有真实顶边倒圆角 (R) 或 45° 倒斜角 (C)，构建下裙与圆润弧面 / 斜面实体
         if (topTreatments?.anyActive) {
@@ -1990,20 +2106,52 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           group.add(collarMesh);
         }
 
-        // 3. 为每个盲孔（depth < thickness_z）构建真实底部实心封底柱（顶面落在 -depth，底面封平 -lz）
+        // 2d. 为带顶口 R/C 倒角的矩形/圆角型腔与直槽生成真实 3D 斜面/圆弧领圈
+        for (const pk of carvedPockets) {
+          if (!pk.bevel || !pk.f.length || !pk.f.width) continue;
+          const [px, , pz] = toThree(pk.f.x, pk.f.y, 0);
+          const pkCollarGeo = buildPocketTopBevelCollarGeometry({
+            length: pk.f.length,
+            width: pk.f.width,
+            cornerRadius: pk.f.corner_radius,
+            depth: pk.f.depth,
+            thicknessZ: lz,
+            through: Boolean(pk.f.through),
+            kind: pk.bevel.kind,
+            size: pk.bevel.size,
+          });
+          const pkCollarMesh = new THREE.Mesh(pkCollarGeo, bodyMat);
+          pkCollarMesh.position.set(px, 0, pz);
+          pkCollarMesh.castShadow = shadingMode === 'solid';
+          pkCollarMesh.receiveShadow = true;
+          group.add(pkCollarMesh);
+        }
+
+        // 3. 为每个盲孔（depth < thickness_z）构建真实底部实心封底柱（顶面落在 -depth，底面封平 -splitZ，彻底不透到底面 -lz）
+        const plugBaseZ = useBlindCapSplit ? splitZ : lz;
+        const blindPlugMat = useBlindCapSplit ? cavityFloorMat : bodyMat;
         for (const h of carvedTopHoles) {
           const dep = Math.min(lz, Math.max(0.2, h.depth));
           if (h.through || dep >= lz - 0.15) continue;
           const r = (h.diameter ?? 8) / 2;
           const hb = effectiveHoleBevels.get(h.id) ?? null;
-          const plugR = r + (hb?.maxSize ?? 0) + 0.04;
-          const plugH = lz - dep;
+          const plugR = r + (hb?.maxSize ?? 0) + (useBlindCapSplit ? 0.04 : 0.0);
+          const plugH = Math.max(0.05, plugBaseZ - dep);
           const [hx, , hz] = toThree(h.x, h.y, 0);
           const plugGeo = new THREE.CylinderGeometry(plugR, plugR, plugH, 36);
-          const plugMesh = new THREE.Mesh(plugGeo, cavityFloorMat);
-          plugMesh.position.set(hx, -lz + plugH / 2, hz);
+          const plugMesh = new THREE.Mesh(plugGeo, blindPlugMat);
+          plugMesh.position.set(hx, -plugBaseZ + plugH / 2, hz);
           plugMesh.receiveShadow = true;
           group.add(plugMesh);
+
+          if (!useBlindCapSplit && shadingMode === 'solid') {
+            // CSG 回退路径：仅在孔底 -dep 放一片极薄的孔底材质圆盘，避免底面 -lz 出现异色印记
+            const capGeo = new THREE.CircleGeometry(r, 36);
+            capGeo.rotateX(-Math.PI / 2);
+            const capMesh = new THREE.Mesh(capGeo, cavityFloorMat);
+            capMesh.position.set(hx, -dep + 0.02, hz);
+            group.add(capMesh);
+          }
 
           // 盲孔孔底圆边线（强化肉眼 10mm 掏空深度感）
           const floorRingPts: THREE.Vector3[] = [];
@@ -2019,11 +2167,11 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           );
         }
 
-        // 4. 为每个盲型腔/盲槽构建真实凹陷底板（并自动从底板掏空内部嵌套孔，如中心 Ø16 通孔）
+        // 4. 为每个盲型腔/盲槽构建真实凹陷底板（并自动从底板掏空内部嵌套孔，且不穿透到底面 -lz）
         for (const pk of carvedPockets) {
           const dep = Math.min(lz, Math.max(0.2, pk.f.depth));
           if (pk.f.through || dep >= lz - 0.15) continue;
-          const plugH = lz - dep;
+          const plugH = Math.max(0.05, plugBaseZ - dep);
           const plugShape =
             pk.f.polygon_points && pk.f.polygon_points.length >= 3
               ? createPolygonShapeCCW(pk.f.polygon_points, pk.f.x, pk.f.y)
@@ -2042,13 +2190,28 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           plugGeo.rotateX(-Math.PI / 2);
           smoothCreaseNormals(plugGeo, 42);
           const [px, , pz] = toThree(pk.f.x, pk.f.y, 0);
-          const plugMesh = new THREE.Mesh(plugGeo, cavityFloorMat);
-          plugMesh.position.set(px, -lz, pz);
+          const plugMesh = new THREE.Mesh(plugGeo, blindPlugMat);
+          plugMesh.position.set(px, -plugBaseZ, pz);
           plugMesh.receiveShadow = true;
           group.add(plugMesh);
 
+          const rawPlugEdges = new THREE.EdgesGeometry(plugGeo, 42);
+          const plugEdgePos = rawPlugEdges.getAttribute('position') as THREE.BufferAttribute;
+          const keptPlugVerts: number[] = [];
+          for (let ei = 0; ei < plugEdgePos.count; ei += 2) {
+            const y1 = plugEdgePos.getY(ei);
+            const y2 = plugEdgePos.getY(ei + 1);
+            // 仅保留位于底面(-dep，即局部 plugH)和侧壁的边，去掉沉底封口面(y=0)边线
+            if (Math.abs(y1) < 0.02 && Math.abs(y2) < 0.02) continue;
+            keptPlugVerts.push(
+              plugEdgePos.getX(ei), y1, plugEdgePos.getZ(ei),
+              plugEdgePos.getX(ei + 1), y2, plugEdgePos.getZ(ei + 1),
+            );
+          }
+          const cleanPlugEdges = new THREE.BufferGeometry();
+          cleanPlugEdges.setAttribute('position', new THREE.Float32BufferAttribute(keptPlugVerts, 3));
           const plugEdges = new THREE.LineSegments(
-            new THREE.EdgesGeometry(plugGeo, 42),
+            cleanPlugEdges,
             new THREE.LineBasicMaterial({ color: '#1e293b', transparent: true, opacity: 0.48 }),
           );
           plugEdges.position.copy(plugMesh.position);
@@ -2058,13 +2221,13 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           for (const nh of pk.nestedHoles) {
             const nhDep = Math.min(lz, Math.max(dep, nh.depth));
             if (nh.through || nhDep >= lz - 0.15 || !nh.diameter) continue;
-            const nhPlugH = lz - nhDep;
+            const nhPlugH = Math.max(0.05, plugBaseZ - nhDep);
             const [nhx, , nhz] = toThree(nh.x, nh.y, 0);
             const nhPlug = new THREE.Mesh(
               new THREE.CylinderGeometry(nh.diameter / 2 + 0.04, nh.diameter / 2 + 0.04, nhPlugH, 32),
               cavityFloorMat,
             );
-            nhPlug.position.set(nhx, -lz + nhPlugH / 2, nhz);
+            nhPlug.position.set(nhx, -plugBaseZ + nhPlugH / 2, nhz);
             group.add(nhPlug);
           }
         }
@@ -2078,30 +2241,73 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
               topTreatments?.back.kind === 'fillet' ||
               topTreatments?.left.kind === 'fillet' ||
               topTreatments?.right.kind === 'fillet');
-          const _hasBooleanGeo = part.features.some((f) => f.enabled && (f.sketch_plane_is_side || f.sketch_clipped));
           if (!_hasBooleanGeo) {
-            const edges = new THREE.EdgesGeometry(extrudeGeo, 42);
-            const edgeLine = new THREE.LineSegments(
-              edges,
-              new THREE.LineBasicMaterial({
-                color: '#1e293b',
-                transparent: true,
-                opacity: hasAnyTopFillet ? 0.16 : 0.48,
-              }),
-            );
-            edgeLine.position.set(bx, -lz, bz);
-            group.add(edgeLine);
+            const edgeMat = new THREE.LineBasicMaterial({
+              color: '#1e293b',
+              transparent: true,
+              opacity: hasAnyTopFillet ? 0.16 : 0.48,
+            });
+            const appendEdgesStrippingY = (
+              geo: THREE.BufferGeometry,
+              posY: number,
+              stripLocalY: number | null,
+            ) => {
+              const rawEdges = new THREE.EdgesGeometry(geo, 42);
+              if (stripLocalY === null) {
+                const el = new THREE.LineSegments(rawEdges, edgeMat);
+                el.position.set(bx, posY, bz);
+                group.add(el);
+                return;
+              }
+              const posAttr = rawEdges.getAttribute('position') as THREE.BufferAttribute;
+              const kept: number[] = [];
+              for (let ei = 0; ei < posAttr.count; ei += 2) {
+                const y1 = posAttr.getY(ei);
+                const y2 = posAttr.getY(ei + 1);
+                if (Math.abs(y1 - stripLocalY) < 0.02 && Math.abs(y2 - stripLocalY) < 0.02) continue;
+                kept.push(
+                  posAttr.getX(ei), y1, posAttr.getZ(ei),
+                  posAttr.getX(ei + 1), y2, posAttr.getZ(ei + 1),
+                );
+              }
+              rawEdges.dispose();
+              const cleanGeo = new THREE.BufferGeometry();
+              cleanGeo.setAttribute('position', new THREE.Float32BufferAttribute(kept, 3));
+              const el = new THREE.LineSegments(cleanGeo, edgeMat);
+              el.position.set(bx, posY, bz);
+              group.add(el);
+            };
+            appendEdgesStrippingY(extrudeGeo, -splitZ, useBlindCapSplit ? 0 : null);
+            if (lowerCapGeo) {
+              appendEdgesStrippingY(lowerCapGeo, -lz, lz - splitZ);
+            }
           }
 
-          // 5. 渲染拉伸凸台 (Boss)：在顶面 Z=0 上方生成真实 3D 金属凸台实体
+          // 5. 渲染拉伸凸台 (Boss)：在顶面 Z=0 上方生成真实 3D 金属凸台实体（支持顶边倒斜角 C / 倒圆角 R）
           for (const bf of part.features) {
             if (!bf.enabled || bf.sketch_plane_is_side || bf.type !== 'boss' || bf.depth <= 0.1) continue;
             const bh = bf.depth;
+            const [bpx, , bpz] = toThree(bf.x, bf.y, 0);
+            const rawBossFil = (bf.top_fillet ?? 0) > 0.15 ? bf.top_fillet! : 0;
+            const rawBossCh = rawBossFil > 0 ? 0 : (bf.chamfer ?? 0) > 0.15 ? bf.chamfer! : 0;
+            const bossBevelKind: 'fillet' | 'chamfer' | null = rawBossFil > 0 ? 'fillet' : rawBossCh > 0 ? 'chamfer' : null;
             let bossGeo: THREE.BufferGeometry | null = null;
+            let bossShoulderGeo: THREE.BufferGeometry | null = null;
+            let bossTopCapGeo: THREE.BufferGeometry | null = null;
+
             if (bf.boss_shape === 'circle' && (bf.diameter || bf.width)) {
               const brad = (bf.diameter ?? bf.width ?? 20) / 2;
-              bossGeo = new THREE.CylinderGeometry(brad, brad, bh, 40);
-              bossGeo.translate(0, bh / 2, 0);
+              const s = bossBevelKind ? Math.min(rawBossFil || rawBossCh, bh * 0.45, brad * 0.42, 4.0) : 0;
+              if (bossBevelKind && s >= 0.2 && bh - s >= 0.15) {
+                bossGeo = new THREE.CylinderGeometry(brad, brad, bh - s, 40);
+                bossGeo.translate(0, (bh - s) / 2, 0);
+                bossShoulderGeo = buildCircularTopShoulderGeometry(brad, bossBevelKind, s);
+                bossTopCapGeo = new THREE.CircleGeometry(Math.max(0.2, brad - s), 40);
+                bossTopCapGeo.rotateX(-Math.PI / 2);
+              } else {
+                bossGeo = new THREE.CylinderGeometry(brad, brad, bh, 40);
+                bossGeo.translate(0, bh / 2, 0);
+              }
             } else if (bf.boss_shape === 'polygon' && bf.polygon_points && bf.polygon_points.length >= 3) {
               const ps = new THREE.Shape();
               ps.moveTo(bf.polygon_points[0][0] - bf.x, bf.polygon_points[0][1] - bf.y);
@@ -2112,23 +2318,48 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
               bossGeo = new THREE.ExtrudeGeometry(ps, { depth: bh, bevelEnabled: false, curveSegments: 20 });
               bossGeo.rotateX(-Math.PI / 2);
             } else if (bf.length && bf.width) {
-              const bs = createRoundedRectShape(bf.length, bf.width, bf.corner_radius ?? 0);
-              bossGeo = new THREE.ExtrudeGeometry(bs, { depth: bh, bevelEnabled: false, curveSegments: 20 });
-              bossGeo.rotateX(-Math.PI / 2);
+              const cr = bf.corner_radius ?? 0;
+              const s = bossBevelKind
+                ? Math.min(rawBossFil || rawBossCh, bh * 0.45, (bf.length / 2) * 0.42, (bf.width / 2) * 0.42, 4.0)
+                : 0;
+              if (bossBevelKind && s >= 0.2 && bh - s >= 0.15) {
+                const bs = createRoundedRectShape(bf.length, bf.width, cr);
+                bossGeo = new THREE.ExtrudeGeometry(bs, { depth: bh - s, bevelEnabled: false, curveSegments: 20 });
+                bossGeo.rotateX(-Math.PI / 2);
+                bossShoulderGeo = buildRectUniformTopShoulderGeometry(bf.length, bf.width, [cr, cr, cr, cr], bossBevelKind, s);
+                const capShape = createRoundedRectShape(Math.max(0.5, bf.length - 2 * s), Math.max(0.5, bf.width - 2 * s), Math.max(0, cr - s));
+                bossTopCapGeo = new THREE.ShapeGeometry(capShape, 20);
+                bossTopCapGeo.rotateX(-Math.PI / 2);
+              } else {
+                const bs = createRoundedRectShape(bf.length, bf.width, cr);
+                bossGeo = new THREE.ExtrudeGeometry(bs, { depth: bh, bevelEnabled: false, curveSegments: 20 });
+                bossGeo.rotateX(-Math.PI / 2);
+              }
             }
             if (bossGeo) {
-              const [bpx, , bpz] = toThree(bf.x, bf.y, 0);
               const bMesh = new THREE.Mesh(bossGeo, bodyMat);
               bMesh.position.set(bpx, 0, bpz);
               bMesh.castShadow = shadingMode === 'solid';
               bMesh.receiveShadow = true;
               group.add(bMesh);
-              const bEdges = new THREE.LineSegments(
-                new THREE.EdgesGeometry(bossGeo, 20),
-                new THREE.LineBasicMaterial({ color: '#1e293b', transparent: true, opacity: 0.55 }),
-              );
-              bEdges.position.copy(bMesh.position);
-              group.add(bEdges);
+              if (bossShoulderGeo && bossTopCapGeo) {
+                const shMesh = new THREE.Mesh(bossShoulderGeo, bodyMat);
+                shMesh.position.set(bpx, bh, bpz);
+                shMesh.castShadow = shadingMode === 'solid';
+                shMesh.receiveShadow = true;
+                group.add(shMesh);
+                const capMesh = new THREE.Mesh(bossTopCapGeo, bodyMat);
+                capMesh.position.set(bpx, bh, bpz);
+                capMesh.receiveShadow = true;
+                group.add(capMesh);
+              } else {
+                const bEdges = new THREE.LineSegments(
+                  new THREE.EdgesGeometry(bossGeo, 20),
+                  new THREE.LineBasicMaterial({ color: '#1e293b', transparent: true, opacity: 0.55 }),
+                );
+                bEdges.position.copy(bMesh.position);
+                group.add(bEdges);
+              }
             }
           }
         }
@@ -2525,27 +2756,51 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       );
       group.add(sedge);
     }
-    // ===== 基准面（平行顶面，任意 Z 高度）：橙色线框，定位草图高度 ===== 
+    // ===== 基准面（平行顶面，任意 Z 高度）：橙色线框，定位草图高度 =====
     for (const dp of part.datum_planes ?? []) {
       try {
         const dz = dp.offset;
-        const dpts = [
-          new THREE.Vector3(-ox, dz, oy),
-          new THREE.Vector3(lx - ox, dz, oy),
-          new THREE.Vector3(lx - ox, dz, -(ly - oy)),
-          new THREE.Vector3(-ox, dz, -(ly - oy)),
-        ];
-        const dgeo = new THREE.BufferGeometry().setFromPoints(dpts);
-        group.add(new THREE.LineLoop(dgeo, new THREE.LineBasicMaterial({ color: '#f59e0b', transparent: true, opacity: 0.85 })));
-        const dface = new THREE.PlaneGeometry(lx, ly);
-        dface.rotateX(-Math.PI / 2);
-        const dm = new THREE.Mesh(
-          dface,
-          new THREE.MeshBasicMaterial({ color: '#f59e0b', transparent: true, opacity: 0.05, side: THREE.DoubleSide, depthWrite: false }),
-        );
-        dm.position.set(lx / 2 - ox, dz, oy - ly / 2);
-        dm.renderOrder = 1;
-        group.add(dm);
+        if (part.part_shape === 'circular') {
+          const drad = Math.min(lx, ly) / 2;
+          const dpts: THREE.Vector3[] = [];
+          for (let k = 0; k < 48; k++) {
+            const a = (k / 48) * Math.PI * 2;
+            dpts.push(new THREE.Vector3(bx + Math.cos(a) * drad, dz, bz + Math.sin(a) * drad));
+          }
+          group.add(
+            new THREE.LineLoop(
+              new THREE.BufferGeometry().setFromPoints(dpts),
+              new THREE.LineBasicMaterial({ color: '#f59e0b', transparent: true, opacity: 0.85 }),
+            ),
+          );
+          const dface = new THREE.CircleGeometry(drad, 48);
+          dface.rotateX(-Math.PI / 2);
+          const dm = new THREE.Mesh(
+            dface,
+            new THREE.MeshBasicMaterial({ color: '#f59e0b', transparent: true, opacity: 0.05, side: THREE.DoubleSide, depthWrite: false }),
+          );
+          dm.position.set(bx, dz, bz);
+          dm.renderOrder = 1;
+          group.add(dm);
+        } else {
+          const dpts = [
+            new THREE.Vector3(-ox, dz, oy),
+            new THREE.Vector3(lx - ox, dz, oy),
+            new THREE.Vector3(lx - ox, dz, -(ly - oy)),
+            new THREE.Vector3(-ox, dz, -(ly - oy)),
+          ];
+          const dgeo = new THREE.BufferGeometry().setFromPoints(dpts);
+          group.add(new THREE.LineLoop(dgeo, new THREE.LineBasicMaterial({ color: '#f59e0b', transparent: true, opacity: 0.85 })));
+          const dface = new THREE.PlaneGeometry(lx, ly);
+          dface.rotateX(-Math.PI / 2);
+          const dm = new THREE.Mesh(
+            dface,
+            new THREE.MeshBasicMaterial({ color: '#f59e0b', transparent: true, opacity: 0.05, side: THREE.DoubleSide, depthWrite: false }),
+          );
+          dm.position.set(lx / 2 - ox, dz, oy - ly / 2);
+          dm.renderOrder = 1;
+          group.add(dm);
+        }
       } catch (err) {
         console.warn('[AICNC] 基准面渲染失败:', err);
       }
@@ -2914,7 +3169,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     const ecMap = part.edge_chamfers ?? {};
     const getEdgeC = (key: string) => ecMap[key] ?? part.edge_chamfer ?? 0;
 
-    // 8a. 6 个外表面（顶/底/前/后/左/右）+ 型腔底面 + 凸台顶面
+    const isCircularForPick = part.part_shape === 'circular';
+    const isRectForPick = !part.part_shape || part.part_shape === 'rectangular';
+    const cylRadForPick = Math.min(lx, ly) / 2;
+    // 8a. 外表面（矩形：顶/底/前/后/左/右 6 面；非矩形：顶/底真实轮廓面，圆形外圆柱面由下方统一创建）
     const faceDefs: Array<{
       ref: SelectedGeomRef;
       plane: SketchPlaneContext;
@@ -2931,7 +3189,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           label: '顶面 (Z=0)',
           position: [lx / 2, ly / 2, 0],
           normal: [0, 0, 1],
-          size_hint: `${lx}×${ly}mm`,
+          size_hint: isCircularForPick ? `Ø${Math.round(cylRadForPick * 2 * 10) / 10}mm` : `${lx}×${ly}mm`,
         },
         plane: { id: 'face_top', label: '顶面 (Z=0)', zOffset: 0 },
         w: Math.max(4, lx),
@@ -2947,7 +3205,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           label: `底面 (Z=-${lz})`,
           position: [lx / 2, ly / 2, -lz],
           normal: [0, 0, -1],
-          size_hint: `${lx}×${ly}mm`,
+          size_hint: isCircularForPick ? `Ø${Math.round(cylRadForPick * 2 * 10) / 10}mm` : `${lx}×${ly}mm`,
         },
         plane: { id: 'face_bottom', label: `底面 (Z=-${lz})`, zOffset: -lz },
         w: Math.max(4, lx),
@@ -2956,70 +3214,74 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         rot: [Math.PI / 2, 0, 0],
         priority: 54,
       },
-      {
-        ref: {
-          id: 'face_front',
-          kind: 'face',
-          label: '前侧面 (Y=0)',
-          position: [lx / 2, 0, -lz / 2],
-          normal: [0, -1, 0],
-          size_hint: `${lx}×${lz}mm`,
-        },
-        plane: { id: 'face_front', label: '前侧面 (Y=0)', zOffset: 0, isSideFace: true },
-        w: Math.max(4, lx),
-        h: Math.max(3, lz),
-        pos: [bx, -lz / 2, bz + ly / 2 + 0.14],
-        rot: [0, 0, 0],
-        priority: 53,
-      },
-      {
-        ref: {
-          id: 'face_back',
-          kind: 'face',
-          label: `后侧面 (Y=${ly})`,
-          position: [lx / 2, ly, -lz / 2],
-          normal: [0, 1, 0],
-          size_hint: `${lx}×${lz}mm`,
-        },
-        plane: { id: 'face_back', label: `后侧面 (Y=${ly})`, zOffset: 0, isSideFace: true },
-        w: Math.max(4, lx),
-        h: Math.max(3, lz),
-        pos: [bx, -lz / 2, bz - ly / 2 - 0.14],
-        rot: [0, Math.PI, 0],
-        priority: 53,
-      },
-      {
-        ref: {
-          id: 'face_left',
-          kind: 'face',
-          label: '左侧面 (X=0)',
-          position: [0, ly / 2, -lz / 2],
-          normal: [-1, 0, 0],
-          size_hint: `${ly}×${lz}mm`,
-        },
-        plane: { id: 'face_left', label: '左侧面 (X=0)', zOffset: 0, isSideFace: true },
-        w: Math.max(4, ly),
-        h: Math.max(3, lz),
-        pos: [bx - lx / 2 - 0.14, -lz / 2, bz],
-        rot: [0, -Math.PI / 2, 0],
-        priority: 53,
-      },
-      {
-        ref: {
-          id: 'face_right',
-          kind: 'face',
-          label: `右侧面 (X=${lx})`,
-          position: [lx, ly / 2, -lz / 2],
-          normal: [1, 0, 0],
-          size_hint: `${ly}×${lz}mm`,
-        },
-        plane: { id: 'face_right', label: `右侧面 (X=${lx})`, zOffset: 0, isSideFace: true },
-        w: Math.max(4, ly),
-        h: Math.max(3, lz),
-        pos: [bx + lx / 2 + 0.14, -lz / 2, bz],
-        rot: [0, Math.PI / 2, 0],
-        priority: 53,
-      },
+      ...(!isRectForPick
+        ? []
+        : [
+            {
+              ref: {
+                id: 'face_front',
+                kind: 'face' as const,
+                label: '前侧面 (Y=0)',
+                position: [lx / 2, 0, -lz / 2] as [number, number, number],
+                normal: [0, -1, 0] as [number, number, number],
+                size_hint: `${lx}×${lz}mm`,
+              },
+              plane: { id: 'face_front', label: '前侧面 (Y=0)', zOffset: 0, isSideFace: true },
+              w: Math.max(4, lx),
+              h: Math.max(3, lz),
+              pos: [bx, -lz / 2, bz + ly / 2 + 0.14] as [number, number, number],
+              rot: [0, 0, 0] as [number, number, number],
+              priority: 53,
+            },
+            {
+              ref: {
+                id: 'face_back',
+                kind: 'face' as const,
+                label: `后侧面 (Y=${ly})`,
+                position: [lx / 2, ly, -lz / 2] as [number, number, number],
+                normal: [0, 1, 0] as [number, number, number],
+                size_hint: `${lx}×${lz}mm`,
+              },
+              plane: { id: 'face_back', label: `后侧面 (Y=${ly})`, zOffset: 0, isSideFace: true },
+              w: Math.max(4, lx),
+              h: Math.max(3, lz),
+              pos: [bx, -lz / 2, bz - ly / 2 - 0.14] as [number, number, number],
+              rot: [0, Math.PI, 0] as [number, number, number],
+              priority: 53,
+            },
+            {
+              ref: {
+                id: 'face_left',
+                kind: 'face' as const,
+                label: '左侧面 (X=0)',
+                position: [0, ly / 2, -lz / 2] as [number, number, number],
+                normal: [-1, 0, 0] as [number, number, number],
+                size_hint: `${ly}×${lz}mm`,
+              },
+              plane: { id: 'face_left', label: '左侧面 (X=0)', zOffset: 0, isSideFace: true },
+              w: Math.max(4, ly),
+              h: Math.max(3, lz),
+              pos: [bx - lx / 2 - 0.14, -lz / 2, bz] as [number, number, number],
+              rot: [0, -Math.PI / 2, 0] as [number, number, number],
+              priority: 53,
+            },
+            {
+              ref: {
+                id: 'face_right',
+                kind: 'face' as const,
+                label: `右侧面 (X=${lx})`,
+                position: [lx, ly / 2, -lz / 2] as [number, number, number],
+                normal: [1, 0, 0] as [number, number, number],
+                size_hint: `${ly}×${lz}mm`,
+              },
+              plane: { id: 'face_right', label: `右侧面 (X=${lx})`, zOffset: 0, isSideFace: true },
+              w: Math.max(4, ly),
+              h: Math.max(3, lz),
+              pos: [bx + lx / 2 + 0.14, -lz / 2, bz] as [number, number, number],
+              rot: [0, Math.PI / 2, 0] as [number, number, number],
+              priority: 53,
+            },
+          ]),
     ];
 
     for (const fd of faceDefs) {
