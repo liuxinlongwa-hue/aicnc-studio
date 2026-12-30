@@ -249,6 +249,23 @@ def build_basic_op_toolpath(
 
         # 凸台避让：顶面飞面遇到凸台（岛）必须断开、抬刀跨过，不能直接从凸台顶扫过去把它整平
         boss_obstacles: list[tuple[str, float, float, float, float, float]] = []
+        # 压板/虎钳禁区避让：飞面高度低于压板顶面时同样自动断开、抬高越过，防止铣进压板！
+        for _fz in (part.fixtures or []):
+            if _fz.z_max > z_bottom - 0.1:
+                _fx_min = float(_fz.x_min) - ox
+                _fx_max = float(_fz.x_max) - ox
+                _fy_min = float(_fz.y_min) - oy
+                _fy_max = float(_fz.y_max) - oy
+                _f_rx = max(0.5, (_fx_max - _fx_min) / 2.0)
+                _f_ry = max(0.5, (_fy_max - _fy_min) / 2.0)
+                boss_obstacles.append((
+                    "rect",
+                    (_fx_min + _fx_max) / 2.0,
+                    (_fy_min + _fy_max) / 2.0,
+                    _f_rx,
+                    _f_ry,
+                    float(_fz.z_max) + 1.0,
+                ))
         # 多边形凸台障碍要用真实 polygon 外扩刀半径（不是 bbox）：用 bbox 会围出大块三角残料
         boss_poly_obstacles: list[tuple[object, float]] = []
         for bf in part.features:

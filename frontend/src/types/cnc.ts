@@ -180,6 +180,7 @@ export interface PartModel {
   sketch_constraints?: SketchConstraint[];
   // 基准面（平行顶面、任意 Z 高度）
   datum_planes?: DatumPlane[];
+  parameters?: ParameterItem[];
   fixtures?: FixtureZone[];
   custom_mesh_positions?: number[] | null;
   features: FeatureItem[];
@@ -751,4 +752,11 @@ export interface DatumPlane {
   id: string;
   name?: string;
   offset: number;
+}
+
+export interface ParameterItem {
+  name: string;
+  value: number;
+  expression?: string;
+  description?: string;
 }

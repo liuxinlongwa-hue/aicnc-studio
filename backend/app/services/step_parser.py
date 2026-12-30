@@ -150,9 +150,15 @@ def _parse_step_with_ocp(filename: str, content: bytes) -> Optional[tuple[PartMo
         ly = max(5.0, round(ymax - ymin, 2))
         lz = max(0.5, round(zmax - zmin, 2))
 
-        # 2. 遍历 B-Rep 拓扑面：识别竖直圆柱孔 & 内部水平台阶/型腔面
+        # 2. 遍历 B-Rep 拓扑面：识别竖直圆柱孔、沉头阶梯孔、锥孔/倒角面 & 内部水平台阶/型腔面
         raw_holes: list[tuple[float, float, float, float, bool]] = []
+        raw_cones: list[tuple[float, float, float]] = []
         raw_pockets: list[tuple[float, float, float, float, float]] = []
+
+        try:
+            from OCP.GeomAbs import GeomAbs_Cone as _GeomAbs_Cone
+        except Exception:
+            _GeomAbs_Cone = None
 
         exp = TopExp_Explorer(shape, TopAbs_FACE)
         while exp.More():
@@ -179,6 +185,15 @@ def _parse_step_with_ocp(filename: str, content: bytes) -> Optional[tuple[PartMo
                     # 排除外圆倒角/外圆柱：仅收集位于包围盒内部且直径 < 0.85 * min(lx, ly)
                     if 1.5 <= diam <= min(lx, ly) * 0.85 and (cx > 1.0 and cx < lx - 1.0 and cy > 1.0 and cy < ly - 1.0):
                         raw_holes.append((cx, cy, diam, depth, through))
+
+            elif _GeomAbs_Cone is not None and stype == _GeomAbs_Cone:
+                cone = surf.Cone()
+                axis = cone.Axis().Direction()
+                if abs(axis.Z()) > 0.96 and abs(fz2 - zmax) <= 0.6:
+                    c_span = max(fx2 - fx1, fy2 - fy1) / 2.0
+                    c_dep = round(max(0.2, zmax - fz1), 2)
+                    if 0.2 <= c_dep <= 4.0 and c_span > 1.0:
+                        raw_cones.append((round((fx1 + fx2) / 2.0 - xmin, 2), round((fy1 + fy2) / 2.0 - ymin, 2), c_dep))
 
             elif stype == GeomAbs_Plane:
                 pln = surf.Plane()
@@ -309,18 +324,40 @@ def _parse_step_with_ocp(filename: str, content: bytes) -> Optional[tuple[PartMo
                 )
             )
 
+        # 将识别到的顶部锥面/倒角自动关联到同轴圆孔（并检测同轴双直径沉头阶梯孔）
+        counterbore_count = 0
         for idx, (cx, cy, diam, dep, through) in enumerate(dedup_holes[:24], start=1):
+            coax_bigger = [
+                oh for oh in dedup_holes
+                if abs(oh[0] - cx) < 0.35 and abs(oh[1] - cy) < 0.35 and oh[2] > diam + 0.5 and oh[3] < dep - 0.5
+            ]
+            coax_smaller = [
+                oh for oh in dedup_holes
+                if abs(oh[0] - cx) < 0.35 and abs(oh[1] - cy) < 0.35 and oh[2] < diam - 0.5 and oh[3] > dep + 0.5
+            ]
+            cb_note = ""
+            if coax_smaller:
+                counterbore_count += 1
+                cb_note = f"沉头阶梯孔外圈（内底孔 Ø{coax_smaller[0][2]:g}）"
+            elif coax_bigger:
+                cb_note = f"阶梯孔内孔（外沉孔 Ø{coax_bigger[0][2]:g}）"
+            matched_chamfer = 0.0
+            for ccx, ccy, cdep in raw_cones:
+                if abs(ccx - cx) < 0.8 and abs(ccy - cy) < 0.8:
+                    matched_chamfer = max(matched_chamfer, min(3.5, cdep))
             features.append(
                 FeatureItem(
                     id=f"f_ocp_h{idx}",
-                    name=f"B-Rep 识别{'通孔' if through else '盲孔'} H{idx} (Ø{diam:g})",
+                    name=f"{'沉头孔' if coax_smaller else 'B-Rep 识别孔'} Ø{diam:g}" + ("（通孔）" if through else f"（深{dep:g}）"),
                     type="hole",
                     x=cx,
                     y=cy,
                     diameter=diam,
                     depth=dep,
                     through=through,
-                    hole_strategy="auto",
+                    chamfer=round(matched_chamfer, 2),
+                    hole_strategy="helical_bore" if diam > 12.5 else "auto",
+                    notes=cb_note,
                 )
             )
 

@@ -199,6 +199,15 @@ class DatumPlane(BaseModel):
     offset: float = 0.0
 
 
+class ParameterItem(BaseModel):
+    """全局命名参数表（公式驱动尺寸联动，如 L=120, W=80, MARGIN=12）。"""
+
+    name: str
+    value: float
+    expression: str = ""
+    description: str = ""
+
+
 class PartModel(BaseModel):
     id: str = "part_a3_flange"
     name: str = "A3钢法兰定位板"
@@ -240,6 +249,7 @@ class PartModel(BaseModel):
     sketch_constraints: list[SketchConstraint] = Field(default_factory=list)
     # 基准面（平行顶面、任意 Z 高度的水平面）→ 在该高度画草图
     datum_planes: list[DatumPlane] = Field(default_factory=list)
+    parameters: list[ParameterItem] = Field(default_factory=list)
     fixtures: list[FixtureZone] = Field(default_factory=list)
     # 若上传了真实 STEP/STL 复杂实体，由 OpenCASCADE 输出轻量化三角网格 [x1,y1,z1, ...] 供 Three.js 原样渲染
     custom_mesh_positions: Optional[list[float]] = None
@@ -552,6 +562,12 @@ class PlanRequest(BaseModel):
     include_dry_run_trace: bool = False
     # 是否生成铝软爪/仿形定位凹槽治具程序
     include_soft_jaw_fixture: bool = False
+    # 工业进阶：盲孔钻深基准（tip=钻尖深 / full_cylinder=有效全径深自动补钻尖锥高）
+    drill_depth_mode: Literal["tip", "full_cylinder"] = "tip"
+    # 工业进阶：是否启用跨工序 IPW 残料自动生成二次清角（Rest Machining）工序
+    enable_rest_machining: bool = False
+    # 工业进阶：一夹多件多坐标系输出（如 ["G54","G55","G56","G57"]；留空则按单件 G54）
+    fixture_wcs_list: list[str] = Field(default_factory=list)
     tools: list[ToolItem] = Field(default_factory=list)
     overrides: list[OperationOverride] = Field(default_factory=list)
     global_cut: Optional[GlobalCutParams] = None

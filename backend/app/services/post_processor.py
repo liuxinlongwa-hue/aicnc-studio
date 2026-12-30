@@ -614,6 +614,7 @@ def generate_gcode_files(
     include_soft_jaw_fixture: bool = False,
     use_hsm_smoothing: bool = False,
     custom_gcode: Optional[object] = None,
+    fixture_wcs_list: Optional[list[str]] = None,
 ) -> list[GCodeFileOutput]:
     def _custom_gc_lines(attr: str) -> list[str]:
         txt = getattr(custom_gcode, attr, None) if custom_gcode is not None else None
@@ -790,6 +791,38 @@ def generate_gcode_files(
         flip_file = _build_flip_op2_file(part, machine, material, valid_ops, use_line_numbers)
         if flip_file:
             outputs.append(flip_file)
+
+    valid_wcs = [w.strip().upper() for w in (fixture_wcs_list or []) if w.strip().upper() in ("G54", "G55", "G56", "G57", "G58", "G59")]
+    if len(valid_wcs) >= 2 and outputs and not is_simple_controller(machine):
+        safe_ctrl = controller_tag(machine)
+        base_body_files = [f for f in outputs if not f.filename.startswith(("00_", "99_"))]
+        if base_body_files:
+            ref_f = base_body_files[0]
+            p_num = ref_f.program_number.lstrip("O") or "1001"
+            multi_lines = [
+                "%",
+                f"O9800 ( MULTI-WCS BATCH: {' '.join(valid_wcs)} )",
+                f"( PART: {part.name} | MACHINE: {machine.short_name} )",
+                "G17 G40 G49 G80 G90",
+            ]
+            for idx_w, wcs_code in enumerate(valid_wcs, start=1):
+                multi_lines.append(f"( === WORKPIECE {idx_w}/{len(valid_wcs)} : {wcs_code} === )")
+                multi_lines.append(f"{wcs_code}")
+                multi_lines.append(f"M98 P{p_num} ( CALL {ref_f.filename} )")
+            multi_lines.extend(_build_footer(machine, max_safe_z))
+            multi_lines = _apply_line_numbers(multi_lines, use_line_numbers)
+            outputs.append(
+                GCodeFileOutput(
+                    filename=f"98_MULTI_WCS_{safe_ctrl}_{len(valid_wcs)}PCS.nc",
+                    program_number="O9800",
+                    tool_number=0,
+                    tool_name=f"一夹多件批量调用（{' / '.join(valid_wcs)}）",
+                    operations_summary=f"通过 M98 子程序调用依次加工 {len(valid_wcs)} 个工件坐标系（{'、'.join(valid_wcs)}）",
+                    line_count=len(multi_lines),
+                    estimated_seconds=round(sum(f.estimated_seconds for f in base_body_files) * len(valid_wcs), 1),
+                    content="\n".join(multi_lines) + "\n",
+                )
+            )
 
     if machine.controller == "siemens_840d":
         outputs = [o.model_copy(update={"content": _to_siemens_comments(o.content)}) for o in outputs]

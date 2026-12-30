@@ -183,6 +183,8 @@ def build_plan(req: PlanRequest):
         minimize_tool_changes=req.minimize_tool_changes,
         feed_scale=feed_scale,
         global_cut=req.global_cut,
+        drill_depth_mode=req.drill_depth_mode,
+        enable_rest_machining=req.enable_rest_machining,
     )
     warning_paths = build_skipped_warning_paths(req.part, operations)
     gcode_files = generate_gcode_files(
@@ -199,6 +201,7 @@ def build_plan(req: PlanRequest):
         include_soft_jaw_fixture=req.include_soft_jaw_fixture,
         use_hsm_smoothing=req.use_hsm_smoothing,
         custom_gcode=req.custom_gcode,
+        fixture_wcs_list=req.fixture_wcs_list,
     )
     safety_checks, can_export = lint_gcode_and_plan(
         part=req.part,
@@ -393,6 +396,14 @@ def sketch_solve(req: SketchSolveRequest):
     from app.services.sketch_solver import solve_sketch_constraints
     solved, notes = solve_sketch_constraints(req.part)
     return {"part": solved.model_dump(), "notes": notes}
+
+
+@app.post("/api/part/recompute-params")
+def recompute_params(part: PartModel):
+    """按全局命名参数表（安全 AST 表达式求值）重算并同步零件尺寸。"""
+    from app.services.param_engine import recompute_part_parameters
+    updated, notes = recompute_part_parameters(part)
+    return {"part": updated.model_dump(), "notes": notes}
 
 
 @app.post("/api/sketch/export-dxf")

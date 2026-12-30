@@ -734,6 +734,21 @@ export default function App() {
     }
   }, [showGlobalToast]);
 
+  // 当零件含 revolve / sweep / loft / shell 等复杂 3D 特征时，自动拉取后端 OpenCASCADE 精确 B-Rep 三角化网格
+  const hasComplexBrep = useMemo(
+    () =>
+      Boolean(
+        part?.features.some(
+          (f) => f.enabled && (f.type === 'revolve' || f.type === 'sweep' || f.type === 'loft' || f.type === 'shell'),
+        ),
+      ),
+    [part?.features],
+  );
+  useEffect(() => {
+    if (!hasComplexBrep || solidKernel?.mesh || solidKernelBusy) return;
+    void runSolidKernelCheck();
+  }, [hasComplexBrep, part?.features.length, solidKernel?.mesh, solidKernelBusy, runSolidKernelCheck]);
+
   // 零件几何变了 → 旧的内核网格/统计立即作废，避免显示过期实体
   useEffect(() => {
     setSolidKernel(null);

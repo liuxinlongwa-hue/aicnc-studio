@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 
 from app.models.schemas import (
@@ -287,6 +288,8 @@ def lint_gcode_and_plan(
     unsupported_codes: list[str] = []
     missing_dot_hits: list[str] = []
     unclosed_comp_files: list[str] = []
+    short_comp_lead_hits: list[str] = []
+    tool_r_by_num = {op.tool_number: max(0.5, op.tool_diameter / 2.0) for op in operations if op.tool_number > 0 and op.tool_diameter > 0}
     large_m60_files: list[str] = []
     arc_line_count = 0
     total_lines = 0
@@ -339,6 +342,20 @@ def lint_gcode_and_plan(
 
             if "G41" in line_g_codes or "G42" in line_g_codes:
                 comp_active = True
+                # 校验 G41/G42 建立刀补时的直线引入段长度（需 ≥ 刀具半径 + 0.5mm，防三菱/FANUC 干涉报警）
+                _lead_tx = cur_x
+                _lead_ty = cur_y
+                for _k, _v in words:
+                    if _k == "X":
+                        _lead_tx = float(_v)
+                    elif _k == "Y":
+                        _lead_ty = float(_v)
+                _lead_len = math.hypot(_lead_tx - cur_x, _lead_ty - cur_y)
+                _cur_tr = tool_r_by_num.get(gf.tool_number, 3.0)
+                if _lead_len < _cur_tr + 0.5 - 1e-3:
+                    short_comp_lead_hits.append(
+                        f"{gf.filename}:{line_no} 引入段 {_lead_len:.2f}mm < 最小安全值 {_cur_tr + 0.5:.2f}mm"
+                    )
             if "G40" in line_g_codes:
                 comp_active = False
 
@@ -382,7 +399,8 @@ def lint_gcode_and_plan(
                 if nz < _prev_cut_z - 0.5:
                     rapid_crash_hits.append(f"{gf.filename}:{line_no} (纯Z向G00深扎 Z{nz:.2f})")
 
-            if motion == "G01" and nz < 0.0:
+            _moved_xyz = (abs(nx - cur_x) > 1e-4 or abs(ny - cur_y) > 1e-4 or abs(nz - cur_z) > 1e-4)
+            if motion == "G01" and nz < 0.0 and _moved_xyz:
                 if not spindle_on:
                     spindle_cut_error = True
                 _xy_key = (int(round(nx * 2)), int(round(ny * 2)))
@@ -459,15 +477,16 @@ def lint_gcode_and_plan(
     else:
         arc_note = f"已使用 {arc_line_count} 行原生 G02/G03 圆弧插补压缩（总计 {total_lines} 行），走圆更顺滑不顿挫。" if arc_line_count > 0 else f"总计 {total_lines} 行。"
         mem_warn = f"（注意：{large_m60_files[0]} 体积偏大，老款 M60 建议用 CF 卡/DNC 在线加工）" if large_m60_files else ""
+        comp_warn = f"（注意：G41/G42 引入段偏短：{short_comp_lead_hits[0]}，三菱/FANUC 可能报刀补干涉）" if short_comp_lead_hits else ""
         checks.append(
             SafetyCheckItem(
                 id="chk_syntax",
                 title=f"{machine.short_name} 控制器语法与圆弧安检",
-                status="warn" if large_m60_files else "ok",
+                status="warn" if (large_m60_files or short_comp_lead_hits) else "ok",
                 detail=(
                     f"FluidNC 语法干净（已展开 G83 啄钻、无 G41/G43 非法码）。{arc_note}"
                     if is_simple_controller(machine)
-                    else f"全部坐标强制带小数点（防 M60 误读）、G41/G42 与 G40 成对校验通过。{arc_note}{mem_warn}"
+                    else f"全部坐标强制带小数点（防 M60 误读）、G41/G42 与 G40 成对校验通过。{arc_note}{mem_warn}{comp_warn}"
                 ),
             )
         )

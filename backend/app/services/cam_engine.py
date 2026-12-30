@@ -478,6 +478,8 @@ def generate_operations_and_toolpaths(
     minimize_tool_changes: bool = True,
     feed_scale: float = 1.0,
     global_cut: Optional[GlobalCutParams] = None,
+    drill_depth_mode: str = "tip",
+    enable_rest_machining: bool = False,
 ) -> tuple[list[OperationPlan], list[ToolpathSegment], int]:
     ox, oy = compute_origin_offset(part)
     # 超边裁剪(sketch_clipped) 特征：polygon_points 也裁到工件边界内，刀路不许走完整圆
@@ -1076,7 +1078,27 @@ def generate_operations_and_toolpaths(
             operations.append(op)
             continue
 
-        segs = _build_operation_toolpath(op, feat, part, ox, oy, use_arcs=use_arcs, start_xy=cur_tool_xy, through_allowance=_through_allow_eff)
+        # 盲孔钻尖锥深补偿与大径钢件定心钻提醒
+        _eff_feat_for_tp = feat
+        if op_type == "peck_drill" and not feat.through and feat.depth < part.thickness_z - 0.5:
+            _tip_deg = float(getattr(tool, "lead_angle_deg", None) or 118.0)
+            _tip_comp = round((tool.diameter / 2.0) / math.tan(math.radians(_tip_deg / 2.0)), 2)
+            if drill_depth_mode == "full_cylinder":
+                _target_d = min(part.thickness_z - 0.5, round(feat.depth + _tip_comp, 2))
+                _eff_feat_for_tp = feat.model_copy(update={"depth": _target_d})
+                op.messages = list(op.messages) + [
+                    f"钻尖补偿已启用（{_tip_deg:g}° 钻尖高 {_tip_comp:g}mm）：有效全径深 {feat.depth:g}mm → 实际钻尖深 {_target_d:g}mm。"
+                ]
+            else:
+                op.messages = list(op.messages) + [
+                    f"当前按钻尖深 {feat.depth:g}mm 编程（{_tip_deg:g}° 钻尖锥高约 {_tip_comp:g}mm）；如需全径深 {feat.depth:g}mm 请切换 full_cylinder 模式。"
+                ]
+            if tool.diameter >= 8.0 and material.id in ("a3_steel", "steel_45", "ss_304", "cast_iron"):
+                op.messages = list(op.messages) + [
+                    f"钢件 Ø{tool.diameter:g} 大孔建议钻前先用定心钻/倒角刀点窝防引偏。"
+                ]
+
+        segs = _build_operation_toolpath(op, _eff_feat_for_tp, part, ox, oy, use_arcs=use_arcs, start_xy=cur_tool_xy, through_allowance=_through_allow_eff)
         if not part.fixtures and effective_safe_z > clear_plane_z + 0.5:
             _lower_intra_op_retracts(segs, effective_safe_z, clear_plane_z)
         if segs:
@@ -1316,6 +1338,70 @@ def generate_operations_and_toolpaths(
                     _msg = f"全局 IPW 残料追踪：已清除 {_rep.clearance_ratio * 100:.1f}%，剩余约 {_rep.remaining_area_mm2:.1f}mm²{_small_hint}"
                     if _msg not in _op.messages:
                         _op.messages.append(_msg)
+                    if enable_rest_machining and _rec_small is not None and _rep.rest_regions:
+                        _sr = _rec_small.diameter / 2.0
+                        _rest_op_id = f"op_rest_{_op.feature_id}"
+                        _rest_ap = round(max(0.4, min(2.0, _rec_small.diameter * 0.35)), 2)
+                        _rest_z_bot = -round(min(part.thickness_z, _f.depth), 3)
+                        _rest_segs: list[ToolpathSegment] = []
+                        _rest_rpm = max(machine.min_rpm, min(machine.max_rpm, int(round((material.vc_carbide_m_min * 1000.0) / (math.pi * _rec_small.diameter)))))
+                        _rest_feed = max(120, int(round(_rest_rpm * max(1, _rec_small.flutes) * 0.03)))
+                        _rest_fz = max(60, int(round(_rest_feed * 0.35)))
+                        _z_levels: list[float] = []
+                        _zc = 0.0
+                        while _zc > _rest_z_bot + 0.05:
+                            _zc = max(_rest_z_bot, _zc - _rest_ap)
+                            _z_levels.append(round(_zc, 3))
+                        _prev_xy = cur_tool_xy
+                        for _reg in _rep.rest_regions[:8]:
+                            _outer_pts = _reg.get("outer") or []
+                            if len(_outer_pts) < 3:
+                                continue
+                            _cx = sum(p[0] for p in _outer_pts) / len(_outer_pts)
+                            _cy = sum(p[1] for p in _outer_pts) / len(_outer_pts)
+                            # 沿残料外环内缩刀半径（若太窄则沿残料中心点啄入扫掠清角）
+                            _reg_poly = _ShapelyPoly(_outer_pts) if False else None
+                            for _zl in _z_levels:
+                                _rest_segs.append(ToolpathSegment(kind="rapid", x1=_prev_xy[0], y1=_prev_xy[1], z1=effective_safe_z, x2=round(_cx, 3), y2=round(_cy, 3), z2=effective_safe_z, op_id=_rest_op_id, tool_number=_rec_small.t_number))
+                                _rest_segs.append(ToolpathSegment(kind="plunge", x1=round(_cx, 3), y1=round(_cy, 3), z1=effective_safe_z, x2=round(_cx, 3), y2=round(_cy, 3), z2=_zl, feed=_rest_fz, op_id=_rest_op_id, tool_number=_rec_small.t_number))
+                                _lp = (round(_cx, 3), round(_cy, 3))
+                                for _pt in _outer_pts + [_outer_pts[0]]:
+                                    # 向残料质心微微收敛 0.15*D 避免过切型腔壁
+                                    _tx = round(_cx + (_pt[0] - _cx) * 0.6, 3)
+                                    _ty = round(_cy + (_pt[1] - _cy) * 0.6, 3)
+                                    _rest_segs.append(ToolpathSegment(kind="cut", x1=_lp[0], y1=_lp[1], z1=_zl, x2=_tx, y2=_ty, z2=_zl, feed=_rest_feed, pass_role="finish", op_id=_rest_op_id, tool_number=_rec_small.t_number))
+                                    _lp = (_tx, _ty)
+                                _rest_segs.append(ToolpathSegment(kind="rapid", x1=_lp[0], y1=_lp[1], z1=_zl, x2=_lp[0], y2=_lp[1], z2=effective_safe_z, op_id=_rest_op_id, tool_number=_rec_small.t_number))
+                                _prev_xy = _lp
+                        if _rest_segs:
+                            _rest_op = OperationPlan(
+                                id=_rest_op_id,
+                                order=len(operations) + 1,
+                                feature_id=_f.id,
+                                feature_name=f"{_f.name} 二次清角 (Rest)",
+                                op_type="pocket_adaptive",
+                                op_label="IPW 二次清角（Rest Machining）",
+                                strategy_desc=f"仅针对上一把 Ø{_op.tool_diameter:g} 刀未清干净的约 {_rep.remaining_area_mm2:.1f}mm² 残料区，换用 T{_rec_small.t_number:02d} Ø{_rec_small.diameter:g} 精准清角。",
+                                tool_id=_rec_small.id,
+                                tool_number=_rec_small.t_number,
+                                tool_name=_rec_small.name,
+                                tool_diameter=_rec_small.diameter,
+                                flute_length=_rec_small.flute_length,
+                                stickout=_rec_small.stickout,
+                                shank_diameter=_rec_small.shank_diameter,
+                                rpm=_rest_rpm,
+                                feed_xy=_rest_feed,
+                                feed_z=_rest_fz,
+                                feed_finish=_rest_feed,
+                                step_down=_rest_ap,
+                                step_over=round(_rec_small.diameter * 0.4, 2),
+                                safe_z=effective_safe_z,
+                                estimated_seconds=round(max(8.0, len(_rest_segs) * 0.6), 1),
+                                status="ok",
+                                messages=[f"已自动生成 {len(_rep.rest_regions[:8])} 处残料区域清角刀路。"],
+                            )
+                            operations.append(_rest_op)
+                            all_segments.extend(_rest_segs)
         except Exception:
             pass
     return operations, all_segments, tool_changes

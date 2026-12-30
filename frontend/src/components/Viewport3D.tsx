@@ -1541,10 +1541,19 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   }, [part.id]);
 
 
-  // 内核网格被清空（零件改了）→ 自动关掉叠加显示
+  const hasComplexBrepFeature = useMemo(
+    () => part.features.some((f) => f.enabled && (f.type === 'revolve' || f.type === 'sweep' || f.type === 'loft' || f.type === 'shell')),
+    [part.features],
+  );
+
+  // 内核网格被清空（零件改了）→ 自动关掉叠加显示；若含 revolve/sweep/loft/shell 则自动开启精确 B-Rep 显示
   useEffect(() => {
-    if (!kernelMesh) setShowKernelMesh(false);
-  }, [kernelMesh]);
+    if (!kernelMesh) {
+      setShowKernelMesh(false);
+    } else if (hasComplexBrepFeature) {
+      setShowKernelMesh(true);
+    }
+  }, [kernelMesh, hasComplexBrepFeature]);
 
 
   // AI 操作特效：收到新的 aiFx token → 启动「盖房子」生长动画（partGroup 自下而上长出来）
